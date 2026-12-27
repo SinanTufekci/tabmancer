@@ -250,6 +250,7 @@ LIGHTS = {"At work": Light("#6c2f42", "#ffe6b8", 0.17, 180, 0.15, 40),  # noon, 
           "Talk": Light("#372347", "#a9bcff", 0.15, 420, -0.35, 30),
           "Long haul": Light("#5d2f58", "#ffb9c6", 0.20, 520, -0.95, 90)}
 PANE, STEP = (150, 154), 14
+WORDS = 312.0  # how far down the wall they go
 
 
 def lit_by(a: Light, b: Light, u: float) -> Light:
@@ -264,10 +265,13 @@ def wall(p: QPainter, x: float, y: float, w: float, h: float, table: float, ligh
     box(p, x, y, w, table - y, light.wall)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
     p.fillPath(_specks(x, y, w, table), blend(light.wall, "#ffffff", 0.055))
-    shines = tone(light.tint, 255 * light.much)
-    for row in range(2):
+    for row in range(3):
         for j in range(PANE[1] // STEP):
             down = row * (PANE[1] + STEP) + j * STEP
+            if light.y + down > table - 100:  # as far as the panels
+                break
+            # The words of a scene stand high on the wall: behind them there is only a hint of it.
+            shines = tone(light.tint, 255 * light.much * mix(0.3, 1.0, part(light.y + down, WORDS, WORDS + 5 * STEP)))
             for pane in range(2):
                 box(p, light.x + round(light.slant * down / STEP) * STEP + pane * (PANE[0] + STEP), light.y + down, PANE[0], STEP, shines)
     low = table - 92  # panels under it
