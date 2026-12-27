@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message on its way from the lead to a member, your own words as a white pixel heart over a session, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
+  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message running from the lead to a member as a body of small squares, your own words leaving the ring round you in cream, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
 </p>
 
 ## Try it
@@ -82,7 +82,7 @@ installed (`tabmancer doctor` says when).
 - A member wears what it does: a helmet builds, goggles test, a beret designs. The one in the captain's hat leads.
 - Under a face stands what its session is doing, over it how full its context is. The bar above shows your plan limits for
   Claude Code, Codex and Antigravity.
-- Messages fly from one to the other, between teams too, and what you write lands as white pixels.
+- Messages run from one to the other as small squares, between teams too, each kind in its own way; what you write is cream.
 - Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
   tokens, who is up next, and the session you picked with a box to write to it.
 
