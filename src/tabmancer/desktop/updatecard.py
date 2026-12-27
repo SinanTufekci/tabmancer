@@ -55,18 +55,20 @@ def small_ones(parts: tuple[updating.Part, ...]) -> tuple[updating.Part, ...]:
     return tuple(out)
 
 
-def telling(now: updating.Progress, command: str, *, open_news: bool = False, can: bool = True) -> Telling:
-    """The words of a stage. can: whether tabmancer can upgrade this install by itself, else the command is shown."""
+def telling(now: updating.Progress, command: str, *, open_news: bool = False, can: bool = True, waits: str = "") -> Telling:
+    """The words of a stage. can: whether tabmancer can upgrade this install by itself, else the command is shown.
+    waits: what a version that is ready waits for, before it goes in by itself."""
     version = now.version
     offer = ("Update", "What is new", "Later") if can else ("Copy", "What is new", "Later")
     if now.stage == "preparing":
-        return Telling("Getting it ready", "" if now.parts else "You can go on working.", parts=small_ones(now.parts),
+        return Telling("Getting it ready", "" if now.parts else "You can go on working. The window restarts by itself.", parts=small_ones(now.parts),
                        beside=("Hide", "Cancel") if now.can_cancel else ("Hide",))
     if now.stage == "trying":
-        return Telling("Trying it out", "It is started once on the side.", beside=("Hide", "Cancel"))
+        return Telling("Trying it out", "It is started once on the side. Then the window restarts.", beside=("Hide", "Cancel"))
     if now.stage in ("ready", "restart_waits"):
         there = now.stage == "restart_waits" or not now.can_cancel  # pip and pipx have put it in place by now
-        return Telling(f"{version} is in place" if there else f"{version} is ready", "Your terminals stay open.",
+        return Telling(f"{version} is in place" if there else f"{version} is ready",
+                       waits or "Your terminals stay open.",
                        lines=now.news if open_news else (), buttons=("Restart now", "What is new", "Later"))
     if now.stage == "swapping":
         if now.asked:
@@ -78,8 +80,10 @@ def telling(now: updating.Progress, command: str, *, open_news: bool = False, ca
         if now.touched:
             return Telling(f"{version} could not be put in place", "This one still runs. To do it by hand, close it and run:",
                            now.why, now.command, buttons=("Copy", "Later"))
-        return Telling("The update did not come through", "Nothing was changed. To do it by hand:", now.why, now.command,
-                       buttons=("Try again", "Copy", "Later"))
+        if now.command:  # trying again would not help
+            return Telling("The update did not come through", "Nothing was changed. To do it by hand:", now.why, now.command,
+                           buttons=("Copy", "Later"))
+        return Telling("The update did not come through", "Nothing was changed.", now.why, buttons=("Try again", "Later"))
     under = "Called off. Nothing was changed." if now.stage == "cancelled" else f"You have {__version__}"
     return Telling(f"tabmancer {version} is out", under, command="" if can else command, buttons=offer)
 
@@ -185,6 +189,7 @@ class UpdateCard(QWidget):
     whenever its bars move."""
 
     restart = Signal()  # 'Restart now'
+    later = Signal()  # 'Later'
     closed = Signal()  # put away: what is under way goes on
     seated = Signal(bool)  # Bit is in the card now (the window's own out of sight), or out of it
     moved = Signal()  # its place or its height is another
@@ -198,6 +203,7 @@ class UpdateCard(QWidget):
         self.motion, self.with_bit, self.new = motion, with_bit, new
         self.can = updates.upgrade_argv() is not None
         self.now = updater.progress if updater is not None else updating.Progress()
+        self.waits = ""  # what a version that is ready waits for
         self.open_news = False
         self.folded = False  # Bit left the card at this stage: something needs it
         self.scene: Scene | None = None
@@ -254,6 +260,12 @@ class UpdateCard(QWidget):
         """Whether it can be put away now: not in the seconds the new version is put in place."""
         return not self.now.asked or self.now.stage == "failed"
 
+    def wait_for(self, words: str) -> None:
+        """What the version that is ready waits for, before it goes in by itself; "" for only your word."""
+        if words != self.waits:
+            self.waits = words
+            self.build()
+
     def put_away(self) -> None:
         if not self.can_go():
             return
@@ -306,7 +318,7 @@ class UpdateCard(QWidget):
     def telling(self) -> Telling:
         if self.new is not None:
             return Telling(f"New in {self.new[0]}", lines=self.new[1], buttons=("Got it",))
-        return telling(self.now, self.command, open_news=self.open_news, can=self.can)
+        return telling(self.now, self.command, open_news=self.open_news, can=self.can, waits=self.waits)
 
     def build(self) -> None:
         told = self.telling()
@@ -458,6 +470,8 @@ class UpdateCard(QWidget):
             else:  # its own words come with it: before that, they are on its page
                 webbrowser.open(updates.release_url(self.now.version))
         else:  # Later, Hide, Got it
+            if name == "Later":
+                self.later.emit()
             self.put_away()
 
     def paintEvent(self, _event: QPaintEvent) -> None:

@@ -224,7 +224,9 @@ class WindowFront(QObject):
         the note, and no call for it (bitpet.Pet.set_questions)."""
         asks = self.question_of(event.session) if event.kind == alerts.NEEDS_YOU else ""
         kind = bitsays.KINDS.get(event.kind, "")
-        if event.note is not None:
+        if event.kind == alerts.NEWER and updates.upgrade_argv() is not None:
+            self.put(event.bit, kind)  # no command to run: its card has the button (found_newer)
+        elif event.note is not None:
             self.note_of(replace(event.note, words=asks) if asks else event.note, kind,
                          self.window().spoken_of((event.session,), done=event.kind == alerts.DONE) if event.kind in RUNS else None)
         elif event.bit is not None:
@@ -563,6 +565,7 @@ class WindowFront(QObject):
         window.engine.newer(version, command)
         if not window.demo:
             window.show_update(version, command, defer_while_loading=True)
+            window.tell_newer(version)
 
     def show_newer(self, version: str) -> None:
         """Beside the name in the top bar while the window is open, as the terminal's top bar has it."""

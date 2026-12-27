@@ -1,9 +1,10 @@
 """An update from the window, a step at a time, so that the window can show where it is (Updater, Progress).
 
 With uv the new version is first installed into a folder aside and started there once; nothing of the installed one is
-touched, and it can be called off. Then it waits for you: only 'Restart now' puts it in the place of the old one
-(updates.upgrade), as a window left open over the new files would load them into the old version. pip and pipx have
-no such folder: they upgrade first, and then it waits for the restart.
+touched, and it can be called off. Then it is ready, and the window says when it goes in the place of the old one
+(restart, updates.upgrade): at once, unless something in it is unfinished (MainWindow.update_waits_for), as a window left
+open over the new files would load them into the old version. pip and pipx have no such folder: they upgrade first, and
+then it waits for the restart.
 
 The window closes its own way after that, and opens again as the last thing it does (reopen)."""
 
@@ -42,7 +43,7 @@ class Part:
 
 @dataclass(frozen=True)
 class Progress:
-    """Where an update is. stage: "" (not begun), "preparing", "trying", "ready" (waits for 'Restart now'),
+    """Where an update is. stage: "" (not begun), "preparing", "trying", "ready" (waits for restart),
     "swapping", "restarting", "restart_waits" (all is in place, but the window stayed open), "failed", "cancelled"."""
 
     stage: str = ""
@@ -50,9 +51,9 @@ class Progress:
     parts: tuple[Part, ...] = ()
     can_cancel: bool = False
     why: str = ""  # failed: one line
-    command: str = ""  # failed: what to run by hand
+    command: str = ""  # failed, and trying again would not help: what to run by hand
     news: tuple[str, ...] = ()  # what is new, once the new version is here
-    asked: bool = False  # 'Restart now' was pressed: the window closes and comes back once it is in place
+    asked: bool = False  # it goes in now: the window closes and comes back once it is in place
     touched: bool = False  # the installed version was being replaced (failed: it may not be whole)
     since: float = field(default_factory=time.time, compare=False)  # when this stage began
 
@@ -113,7 +114,7 @@ class Updater:
             self._thread(self._drop)
 
     def restart(self, close: Callable[[], None]) -> None:
-        """'Restart now': the new version put in place, then close(), called from a thread: the window's to close
+        """The new version put in place, then close(), called from a thread: the window's to close
         itself and then to reopen()."""
         with self._lock:
             if self.progress.stage not in ("ready", "restart_waits") or self._called_off:
@@ -144,7 +145,7 @@ class Updater:
 
     def _failed(self, why: str, command: str = "") -> None:
         tidy()
-        self._say("failed", why=why[:240], command=command or updates.by_hand())
+        self._say("failed", why=why[:240], command=command)
 
     def _drop(self) -> None:
         tidy()
@@ -163,7 +164,8 @@ class Updater:
             self._say("swapping", **(clean | {"touched": True}))
             return self._upgraded("ready")
         if _fixed():
-            return self._failed(f"tabmancer was installed as the fixed version {__version__}, so uv keeps it there.")
+            return self._failed(f"tabmancer was installed as the fixed version {__version__}, so uv keeps it there.",
+                                updates.by_hand())
         self._say("preparing", can_cancel=True, **clean)
         tidy()
         mark = config_dir() / FOLDER / ".under-way"  # cleared first, by its name

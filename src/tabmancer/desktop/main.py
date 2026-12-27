@@ -70,6 +70,7 @@ from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QDockWidget,
     QFrame,
     QHBoxLayout,
@@ -79,9 +80,11 @@ from PySide6.QtWidgets import (
     QMenu,
     QMenuBar,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -210,6 +213,7 @@ TICK_MS = 100  # the live dot breathes and the clock goes on
 # percentile, 124 at worst), at 1 ms 32 (47), the count itself no slower; shorter still slows the count.
 SWITCH_SECONDS = 0.001
 INFO_LEAST = 20  # characters the info line keeps before the accounts give way
+UPDATE_WAIT_MS = 2000  # how often one that is ready looks whether something here is still unfinished
 IN_TRAY = "tabmancer_in_tray"  # a window of the window's that went to the tray with it
 LAYOUT_KEY = "main"  # desktop.json's
 ELSEWHERE = "Not in the window yet."
@@ -583,6 +587,10 @@ class MainWindow(QMainWindow):
         self._update_command = ""  # what upgrades by hand
         self.new_here: tuple[str, tuple[str, ...]] | None = None  # what is new, at a version's first start
         self.updater: updating.Updater | None = None  # the update asked for: it outlives its card
+        self.update_wanted = False  # asked for in the desktop's note, before its card is there
+        self.update_held = False  # 'Later' was pressed on a version that is ready: only 'Restart now' puts it in
+        self.update_timer = QTimer(self, interval=UPDATE_WAIT_MS)  # one that is ready, and something here is unfinished
+        self.update_timer.timeout.connect(self.update_goes_on)
         self.update_moved.connect(self.update_told)
         self.update_placed.connect(self.restart_for_update)
         self.other_key = OtherKey(self)
@@ -684,6 +692,7 @@ class MainWindow(QMainWindow):
             self.tray = tray.Tray(self)
             self.tray.opened.connect(self.come_forward)
             self.tray.quit.connect(self.quit_key)
+            self.tray.update.connect(self.update_now)
         self.sign = taskbar.Sign()  # how many need you, on its button in the taskbar
         self.tick()
         if self.workspace_mode == "canvas":
@@ -3634,8 +3643,26 @@ class MainWindow(QMainWindow):
         self._pending_update = None
         if self.updater is None or self.updater.progress.stage in updatecard.OVER:
             self.updater = updating.Updater(version, self.update_moved.emit)
+            self.update_held = False
         self._update_command = command
         self.open_update_card()
+        if self.update_wanted:
+            self.update_now()
+
+    def tell_newer(self, version: str) -> None:
+        """A newer version, told on the desktop too while this window is not the one you look at."""
+        if self.tray is not None and not self.isActiveWindow() and toast.enabled() and updates.upgrade_argv() is not None:
+            self.tray.tell_newer(version)
+
+    def update_now(self) -> None:
+        """The desktop's note was clicked: the window in front, and the update begins, as with its card's Update."""
+        self.come_forward()
+        self.update_wanted = self._pending_update is not None
+        if self.update_wanted or self.updater is None:
+            return  # still loading: once its card is there (show_update)
+        self.open_update_card()
+        if self.updater.progress.stage in updatecard.OVER:
+            self._update_card.press("Update")
 
     def open_update_card(self, new: tuple[str, tuple[str, ...]] | None = None) -> None:
         """The card of the update there is, at the stage it is in; new: what is new in this version instead, told once."""
@@ -3647,6 +3674,7 @@ class MainWindow(QMainWindow):
         card = updatecard.UpdateCard(self, self.accent, self.updater, command=self._update_command, new=new,
                                      motion=teamgraph.motion(), with_bit=self.pet.way != "away")
         card.restart.connect(self.put_update_in_place)
+        card.later.connect(self.hold_update)
         card.closed.connect(self.update_card_closed)
         card.seated.connect(self.bit_seated)
         card.moved.connect(self.update_card_moved)
@@ -3731,9 +3759,15 @@ class MainWindow(QMainWindow):
             self._update_card.fold()
 
     def update_told(self, now: updating.Progress) -> None:
-        """Where the update is (updating.Updater, from its thread). Put away, its card comes back when it has something
-        to ask: the new version is ready, or did not come."""
+        """Where the update is (updating.Updater, from its thread). A version that is ready goes in at once, unless
+        something here is unfinished (update_waits_for). Put away, its card comes back when it has something to say: the
+        new version waits, or did not come."""
         waits = now.stage in ("ready", "restart_waits")
+        if now.stage == "ready" and not self.closed and not self.update_held:
+            if not self.update_waits_for():
+                self.put_update_in_place()
+                return
+            self.update_timer.start()
         self.update_action.setText(f"tabmancer {now.version} is ready…" if waits else "Check for updates…")
         if self.closed:
             return
@@ -3741,9 +3775,40 @@ class MainWindow(QMainWindow):
             self._update_card.tell(now)
         elif waits or now.stage == "failed":
             self.open_update_card()
+        if now.stage == "ready" and self._update_card is not None and self._update_card.new is None:
+            self._update_card.wait_for("" if self.update_held else self.update_waits_for())
+
+    def update_waits_for(self) -> str:
+        """What a restart would cut short here, in the card's words; "" for nothing."""
+        if self.engine.state.queued or self.front.handing_now():
+            return "It goes in once the handover is done."
+        if any(asked.isVisible() for asked in self.findChildren(QDialog)):
+            return "It goes in once the window you have open is closed."
+        typed = QApplication.focusWidget()
+        words = (typed.text() if isinstance(typed, QLineEdit) and not isinstance(typed, FilterBox) else
+                 typed.toPlainText() if isinstance(typed, (QPlainTextEdit, QTextEdit)) and not typed.isReadOnly() else "")
+        return "It goes in once you are done typing." if words.strip() and self.isActiveWindow() else ""
+
+    def update_goes_on(self) -> None:
+        """Every few seconds while a version that is ready waits: in, once nothing is unfinished."""
+        now = self.updater.progress if self.updater is not None else None
+        if self.closed or self.update_held or now is None or now.stage != "ready":
+            self.update_timer.stop()
+        elif why := self.update_waits_for():
+            if self._update_card is not None and self._update_card.new is None:
+                self._update_card.wait_for(why)
+        else:
+            self.update_timer.stop()
+            self.put_update_in_place()
+
+    def hold_update(self) -> None:
+        """'Later' on a version that is ready: it stays aside till 'Restart now' (Help ▸ tabmancer … is ready…)."""
+        if self.updater is not None and self.updater.progress.stage == "ready":
+            self.update_held = True
 
     def put_update_in_place(self) -> None:
-        """'Restart now': once the new version is in the old one's place, the window closes and comes back."""
+        """Once the new version is in the old one's place, the window closes and comes back."""
+        self.update_timer.stop()
         if self.updater is not None:
             self.updater.restart(self.update_placed.emit)
             if self._update_card is not None:

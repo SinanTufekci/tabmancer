@@ -319,3 +319,30 @@ def test_restart_for_an_update_asks_first_then_opens_the_window_again(qapp, worl
     assert main.run(days=3, include_all=True) == 0
     assert seen == ["restart_waits", (False, False)]
     assert again == [(["--days", "3", "--all"], False)]
+
+
+def test_a_newer_version_is_a_note_that_updates(qapp, window, icons, monkeypatch):
+    from tabmancer import updates
+
+    shown = window(start=False)
+    begun = []
+    shown.tray.update.connect(lambda: begun.append(True))
+    monkeypatch.setattr(shown, "isActiveWindow", lambda: False)
+    shown.tell_newer("9.9.9")  # a checkout of the source: nothing it could do by itself
+    assert not icons.said
+    monkeypatch.setattr(updates, "upgrade_argv", lambda: ["uv", "tool", "upgrade", "tabmancer"])
+    shown.tell_newer("9.9.9")
+    title, words = icons.said[-1]
+    assert title == "tabmancer 9.9.9 is out" and "Click here to update" in words and "uv" not in words
+    shown.tray.icon.messageClicked.emit()
+    assert begun == [True]
+    shown.tray.tell_kept()
+    shown.tray.icon.messageClicked.emit()  # where the window went: a click there updates nothing
+    assert begun == [True]
+    icons.said.clear()
+    monkeypatch.setattr(shown, "isActiveWindow", lambda: True)
+    shown.tell_newer("9.9.9")  # you look at it: its card is there
+    monkeypatch.setattr(shown, "isActiveWindow", lambda: False)
+    monkeypatch.setattr(toast, "enabled", lambda: False)
+    shown.tell_newer("9.9.9")
+    assert not icons.said
