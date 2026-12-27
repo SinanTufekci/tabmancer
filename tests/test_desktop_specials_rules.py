@@ -27,7 +27,8 @@ MEMBERS = [G.Member("shop", "lead", True, "idle", session="s1"), G.Member("shop"
            G.Member("shop", "ui", session="s3"), G.Member("blog", "lead", True, "idle", session="b1")]
 # What is said for each of them to come: the last of these is the special one.
 SAID = {"done.flag": [("done", {})], "done.cup": [("done", {"kept": True})], "report.train": [("report", {"weight": 1.0})],
-        "answer.puzzle": [("answer", {"fits": True})], "plain.snake": [("plain", {"weight": 0.1})] * pixelway.IN_A_ROW}
+        "answer.puzzle": [("answer", {"fits": True})], "plain.snake": [("plain", {"weight": 0.1})] * pixelway.IN_A_ROW,
+        "trouble.vermin": [("trouble", {})], "handover.box": [("handover", {})]}
 
 
 class Clock:
@@ -119,7 +120,9 @@ def test_the_listeners_eyes_are_never_covered(space, name, a, b):
 def test_one_that_closes_meanwhile_leaves_nothing_behind(space, name, gone):
     for wait in (0.05, 0.8, 1.9):
         space.set_members(MEMBERS)
-        fly(space, flowing.AGAIN + 30)
+        fly(space, 30)
+        space.flows.gone.clear()  # as after flowing.AGAIN
+        space.flows.seen_last.clear()
         g = special(space, name)
         fly(space, wait)
         space.set_members([m for m in MEMBERS if m.key != gone])
