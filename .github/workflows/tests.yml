@@ -127,6 +127,30 @@ jobs:
         shell: bash
         run: uv run --locked --extra desktop --extra terminal pytest -q -n auto --dist loadscope ${{ matrix.tests }}
 
+  # The Windows setup on a machine that has never seen tabmancer: built, run without a window, what it leaves behind looked
+  # at, and taken away again. It installs this checkout's wheel, not the version on PyPI.
+  setup:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          python-version: "3.13"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+      - name: NSIS
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis --version 3.11 --no-progress -y }
+      - run: uv sync --locked --extra desktop
+      - run: uv run --locked --extra desktop python packaging/windows/build.py
+      - run: uv build --wheel
+      - name: Install, look, and take it away
+        run: ./packaging/windows/try.ps1 -Setup dist/tabmancer-setup.exe -Wheel (Get-ChildItem dist/*.whl)[0]
+
   # The newest Textual, past the pin in pyproject.toml. sixel.py overrides Textual internals (_display,
   # _end_update, _driver, ChopsUpdate.render_segments), so a new major can break Bit without an error.
   # Allowed to fail: a red run here says to look before raising the pin, it does not block a release.

@@ -17,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import shiboken6
 from PySide6.QtCore import QPoint, QRect
-from PySide6.QtWidgets import QApplication, QMainWindow, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QMainWindow, QWidget
 
 from tabmancer import updates, updating, whatsnew
 from tabmancer.desktop import bitpet, frame, house, look, main, teamgraph, updatecard
@@ -81,9 +81,14 @@ def test_what_it_says_at_each_stage():
     ready = said("ready", can_cancel=True, news=NEWS)
     assert ready.title == "9.9.9 is ready" and ready.buttons[0] == "Restart now" and not ready.lines
     assert said("ready").title == "9.9.9 is in place"  # pip and pipx put it there first
+    waiting = updatecard.telling(now("ready", can_cancel=True), "the command", waits="It waits for this.")
+    assert waiting.under == "It waits for this." and waiting.buttons == ready.buttons
     assert said("swapping", asked=True).beside == () and said("swapping").beside == ("Hide",)
-    early = said("failed", why="no network", command=BY_HAND)
-    assert early.why == "no network" and early.command == BY_HAND and "Nothing was changed" in early.under
+    early = said("failed", why="no network")
+    assert early.why == "no network" and not early.command and "Nothing was changed" in early.under
+    assert early.buttons == ("Try again", "Later")
+    fixed = said("failed", why="installed as one version", command=BY_HAND)  # trying again would not help
+    assert fixed.command == BY_HAND and fixed.buttons == ("Copy", "Later")
     late = said("failed", why="denied", command=BY_HAND, touched=True)
     assert "could not be put in place" in late.title and "Nothing was changed" not in late.under
     assert late.buttons == ("Copy", "Later")
@@ -181,6 +186,7 @@ def test_called_off_bit_gets_its_old_parts_back_and_is_out_of_the_card(qapp):
 def test_it_stands_on_the_bar_under_the_right_column_and_beside_the_preview(qapp, window):
     shown = window()
     shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
     card, canvas = shown._update_card, shown.canvas
     column = canvas.activity_hud.geometry()
     assert (card.geometry().left(), card.geometry().right()) == (column.left(), column.right())
@@ -200,6 +206,7 @@ def test_it_stands_on_the_bar_under_the_right_column_and_beside_the_preview(qapp
 def test_the_windows_bit_is_out_of_sight_while_it_is_in_the_card(qapp, window):
     shown = window()
     shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
     card, pet = shown._update_card, shown.pet
     assert [floor[0] for floor in shown.canvas_extra_floors()] == [card.objectName()]
     shown.update_told(now("ready"))
@@ -219,6 +226,7 @@ def test_put_away_it_comes_back_when_it_is_ready_and_when_asked(qapp, window, mo
     monkeypatch.setattr(updates, "check_now", lambda: pytest.fail("PyPI asked, with an update under way"))
     shown = window()
     shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
     shown._update_card.buttons["Update"].click()
     shown._update_card.buttons["Hide"].click()
     assert shown._update_card is None
@@ -243,6 +251,7 @@ def test_restart_now_goes_through_the_window(qapp, window, monkeypatch):
         close()
 
     shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
     shown.updater.restart = restart
     shown.update_told(now("ready"))
     shown._update_card.buttons["Restart now"].click()
@@ -273,6 +282,7 @@ def test_a_versions_first_start_tells_what_is_new_before_what_is_newer(qapp, win
 def test_let_out_of_the_card_bit_stands_on_its_edge_wherever_it_was(qapp, window):
     shown = window()
     shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
     card, life = shown._update_card, shown.pet.life
     life.set_ledges(shown.pet.ledges())
     life.put_on("window", 0.1)
@@ -315,6 +325,7 @@ def test_with_bit_away_the_card_is_words_only(qapp, window):
     bitpet.save_way("pixels")
     shown = window()
     shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
     shown.update_told(now("ready"))
     assert shown._update_card.scene is not None
     shown.pet.way = "away"
@@ -465,3 +476,92 @@ def test_a_window_deleted_with_a_borrower_open_takes_bit_with_it(qapp):
         shiboken6.delete(host)
         qapp.processEvents()
         assert not shiboken6.isValid(pet) and not pet.lent
+
+
+@pytest.fixture
+def placed(monkeypatch):
+    """The versions put in place, instead of uv doing it."""
+    kept = []
+    monkeypatch.setattr(updating.Updater, "restart", lambda self, close: kept.append(self.progress.version))
+    return kept
+
+
+def ready_in(shown) -> None:
+    """The new version is got ready, as the updater's thread tells it."""
+    shown.updater.progress = now("ready", can_cancel=True, news=NEWS)
+    shown.update_told(shown.updater.progress)
+
+
+def test_one_press_and_the_rest_goes_by_itself(qapp, window, placed):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    shown._update_card.buttons["Update"].click()
+    assert "restarts by itself" in shown._update_card.telling().under
+    ready_in(shown)
+    assert placed == ["9.9.9"]  # no 'Restart now' in between
+
+
+def test_what_is_unfinished_here_is_waited_for(qapp, window, placed):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    form = QDialog(shown)
+    form.show()
+    ready_in(shown)
+    card = shown._update_card
+    assert placed == [] and "window you have open" in card.telling().under and "Restart now" in card.buttons
+    shown.engine.state.queued["a session"] = "self"
+    form.close()
+    shown.update_goes_on()
+    assert placed == [] and "handover" in card.telling().under  # the next thing, in its words
+    shown.engine.state.queued.clear()
+    shown.update_goes_on()
+    assert placed == ["9.9.9"] and not shown.update_timer.isActive()
+
+
+def test_words_being_typed_are_waited_for_but_not_a_filter(qapp, window, placed, monkeypatch):
+    shown = window()
+    monkeypatch.setattr(shown, "isActiveWindow", lambda: True)
+    typed = QLineEdit("half a sent", shown)
+    monkeypatch.setattr(main.QApplication, "focusWidget", lambda: typed)
+    assert "typing" in shown.update_waits_for()
+    typed.clear()
+    assert shown.update_waits_for() == ""
+    box = main.FilterBox(shown)
+    box.setText("api")
+    monkeypatch.setattr(main.QApplication, "focusWidget", lambda: box)
+    assert shown.update_waits_for() == ""
+
+
+def test_later_holds_it_till_you_say_so(qapp, window, placed):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    form = QDialog(shown)
+    form.show()
+    ready_in(shown)
+    shown._update_card.buttons["Later"].click()
+    form.close()
+    shown.update_goes_on()
+    assert placed == [] and not shown.update_timer.isActive()
+    shown.check_updates_now()  # Help: tabmancer 9.9.9 is ready…
+    shown._update_card.buttons["Restart now"].click()
+    assert placed == ["9.9.9"]
+
+
+def test_the_desktops_note_begins_it(qapp, window):
+    shown = window()
+    shown.show_update("9.9.9", "the command")
+    shown._update_card.buttons["Later"].click()
+    assert shown._update_card is None
+    shown.update_now()
+    assert shown.updater.progress.stage == "preparing" and shown._update_card.now.stage == "preparing"
+    shown.update_now()  # clicked again: the same one
+    assert shown.updater.progress.stage == "preparing"
+
+
+def test_the_desktops_note_clicked_while_it_loads_begins_it_later(qapp, window):
+    shown = window()
+    shown._pending_update = ("9.9.9", "the command")
+    shown.update_now()
+    assert shown._update_card is None and shown.update_wanted
+    shown.show_update("9.9.9", "the command")
+    assert shown.updater.progress.stage == "preparing" and not shown.update_wanted

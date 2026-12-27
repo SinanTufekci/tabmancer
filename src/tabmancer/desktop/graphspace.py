@@ -70,23 +70,16 @@ from .. import accounts, clis, teamtints
 from .. import viewmodel as VM
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
-from . import faces, jobgear, look, poses, signs
+from . import faces, jobgear, look, poses, reacts, signs
 from .faces import mark_of
 from .panelparts import Face as OneFace
+from .pixelheads import Known
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
 from .spaceanswers import Answers
+from .spacearrange import Arranged, Before, Looked
 from .spacearrive import Arrivals
-from .spaceflights import (  # noqa: F401  (some only for those who import them from here)
-    FOLDS,
-    NO_LETTERS,
-    Flight,
-    Flights,
-    SmokePuff,
-    SpaceRing,
-    StreamMote,
-    UserShot,
-)
+from .spaceflights import FOLDS, Flights, SpaceRing
 from .spaceformation import (
     Dot,
     Home,
@@ -104,14 +97,16 @@ from .spacemessages import (
     EVERYONE,
     JUST_SAID,
     Messages,
+    Unread,
     Wire,
     cross_wires,
+    fresh_teams,
     key_of,
+    open_questions,
     pair,
     said_in,
-    waiting_mail,
+    waiting_letters,
 )
-from .spacepixels import Felt
 from .spacetalk import Pairs, Said, TalkNote, TalkOf, Who, between, near_path, note_spot
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
@@ -121,7 +116,6 @@ from .teamgraph import (
     ASK_SIGN,
     CALMS,
     GLOW_SECONDS,
-    LIT_SECONDS,
     NO_WORDS,
     YOU,
     Breaths,
@@ -142,6 +136,7 @@ from .teamgraph import (
 
 FRAME_MS = 16  # 60 a second, only while something moves
 QUICK_MS = 33  # a head's hop, or its going over into another state
+CROWD, CROWD_HZ = 6, 30  # with more heads than this that do something about a message each is drawn so often a second
 RESETTLE_MS = 90  # calm or no motion: a setting's new rest this long after its slider last moved
 PICKED_TINTS = list(teamtints.COLOURS.values())  # a team's, none a state's: what you can give one, and the order they are given
 TINTS = PICKED_TINTS[:6]  # the first of them, which what is no team wears too
@@ -173,7 +168,6 @@ GUEST_WAYS = ((1.0, 0.0), (-1.0, 0.0), (0.8, -0.8), (-0.8, -0.8), (0.0, -1.0), (
 GUEST_LIFTS = (4.0, 16.0, 32.0, 52.0)  # pixels from its rim
 BUBBLE_LIFTS = (0.0, 14.0, 30.0)  # farther off when nothing nearer is clear
 BOB, BOB_SECONDS, POP_SECONDS = 1.6, 2.8, 0.35
-STILL = Felt()  # a head nothing of yours comes to
 ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 PICK_MORE = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier  # with a click: one more
 LINK_TIP = "Tied by hand. Right-click: remove this link"
@@ -354,6 +348,7 @@ class Node:
     context: float | None = None  # 0..1 context fullness
     activity: str = ""  # live tool trace while working
     pinned: bool = False  # locked by you: Tidy up, a team carried along and a drop beside it leave it there
+    bound: tuple[float, float] | None = None  # pinned elsewhere and on its way there: where
     account: str = ""  # configured multi-account profile name (e.g. "Work"), "" for single-dir
     account_color: str = ""  # configured profile hex accent color
     mark: str = ""  # why it stopped, as a sign (Member.mark)
@@ -404,7 +399,7 @@ class Node:
         if self.key == YOU:
             return Dot(YOU, YOU, half=24.0, above=self.radius + 6.0, below=self.radius + 22.0, you=True)
         return Dot(self.key, self.name, self.team, self.lead, self.room + 3.0, self.radius + (20.0 if self.lead else 13.0),
-                   self.radius + 37.0, self.project, (self.x, self.y) if self.pinned else None)
+                   self.radius + 37.0, self.project, (self.bound or (self.x, self.y)) if self.pinned else None)
 
 
 @dataclass
@@ -429,7 +424,7 @@ class Link:
     kind: str  # lead, bus, kin (a team nobody leads: drawn not), you, cross (between teams), rel (tied by hand)
     born: float
     count: int = 0
-    lit_at: float = -math.inf  # a message landed: the link glows in its colour, then fades
+    lit_at: float = -math.inf  # a new one: it glows in its colour, then fades
     lit: str = look.TEXT
     at: float = 0.0  # the last message, in epoch seconds (0: not known)
     last: str = ""  # who said it: a dot's key, or YOU
@@ -605,6 +600,7 @@ class Space:
                 n.x, n.y = n.fx, n.fy
             elif n.key in aims and n.key != self.ghost_key:
                 n.x, n.y = aims[n.key]
+            n.bound = None
         self.waits.clear()
         self.alpha = 0.0
 
@@ -630,7 +626,7 @@ class Thread:
         return out
 
 
-class GraphSpace(Flights, QWidget):
+class GraphSpace(Flights, Arranged, QWidget):
     """The space. set_members() gives it the open members and the wires each poll, send() a message to fly."""
 
     picked = Signal(str, str)  # a member's team and its session: the Preview follows it
@@ -729,6 +725,8 @@ class GraphSpace(Flights, QWidget):
         self.canvas_homes: dict[str, Home] = {}  # the canvas's: kept across restarts (homes_changed)
         self.homes_told: dict = {}
         self.shaped: dict[str, tuple[dict[str, Home], dict[str, Home]]] = {}  # a team put into a shape: before, after
+        self.tried: Looked | None = None  # an arrangement of all of it is only looked at (try_whole): what it was before
+        self.arranged: Before | None = None  # the last arrangement of all of it: the way back
         self.shaped_all: set[str] = set()  # the teams the last shape for all of them was for
         self.laid: tuple = ()  # what the bodies were last arranged for: the same again moves nothing
         self.laid_size = PLAIN_SKY  # the ground they were laid out for
@@ -736,13 +734,18 @@ class GraphSpace(Flights, QWidget):
         self.held: dict[str, tuple[float, float]] = {}  # the heads a drag takes along, each from the pointer
         self.carrying: str | None = None  # the team a drag takes along by its lead or its name
         self.cache: tuple[QPixmap, ...] | None = None  # the still picture: under the auras, over them, over the messages
+        self.crowded, self.felt_at = False, 0  # many heads do something about a message; the last beat they were drawn at (feel)
+        self.new_line = False  # a link more than in it: only the lowest of the three is drawn again
         self.frames = QTimer(self)
         self.frames.setTimerType(Qt.TimerType.PreciseTimer)
         self.frames.setInterval(FRAME_MS)
         self.frames.timeout.connect(self.on_frame)
-        self.unlit = QTimer(self)  # calm: a link lit by a message goes back after LIT_SECONDS
+        self.unlit = QTimer(self)  # calm: a message's still body goes
         self.unlit.setSingleShot(True)
-        self.unlit.timeout.connect(self.redraw)
+        self.unlit.timeout.connect(self.put_out)
+        self.later = QTimer(self)  # a scene that stands goes on then (call_again)
+        self.later.setSingleShot(True)
+        self.later.timeout.connect(lambda: self.wake(physics=False))
         self.unsaid = QTimer(self)  # calm, no motion: an answered question's bubble goes
         self.unsaid.setSingleShot(True)
         self.unsaid.timeout.connect(self.redraw)
@@ -1050,14 +1053,24 @@ class GraphSpace(Flights, QWidget):
         tall = self.view_height() - (SKY_ABOVE if self.canvas_mode and self.height() > 480 else TEAM_ABOVE)
         return max(300.0, self.width() - left - right), max(140.0, tall)
 
+    def sky_below(self) -> float:
+        """How far over the space's foot what fits in the view ends."""
+        return (SKY_ABOVE if self.canvas_mode and self.height() > 480 else 0.0) / 2
+
+    def standing(self) -> tuple:
+        """Who is here, and where those pinned are: what the places were last given for."""
+        space = self.space
+        return (frozenset((n.key, n.lead, (n.bound or (n.x, n.y)) if n.pinned else None) for n in space.alive()),
+                tuple(sorted((t, made) for t, (made, _) in space.rosters.items())))
+
     def arrange(self, force: bool = False) -> bool:
         """Whoever has no place yet given one, those gone let go: True when who is here changed (or force: all to
         their homes again). A new one alone in its team starts at its place, others glide there from their lead."""
-        space = self.space
-        wants = (frozenset((n.key, n.lead, (n.x, n.y) if n.pinned else None) for n in space.alive()),
-                 tuple(sorted((t, made) for t, (made, _) in space.rosters.items())))
+        space, wants = self.space, self.standing()
         if wants == self.laid and not force and not self.unplaced:
             return False
+        if self.tried is not None:  # somebody came or went while an arrangement is only looked at: back from it first
+            self.try_whole()
         self.laid = wants
         space.size = self.laid_size = self.open_ground()
         space.arrange(again=force)
@@ -1168,15 +1181,17 @@ class GraphSpace(Flights, QWidget):
         keys = [home_key(n.key) for n in self.space.alive() if n.team == team]
         return {k: replace(self.space.homes[k]) for k in keys if k in self.space.homes}
 
-    def put_down(self, words: str, homes: dict[str, Home]) -> None:
-        """Heads sent elsewhere by a click: drawn, saved and undone as after a drag. homes: as they were."""
+    def put_down(self, words: str, homes: dict[str, Home], pins: dict[str, tuple[float, float]] | None = None) -> None:
+        """Heads sent elsewhere by a click: drawn, saved and undone as after a drag. homes, pins: as they were."""
         self.moved = True
         self.clear_ways()
         self.changed()
         self.tell_homes()
-        self.before_hand = homes, dict(self.pinned_positions)
+        self.before_hand = homes, dict(self.pinned_positions) if pins is None else pins
         self.tell_moved(words)
         self.viewport_changed.emit()
+        if pins is not None and pins != self.pinned_positions:
+            self.pins_changed.emit(dict(self.pinned_positions))
 
     def set_pinned_positions(self, pins: dict[str, tuple[float, float]]) -> None:
         """Load saved session node pin positions and lock matching alive nodes in place."""
@@ -1375,7 +1390,10 @@ class GraphSpace(Flights, QWidget):
         link = self.space.links.get(k)
         if link is None:
             link = self.space.links[k] = Link(k[0], k[1], kind, self.now() if self.lively() else -math.inf)
-            self.cache = None
+            if self.hovered is None:
+                self.new_line = True
+            else:  # what is lit, and the words at the lines of the one under the pointer
+                self.cache = None
         return link
 
     def lay_again(self) -> None:
@@ -1618,6 +1636,7 @@ class GraphSpace(Flights, QWidget):
             for rect in (*self._last_flight_rects, *cur_rects):
                 self.update(rect)
             self._last_flight_rects = cur_rects
+            self.feel(now)
         if cam_moved:
             self.viewport_changed.emit()
         if full != self.full or not self.moving(now):
@@ -1639,8 +1658,10 @@ class GraphSpace(Flights, QWidget):
 
     def face_rect(self, n: Node, now: float) -> QRect:
         """As far as a head and what moves at it reach now: less than aura_rect for one that nothing happens to."""
+        if n.key in self.talk.heads(now) or n.key in self.scenes.heads(now):
+            return self.react_rect(n)
         if (n.state in ("needs", "asks") or not n.live or now - n.turned < 2 * poses.TURN or n.key in self.sprung
-                or self.letters_of(n.key, now) is not NO_LETTERS):
+                or self.minds(n.key, now)):
             return self.aura_rect(n)
         up = 1.95 * n.radius if n.state == "idle" and poses.zed(n.key, now) < 1.2 else 0.0  # its z
         spot, reach = self.to_screen(n.x, n.y), max(up, 1.6 * n.radius, n.radius + 9.0, n.radius * faces.reach(n.key, n.lead)) * self.cam.s + 2
@@ -1789,6 +1810,8 @@ class GraphSpace(Flights, QWidget):
         """Where the minimap stands now (empty: nowhere): the names it lies on look for another place, the others stay."""
         if box != self.corner:
             self.corner = QRectF(box)
+            if self.fitting and self.space.alive():
+                self.redraw()
             under = [team for team, label in self.labels.items() if label.intersects(box)]
             for team in under:
                 self.name_at.pop(team, None)
@@ -1823,19 +1846,40 @@ class GraphSpace(Flights, QWidget):
             pad_left = pad_right = 320.0
         usable_w = max(120.0, self.width() - pad_left - pad_right)
         usable_h = max(90.0, self.view_height() - above - (136.0 if self.canvas_mode and self.height() > 480 else 0.0))
-        s = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
+        most = FOCUS_MOST if (focus is not None or spot is not None) else (1.55 if self.canvas_mode else FIT_MOST)
+        room = QRectF(pad_left, self.view_height() - self.sky_below() - usable_h, usable_w, usable_h)
+        views = [self.view_in(room, nodes, most)]
+        rooms = self.rooms(room)
+        if len(rooms) > 1 and self.on_map(nodes, views[0]):  # the minimap stands on one of them: over it, or beside it
+            views += [self.view_in(room, nodes, most) for room in rooms[1:]]
+            views = [max(views[1:], key=lambda view: view.s)]
+        self.aim = views[0]
+        self.tell_zoom()
+
+    def view_in(self, room: QRectF, nodes: list[Node], most: float) -> Camera:
+        """These heads and their words as large as they fit in this part of the screen."""
+        s = most
         for _ in range(10):  # farther out the words keep their size, so their boxes are larger there: a few steps to it
             left, top, right, bottom = boxes_round(nodes, s)
-            fits = max(0.2, min(s, usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top)))
+            fits = max(0.2, min(s, room.width() / max(1.0, right - left), room.height() / max(1.0, bottom - top)))
             if fits > s - 0.002:
                 break
             s = fits
         if s < NO_NAMES:  # no words there: as near as the heads alone let it be
             left, top, right, bottom = boxes_round(nodes, NO_NAMES)
-            s = max(s, min(NO_NAMES, usable_w / max(1.0, right - left), usable_h / max(1.0, bottom - top)))
-        cx = (left + right) / 2 - (pad_left - pad_right) / (2.0 * s)
-        self.aim = Camera(cx, (top + bottom) / 2 - above / 2 / s, s)
-        self.tell_zoom()
+            s = max(s, min(NO_NAMES, room.width() / max(1.0, right - left), room.height() / max(1.0, bottom - top)))
+        return Camera((left + right) / 2 - (room.center().x() - self.width() / 2) / s,
+                      (top + bottom) / 2 - (room.center().y() - self.view_height() / 2) / s, s)
+
+    def on_map(self, nodes: list[Node], view: Camera) -> bool:
+        """Whether the minimap would stand on one of them or on its words, seen so."""
+        box = self.map_box()
+        for n in nodes if not box.isEmpty() else ():
+            left, top, right, bottom = boxes_round([n], view.s)
+            at = QPointF((left - view.x) * view.s + self.width() / 2, (top - view.y) * view.s + self.view_height() / 2)
+            if box.intersects(QRectF(at, QSizeF((right - left) * view.s, (bottom - top) * view.s))):
+                return True
+        return False
 
     def in_view(self, nodes: list[Node]) -> bool:
         """Whether these will stand where you look now."""
@@ -2072,7 +2116,6 @@ class GraphSpace(Flights, QWidget):
             return
         self.world(p)
         held = self.held_team()
-        lit_calm = self.mode == "calm"
         self.threads = {}
         for link in self.space.links.values():
             if link.kind == "cross" and (a := nodes.get(link.a)) is not None and (b := nodes.get(link.b)) is not None:
@@ -2091,8 +2134,6 @@ class GraphSpace(Flights, QWidget):
             told = (link.a, link.b) in self.talk_lit or (link.a, link.b) in self.talk_open
             on = on or told
             colour = self.colour_of(a if a.key != YOU else b)
-            if lit_calm and 0 <= now - link.lit_at < LIT_SECONDS:
-                colour, on = link.lit, True
             if link.kind == "cross" and not on and not self._opened(self.pair_of(a, b)):
                 continue  # in the thread between the two teams
             both_closed = a.key != YOU and b.key != YOU and not a.live and not b.live
@@ -2440,7 +2481,10 @@ class GraphSpace(Flights, QWidget):
         if r <= 0.3:
             return
         if n.key == YOU:
-            faces.you(p, spot, r, alpha)
+            if flows := self.unwound(now):
+                self.draw_unwound(p, n, flows, now)
+            else:
+                faces.you(p, spot, r, alpha)
             return
         seen = r * self.cam.s * (1.0 if n.live else CLOSED)
         q = poses.still(n.face, seen)
@@ -2488,21 +2532,60 @@ class GraphSpace(Flights, QWidget):
             p.drawEllipse(spot, r + 8.4, r + 8.4)
 
     def pose_of(self, n: Node, now: float, seen: float) -> poses.Pose:
-        """How a head holds itself now: its own way, a change of state, the messages it sends and gets; and its eyes on
-        your squares, or on Bit coming down (gaze_of)."""
-        said = self.letters_of(n.key, now)
+        """How a head holds itself now: its own way, a change of state, all that messages do to the two they go between
+        (reacts) and to the eyes of those they pass; else its eyes on your squares, or on Bit coming down (gaze_of)."""
         since = now - n.turned if now >= n.turned else 99.0  # on its way here it turns only once it is there
-        q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since,
-                       came=said.came, way=said.way, went=said.went, out=said.out)
-        gaze = self.gaze_of(n.key, now) if said.came > poses.FELT else None
-        if gaze is None:
-            return q
-        since = min((now - shot.start for shot in self.user_shots if shot.b == n.key and shot.start <= now), default=99.0)
-        return poses.mix(q, poses.turned_to(q, gaze), poses.smooth((since - 0.3) / 0.2))
+        if not n.live or not self.lively():
+            return poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since)
+        if self.crowded:
+            now = math.floor(now * CROWD_HZ) / CROWD_HZ
+        q = poses.pose(n.face, n.key, now, seen=seen, stir=self.stir_of(n, now), since=since)
+        heard, spot, plays = self.talk.of(n.key, now), self.to_screen(n.x, n.y), n.key in self.scenes.heads(now)
+        at = reacts.Spot(spot.x(), spot.y(), max(1.0, seen))
+        if heard or plays:
+            held = reacts.Held(q)
+            reacts.react(held, n.key, n.state, at, heard, now)
+            self.scenes.hold(n.key, held, now, n.state)
+            q = held.pose(seen)
+        elif n.state in faces.ALIVE and (noses := [nose for h, nose in self.talk.noses() if math.dist(nose, at[:2]) < reacts.SEES]):
+            held = reacts.Held(q)
+            reacts.watch(held, at, noses)
+            q = held.pose(seen)
+        elif (gaze := self.gaze_of(n.key, now)) is not None:
+            shot = min((now - shot.start for shot in self.user_shots if shot.b == n.key and shot.start <= now), default=99.0)
+            q = poses.mix(q, poses.turned_to(q, gaze), poses.smooth((shot - 0.3) / 0.2))
+        return self.flows.posed(n.key, q, now)
+
+    def call_again(self, at: float) -> None:
+        """Frames again from then on (the space's clock): at once, or never."""
+        now = self.now()
+        if at <= now:
+            self.later.stop()
+            self.wake(physics=False)
+        elif at < math.inf:
+            self.later.start(min(int((at - now) * 1000) + 5, 3_600_000))
+        else:
+            self.later.stop()
+
+    def react_rect(self, n: Node) -> QRect:
+        """As far as a head that does something about a message reaches: it leaps, and its hat over it."""
+        spot, r, s = self.to_screen(n.x, n.y), n.radius, self.cam.s
+        side, up = max(r + 17, 2.1 * r) * s + 3, 3.8 * r * s + 3
+        return QRectF(spot.x() - side, spot.y() - up, 2 * side, up + side).toAlignedRect()
+
+    def feel(self, now: float) -> None:
+        """Those that do something about a message drawn anew, in each frame; where there are many, in every other."""
+        nodes = self.space.nodes
+        heads = [nodes[key] for key in self.talk.heads(now) | self.scenes.heads(now) if key in nodes and key != YOU]
+        crowded, before = len(heads) > CROWD, self.felt_at
+        self.crowded, self.felt_at = crowded, math.floor(now * CROWD_HZ)
+        if not crowded or self.felt_at != before:
+            for n in heads:
+                self.update(self.react_rect(n))
 
     def draw_alive(self, p: QPainter, now: float, region: QRegion | None = None) -> None:
         """The heads while the space is awake, over what stands round them (draw_round): each in its pose (pose_of),
-        with its ring that turns, or its pulse. A dot your squares move (sprung) is drawn here whole. region: only those
+        with its ring that turns, or its pulse. Your dot while your squares move it (sprung) is drawn here. region: only those
         in it."""
         if not self.lively():
             return
@@ -2516,21 +2599,18 @@ class GraphSpace(Flights, QWidget):
                 continue
             if region is not None and not region.intersects(self.face_rect(n, now)):
                 continue
-            felt = self.felt(n.key, now) if sprung else STILL
             p.save()
-            if felt is not STILL:
-                p.translate(n.x, n.y)
-                p.scale(felt.big * felt.wide, felt.big * felt.tall)
-                p.translate(-n.x, -n.y)
             if n.key == YOU:
+                left = self.left_of_you(now)
+                p.translate(n.x, n.y)
+                p.scale(left, left)
+                p.translate(-n.x, -n.y)
                 self.draw_dot(p, n, now, lit)
             else:
-                if sprung:
-                    self.draw_round(p, n, now)
-                self.draw_moving(p, n, now, felt.smile)
+                self.draw_moving(p, n, now)
             p.restore()
 
-    def draw_moving(self, p: QPainter, n: Node, now: float, smile: float) -> None:
+    def draw_moving(self, p: QPainter, n: Node, now: float) -> None:
         """A head in its pose, going over from the face it had before."""
         spot, r, alpha = self.dot_at(n, now)
         since = now - n.turned
@@ -2542,8 +2622,6 @@ class GraphSpace(Flights, QWidget):
         seen, way = r * self.cam.s, n.face
         tint = self.closed_ink(n, shut) if shut else self.colour_of(n)
         q = self.pose_of(n, now, seen)
-        if smile:
-            q = poses.turned_to(q, None, smile)
         if n.live:
             reach = faces.ring_at(r, n.cli)
             if n.state in faces.TURNING:
@@ -2554,7 +2632,7 @@ class GraphSpace(Flights, QWidget):
             faces.eyes(p, spot, r, way, alpha * (1 - 0.2 * shut), seen=seen, q=q, before=n.before, since=since,
                        ink=tint if way == "closed" else "", key=n.key)
         if way == "idle":
-            faces.zs(p, spot, r, n.key, now, alpha * self.stir_of(n, now))
+            faces.zs(p, spot, r, n.key, now, alpha * self.stir_of(n, now) * (1 - q.woken))
         self.draw_marks(p, n, spot, r, alpha, q)
 
     def draw_picks(self, p: QPainter) -> None:
@@ -2870,8 +2948,9 @@ class GraphSpace(Flights, QWidget):
             p.fillPath(shape, QColor(ASK))
             sign = QRectF(box.left(), box.top(), 20.0 if bubble.words else box.width(), box.height())
             if said is not None and told:
-                self.draw_tick(p, sign.center(), clamp((now - said.lands) / 0.3) if lively else 1.0)
-            else:
+                if (since := now - said.lands - said.signed) > 0.0 or not lively:
+                    self.draw_tick(p, sign.center(), clamp(since / 0.3) if lively else 1.0)
+            elif said is None or now < said.knocked:
                 p.setFont(ui_px(13, True))
                 p.setPen(QColor(ASK_SIGN))
                 p.drawText(sign, Qt.AlignmentFlag.AlignCenter, "?")
@@ -3111,7 +3190,7 @@ class GraphSpace(Flights, QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        has_flights = bool(self.flights or self.smoke)
+        has_flights = bool(self.smoke) or self.flows.seen()
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)
@@ -3127,6 +3206,14 @@ class GraphSpace(Flights, QWidget):
         if self.cache is None or self.cache[0].devicePixelRatio() != ratio:  # still (messages may fly over it): the picture
             # once, then only where asked; anew on a screen of another scale
             self.cache = tuple(self.layer(draw, now) for draw in (self.draw_under, self.draw_over, self.draw_tops))
+        elif self.new_line:
+            named = self.labels
+            under = self.layer(self.draw_under, now)
+            if self.labels == named:
+                self.cache = under, *self.cache[1:]
+            else:  # a team's name went out of its way: the words under the heads make room for it
+                self.cache = under, self.layer(self.draw_over, now), self.layer(self.draw_tops, now)
+        self.new_line = False
         area = QRectF(event.rect())
         source = QRectF(area.x() * ratio, area.y() * ratio, area.width() * ratio, area.height() * ratio)
         p.drawPixmap(area, self.cache[0], source)
@@ -3223,6 +3310,7 @@ class GraphSpace(Flights, QWidget):
         for key, (dx, dy) in self.held.items():
             if (n := self.space.nodes.get(key)) is not None:
                 n.x, n.y = n.fx, n.fy = wx + dx, wy + dy
+                n.bound = None
         return True
 
     def _find_drop_target(self, src_key: str, point: QPointF) -> str | None:
@@ -3513,8 +3601,7 @@ class GraphSpace(Flights, QWidget):
         for n in self.space.alive():
             at = self.pinned_positions.get(n.session) if n.session else None
             n.pinned = at is not None
-            if at is not None:
-                n.x, n.y = at
+            n.bound = at
         self.arrange(force=True)
         self.changed()
         if pins:
@@ -4131,17 +4218,35 @@ class TeamsSpace(QWidget):
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
         self.space.set_talk(partial(between, snap, members))
-        self.space.set_mail(waiting_mail(snap, members))
-        sessions = {n.key: n.session for n in self.space.space.alive()}
-        for a, b in self.messages.new(snap, members):
-            self.space.send(a, b)
-            self.told.emit(sessions.get(a, ""), sessions.get(b, ""))
+        unread = waiting_letters(snap, members)
+        self.space.set_mail({key: len(letters) for key, letters in unread.items()})
+        self.space.scenes.know(self.known(snap, members, unread))
+        nodes, listed = self.space.space.nodes, {m.key for m in members}
+        leaving = [Member(n.team, n.name, n.lead, session=n.session, project=n.project, live=False) for n in nodes.values()
+                   if n.gone is not None and n.key != YOU and n.key not in listed]  # a last word, and closed: seen while its head shrinks
+        sessions = {n.key: n.session for n in nodes.values()}
+        for said in self.messages.said(snap, members + leaving):
+            self.space.send(said.a, said.b, said)
+            self.told.emit(sessions.get(said.a, ""), sessions.get(said.b, ""))
         for said in self.answers.new(snap, members):
             self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)
         self.faces_worn.emit(self.faces())
         if self.cards_shown():
             self.feed_cards()
+
+    def known(self, snap: DashSnapshot, members: list[Member], unread: dict[str, list[Unread]]) -> Known:
+        """What the scenes at the heads tell of (pixelheads)."""
+        lifts, rested = {}, {}
+        for m in members:
+            session = snap.sessions.get(m.session) if m.live and m.session else None
+            if session is None:
+                continue
+            if m.state == "stopped" and session.resets is not None:
+                lifts[m.key] = session.resets.timestamp()
+            elif m.state == "idle":
+                rested[m.key] = (session.since or session.last_active).timestamp()
+        return Known(unread, lifts, rested, open_questions(self.messages), fresh_teams(snap), dict(self.messages.written))
 
     def faces(self) -> list[Face]:
         """The open sessions as they stand in the space, for the projects' lines (rail.py): a team's together, its lead

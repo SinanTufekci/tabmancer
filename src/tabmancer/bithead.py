@@ -248,10 +248,10 @@ def png(size: int) -> bytes:
     return packed_png(rgba(size))
 
 
-def dib(size: int) -> bytes:
-    """The head at this size as an icon's bitmap: a BITMAPINFOHEADER of twice its height, its pixels B G R A from
+def dib(rows: list[bytes]) -> bytes:
+    """Rows of R G B A as an icon's bitmap: a BITMAPINFOHEADER of twice its height, its pixels B G R A from
     the bottom row up, then the AND mask (a bit set where it is clear, each row padded to 32 bits)."""
-    rows = rgba(size)
+    size = len(rows)
     colour = b"".join(bytes((row[i + 2], row[i + 1], row[i], row[i + 3])) for row in reversed(rows)
                       for i in range(0, len(row), 4))
     stride = (size + 31) // 32 * 4
@@ -268,11 +268,18 @@ def dib(size: int) -> bytes:
 
 @functools.cache
 def ico(sizes: tuple[int, ...] = ICO_SIZES) -> bytes:
-    """An .ico of the head at each size: bitmaps below 256, a PNG at 256 (Windows' own .ico files hold them so)."""
-    images = [png(size) if size >= 256 else dib(size) for size in sizes]
-    out = struct.pack("<HHH", 0, 1, len(sizes))
-    offset = 6 + 16 * len(sizes)
-    for size, image in zip(sizes, images, strict=True):
+    """An .ico of the head at each size."""
+    return packed_ico([rgba(size) for size in sizes])
+
+
+def packed_ico(pictures: list[list[bytes]]) -> bytes:
+    """Square pictures, each as rows of R G B A, in one .ico: bitmaps below 256, a PNG at 256 (Windows' own .ico files hold
+    them so)."""
+    images = [packed_png(rows) if len(rows) >= 256 else dib(rows) for rows in pictures]
+    out = struct.pack("<HHH", 0, 1, len(pictures))
+    offset = 6 + 16 * len(pictures)
+    for rows, image in zip(pictures, images, strict=True):
+        size = len(rows)
         side = 0 if size >= 256 else size  # 0 says 256
         out += struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(image), offset)
         offset += len(image)

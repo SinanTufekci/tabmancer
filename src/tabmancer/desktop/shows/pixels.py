@@ -12,6 +12,8 @@ from collections.abc import Callable, Sequence
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter
 
+from . import grounds
+
 INK, DARK, GOLD, QUIET = "#fbf7ec", "#0d1024", "#ffd98a", "#c9d3ff"
 SIGN, SIGN_INK = "#efe6d0", "#232849"
 CLEAR = QImage.Format.Format_ARGB32_Premultiplied
@@ -205,13 +207,16 @@ SEA, SEA_LIGHT = "#2d6fa8", "#9fdcec"
 
 class Ground:
     """Ground from its heights, one for each square across. sea: how high water stands on it (none: none); hole: (from,
-    to, how deep) of what has fallen out of it."""
+    to, how deep) of what has fallen out of it; made: what each square across is made of (grounds); things: (x, which) of
+    what stands on it."""
 
     def __init__(self, tall: Sequence[float], parts: Callable[[int], Parts], sea: float | None = None,
-                 hole: tuple[int, int, float] | None = None) -> None:
+                 hole: tuple[int, int, float] | None = None, made: Callable[[int], str] = lambda _: "brick",
+                 things: Sequence[tuple[int, str]] = ()) -> None:
         self.tall, self.sea, self.hole, self.wide = list(tall), sea, hole, len(tall)
         kinds: dict[tuple[tuple[str, float], ...], list[tuple[QColor, float]]] = {}  # the columns of one day share theirs
         self.layers = []
+        self.kinds, self.things = [made(x) for x in range(len(tall))], things
         for x in range(self.wide):
             here = tuple(parts(x)) or (("#7d86a8", 1.0),)
             if here not in kinds:
@@ -229,12 +234,17 @@ class Ground:
         out = blank(self.wide, OVER + UNDER)
         p, high = QPainter(out), OVER + UNDER
         kept: dict[tuple[str, int, bool], tuple[QColor, QColor, QColor, QColor, QColor]] = {}
+        for x, name in self.things:
+            what = grounds.thing(name)
+            low = min(self.tall[max(0, x - 3):x + 4], default=0.0)
+            p.drawImage(x - what.width() // 2, round(OVER - low) - what.height() + 1, what)
         for x in range(self.wide):
-            whole = self.tall[x]
+            whole, kind = self.tall[x], self.kinds[x]
+            brick = kind == "brick"
             deep = self.hole[2] if self.hole and self.hole[0] <= x < self.hole[1] else None
             top = whole if deep is None else deep
             y, at, body = round(OVER - top), OVER - whole, max(1.0, whole + EARTH)
-            seam = x % 12 == 0
+            seam = brick and x % 12 == 0
             for n, (tint, share) in enumerate(self.layers[x]):
                 key = (tint.name(), n, seam)
                 if key not in kept:
@@ -245,6 +255,9 @@ class Ground:
                 a, b = max(y, round(at)), min(high, round(end))
                 if b > a:
                     p.fillRect(x, a, 1, b - a, tone)
+                    if not brick:
+                        at = end
+                        continue
                     row = round(at) + 6 * (x // 12 % 2)
                     row += max(0, math.ceil((a + 3 - row) / 12)) * 12
                     for q in range(row, b, 12):
@@ -256,6 +269,10 @@ class Ground:
                     p.fillRect(x, y, 1, 1, light)
                     p.fillRect(x, y + 1, 1, 2 if x % 5 in (1, 2, 4) else 1, lip)
                 at = end
+            if not brick:
+                p.drawImage(QRect(x, y, 1, high - y), grounds.grain(kind), QRect(x % grounds.LONG, y, 1, high - y))
+                if deep is None:
+                    p.drawImage(QPointF(x, y - grounds.OVER), grounds.top(kind), QRectF(x % grounds.LONG, 0, 1, grounds.OVER + grounds.DEEP))
             if deep is not None:
                 p.fillRect(x, y, 1, 2, QColor("#3a4370"))
         p.end()
@@ -300,7 +317,14 @@ class Ground:
                 b = min(h, round(at)) if n < len(colours) - 1 else h
                 if b > a:
                     fill(x, a, 1, b - a, tone)
+            kind = self.kinds[i]
+            if y < h:
+                deep = min(h - y, grounds.HIGH - y % 60)
+                p.drawImage(QRect(x, y, 1, deep), grounds.grain(kind), QRect(x % grounds.LONG, y % 60, 1, deep))
             if not fell and y < h:
+                if kind in grounds.TOPS:
+                    light, lip = QColor(grounds.TOPS[kind][0]), QColor(grounds.TOPS[kind][1])
+                    fill(x, y + 2, 1, 1 + (x % 5 in (1, 2)), lip)
                 fill(x, y, 1, 1, light)
                 fill(x, y + 1, 1, 1, lip)
 
@@ -443,55 +467,3 @@ def burst(p: QPainter, s: float, x: float, y: float, tint: str, seed: int, count
         tone = mix(tint, "#ffffff", 0.5 * (h // 7 % 2))
         tone.setAlphaF(1 - (s / 0.7) ** 3)
         square(p, x + vx * s, y - vy * s + 150 * s * s, 2 if h % 3 else 1, tone)
-
-
-WAYS = ("bars", "round", "squares", "fall")  # how one scene goes over into the next, by turns
-
-
-@hard
-def shut(p: QPainter, w: int, h: int, much: float, closing: bool = True, how: str = "squares", at: tuple[float, float] | None = None) -> None:
-    """The change from one scene to the next. much: 0 (open) to 1 (dark). how: squares grow, a round hole closes about
-    `at` (Bit), a wall comes down in columns and goes on out below, or bars push in from both sides."""
-    if much <= 0:
-        return
-    if much >= 1:
-        p.fillRect(0, 0, w, h, QColor(DARK))
-        return
-    dark = QColor(DARK)
-    if how == "round":
-        x, y = at or (w / 2, h / 2)
-        x, y = max(24.0, min(w - 24.0, x)), max(24.0, min(h - 24.0, y))
-        r = math.hypot(max(x, w - x), max(y, h - y)) * (1 - much) ** 1.5
-        for top in range(0, h, 4):
-            dy = top + 2 - y
-            half = round(math.sqrt(r * r - dy * dy) / 4) * 4 if abs(dy) < r else 0
-            left, right = round(x) - half, round(x) + half
-            p.fillRect(QRect(0, top, max(0, left), 4), dark)
-            p.fillRect(QRect(right, top, max(0, w - right), 4), dark)
-        return
-    if how == "fall":
-        wide_ = 20
-        for i in range(math.ceil(w / wide_)):
-            late = 0.35 * (i * 7 % 5) / 4
-            k = max(0.0, min(1.0, ((much if closing else 1 - much) - late) / 0.65))
-            edge = round(h * k * k / 4) * 4
-            p.fillRect(QRect(i * wide_, 0 if closing else edge, wide_, edge if closing else h - edge), dark)
-        return
-    if how == "bars":
-        high = 20
-        for j in range(math.ceil(h / high)):
-            k = max(0.0, min(1.0, much * 1.4 - 0.4 * j * high / h))
-            long = round(w * (1 - (1 - k) ** 2) / 4) * 4
-            p.fillRect(QRect(0 if (j % 2 == 0) == closing else w - long, j * high, long, high), dark)
-        return
-    size = 20
-    across, down = w // size + 1, h // size + 1
-    for j in range(down):
-        for i in range(across):
-            a = (i + j) / (across + down)
-            k = max(0.0, min(1.0, much * 1.7 - 0.7 * (a if closing else 1 - a)))
-            s = math.ceil(size * k)
-            if s > 0:
-                p.fillRect(QRect(i * size + (size - s) // 2, j * size + (size - s) // 2, s, s), dark)
-
-

@@ -5,7 +5,8 @@ other lane; one still on its way dashed, its head hollow, its words quieter. 'yo
 when he said something or was told something). On a member's card only those it talked with have a lane, and its
 own is ringed and brighter.
 
-Drawn, not laid out in labels: one paint of what is shown, nothing runs between readings. Many lanes in the
+Drawn, not laid out in labels: one paint of what is shown. Nothing runs between readings but a message that has just
+come: a small body of squares goes along its row and leaves the arrow (lanemail). Many lanes in the
 Preview's width: the names take two staggered rows when they do not fit side by side, and are cut beyond that
 (the whole name on hover). A day other than today starts with its date; what is older than the page is said
 under the last message (history.History brings it as the Preview is scrolled to its end).
@@ -15,6 +16,8 @@ the pointer, or all those shown, one line each."""
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import pairwise
@@ -25,6 +28,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSizePolicy, QToolTip, QWidge
 
 from .. import teams
 from . import look
+from .lanemail import Mail
 from .panelparts import Face, draw_face
 from .teamgraph import mixed
 from .widgets import cut
@@ -97,10 +101,11 @@ class Layout:
 
 
 class Lanes(QWidget):
-    """The messages shown (newest first), drawn as lanes; set() with new ones, nothing moves between."""
+    """The messages shown (newest first), drawn as lanes; set() with new ones: those run along their rows, once."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
+        self.mail = Mail(self, clock, self.ends_of, self.colour, self.update, self.sees)
         self.said: list[teams.Message] = []
         self.colours: dict[str, str] = {}
         self.me: str | None = None
@@ -121,6 +126,9 @@ class Lanes(QWidget):
             return  # each reading tells it again: drawn again only when something changed
         self.said, self.colours, self.me, self.older, self.now = list(said), dict(colours), me, older, now
         self.laid = None
+        new = self.mail.heard(self.said)
+        if self.isVisible():
+            self.mail.come(new)
         self.updateGeometry()
         self.update()
 
@@ -215,6 +223,35 @@ class Lanes(QWidget):
         lead = next((n for n in self.colours if n not in (teams.YOU, teams.TABMANCER)), None)
         return name == self.me if self.me is not None else name == lead
 
+    # --- a message on its way -------------------------------------------------------------------------------
+
+    def ends_of(self, message: teams.Message) -> tuple[float, list[float], float] | None:
+        """From which lane to which its arrow goes (to everyone: to the farthest on either side), and at what height."""
+        laid = self.layout_for(self.width())
+        row = next((row for row in laid.rows if row.message is message or row.message == message), None)
+        x = laid.lanes.get(message.sender)
+        if row is None or x is None:
+            return None
+        if is_broadcast(message.receiver):
+            others = self.others(message, laid)
+            tos = [end(others) for end, some in ((min, min(others, default=x) < x), (max, max(others, default=x) > x)) if some]
+        else:
+            tos = [to for n, to in laid.lanes.items() if n == message.receiver and to != x]
+        return (x, tos, row.top + 7) if tos else None
+
+    def sees(self, y: float) -> bool:
+        """Whether that height is in sight, and not scrolled away."""
+        part = self.visibleRegion().boundingRect()
+        return part.top() <= y <= part.bottom()
+
+    @staticmethod
+    def others(message: teams.Message, laid: Layout) -> list[float]:
+        return [x for n, x in laid.lanes.items() if n not in (message.sender, teams.YOU)]
+
+    def hideEvent(self, event) -> None:
+        self.mail.stop()
+        super().hideEvent(event)
+
     # --- Qt's -----------------------------------------------------------------------------------------------
 
     def hasHeightForWidth(self) -> bool:
@@ -289,6 +326,11 @@ class Lanes(QWidget):
             p.setPen(QPen(mixed(self.colour(name), look.CARD, 0.55) if own else look.qcolor(look.LIFTED),
                           1.6 if own else 1.0))
             p.drawLine(QPointF(x, laid.heads), QPointF(x, bottom))
+        seen = [row for row in laid.rows if row.top - GAP <= event.rect().bottom() and row.top + row.height + GAP >= event.rect().top()]
+        for row in seen:
+            if row.message is not None:
+                self.paint_arrow(p, row, laid)
+        self.mail.draw(p)  # over the arrows, under every word
         for name, x in laid.lanes.items():  # their heads
             own = name == self.me
             p.setPen(QPen(look.qcolor(look.TEXT), 1.6) if own else Qt.PenStyle.NoPen)
@@ -302,11 +344,11 @@ class Lanes(QWidget):
             p.setFont(self.name_font(self.bold(name)))
             p.setPen(look.qcolor(self.colour(name)))
             p.drawText(box, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop), shown)
-        for row in laid.rows:
+        for row in seen:
             if row.message is None:
                 self.paint_day(p, row, laid)
             else:
-                self.paint_message(p, row, laid)
+                self.paint_words(p, row)
         if laid.older is not None:
             p.setFont(look.ui_font(8.5))
             p.setPen(look.qcolor(look.DIM))
@@ -326,20 +368,38 @@ class Lanes(QWidget):
         p.setPen(look.qcolor(look.DIM))
         p.drawText(box, int(Qt.AlignmentFlag.AlignCenter), row.day)
 
-    def paint_message(self, p: QPainter, row: Row, laid: Layout) -> None:
+    def paint_words(self, p: QPainter, row: Row) -> None:
         m = row.message
         assert m is not None
-        tone = self.colour(m.sender)
-        y = row.top + 7
         p.setFont(self.time_font())
         p.setPen(look.qcolor(look.DIM))
         p.drawText(QRectF(0, row.top, 60, BAND), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
                    f"{m.at:%H:%M}")
+        p.setFont(self.words_font())
+        p.setPen(look.qcolor(look.TEXT if m.delivered else look.MUTED))
+        p.drawText(row.words_box, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+                   | int(Qt.TextFlag.TextWordWrap), row.words)
+
+    def paint_arrow(self, p: QPainter, row: Row, laid: Layout) -> None:
+        m = row.message
+        assert m is not None
+        tone = self.colour(m.sender)
+        y = row.top + 7
         sx = laid.lanes.get(m.sender, next(iter(laid.lanes.values())))
         pen = QPen(look.qcolor(tone), 1.8, Qt.PenStyle.SolidLine if m.delivered else Qt.PenStyle.DashLine,
                    Qt.PenCapStyle.RoundCap)
-        if is_broadcast(m.receiver):
-            targets = [x for n, x in laid.lanes.items() if n not in (m.sender, teams.YOU)]
+        part = self.mail.drawn(m)
+        if part is not None:  # its squares are still on the way: so far, and the heads they went by
+            p.setPen(pen)
+            for right, x in part.items():
+                p.drawLine(QPointF(sx, y), QPointF(x, y))
+                if is_broadcast(m.receiver):
+                    for to in self.others(m, laid):
+                        if sx < to <= x if right else x <= to < sx:
+                            head(p, QPointF(to, y), right, tone, hollow=not m.delivered, size=5.0)
+                    p.setPen(pen)
+        elif is_broadcast(m.receiver):
+            targets = self.others(m, laid)
             if targets:
                 p.setPen(pen)
                 p.drawLine(QPointF(min([sx, *targets]), y), QPointF(max([sx, *targets]), y))
@@ -357,10 +417,6 @@ class Lanes(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(look.qcolor(tone))
         p.drawEllipse(QPointF(sx, y), 3.2, 3.2)
-        p.setFont(self.words_font())
-        p.setPen(look.qcolor(look.TEXT if m.delivered else look.MUTED))
-        p.drawText(row.words_box, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-                   | int(Qt.TextFlag.TextWordWrap), row.words)
 
 
 def copy(words: str) -> None:

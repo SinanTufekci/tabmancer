@@ -1,7 +1,7 @@
-"""Your own message in the Space: your dot goes to pieces, the squares fly to the receiver and put a small picture
-together over its head (a heart, a tick, a smile, by turns), which drops into it. An answer to a question is always
-the tick, and drops into the question's bubble; a permission given is a smaller tick, one refused a small cross that
-only stands there a moment.
+"""Your answer as a small picture of squares, in the Space (spaceflights.UserShot) and in the list (listmotion): your
+dot goes to pieces, the squares fly to the receiver and put a tick together over its head, which drops into it, or into
+the bubble of the question it answers; a permission given is a smaller tick, one refused a small cross that only stands
+there a moment.
 
 All of it is a picture of its time: squares() says where each square is so long after the start, from where you are,
 where the picture stands and what it drops into, in screen pixels. Nothing here is scaled with the zoom.
@@ -24,9 +24,7 @@ Point = tuple[float, float]
 
 HEART = (".#.#.", "#####", "#####", ".###.", "..#..")
 TICK = ("....#", "...##", "#.##.", "###..", ".#...")
-SMILE = (".#.#.", ".#.#.", ".....", "#...#", ".###.")
 CROSS = ("#...#", ".#.#.", "..#..", ".#.#.", "#...#")
-TURNS = (HEART, TICK, SMILE)
 
 CELL, SMALL = 8.0, 5.0  # a square of the picture, in pixels; a permission's
 BURST = 0.12  # seconds your dot takes to go to pieces

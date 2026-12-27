@@ -1,7 +1,7 @@
 """The limits' island: the CLIs beside each other, each by its name with its windows over one another, each window by its word
 ('5-hour', 'weekly'); drawn from limitrows.Row. Where there is little room the blocks go first, then a model's own limit that is
 not near its end; in a narrower window the CLIs stand under each other, and last goes when one starts anew (the tip says it).
-The names and the words never go."""
+The names and the words never go, nor who Claude Code is signed in as, under its name."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from .panelparts import Face
 TINTS = {"claude": "#d98a63", "codex": "#8fb3c9", "agy": "#7f9ae0"}
 BLOCKS = 46.0
 TALL, BAND = 36, 30.0  # the island with one row; each row of several under each other
-ACCOUNT = 90.0  # so much of an account's name after its CLI's
+ACCOUNT = (128.0, 92.0)  # so much of the account under its CLI's name: with room for the blocks, and in a narrower window
 
 
 def ink(line: Line) -> str:
@@ -35,12 +35,16 @@ def kept(row: Row, level: int) -> list[Line]:
     return [line for line in row.lines if level < 2 or not line.model or line.near]
 
 
-def named(row: Row) -> str:
-    """'Codex'; with an account of its own, that too, cut where it is long (the tip has it whole)."""
+def named(row: Row, level: int = 0) -> tuple[str, str]:
+    """'Claude' and, under it, the account it is signed in as, cut where it is long (the tip has it whole)."""
     cli, _, account = row.name.partition(" ")
-    if not account:
-        return cli
-    return f"{cli} {QFontMetricsF(B.ui('strong')).elidedText(account, Qt.TextElideMode.ElideRight, ACCOUNT)}"
+    cut = QFontMetricsF(B.ui("small")).elidedText(account or row.who, Qt.TextElideMode.ElideRight, ACCOUNT[level > 0])
+    return cli, cut
+
+
+def name_wide(row: Row, level: int) -> float:
+    cli, who = named(row, level)
+    return max(wide(cli, "strong"), wide(who, "small"))
 
 
 def draw(p: QPainter | None, row: Row, box: QRectF, level: int, times: float, room: float = 0.0) -> float:
@@ -50,8 +54,11 @@ def draw(p: QPainter | None, row: Row, box: QRectF, level: int, times: float, ro
     x, mid = box.left() + 5, box.center().y()
     if p is not None:
         B.head(p, Face(cli=row.cli, tint=TINTS.get(row.cli, "#b8c0d4")), QPointF(x + 8, mid), 7.0, ringed=False)
-        say(p, named(row), "strong", x + 21, box, look.TEXT)
-    x += 30 + max(room, wide(named(row), "strong"))
+        cli, who = named(row, level)
+        say(p, cli, "strong", x + 21, box.translated(0, -7) if who else box, look.TEXT)
+        if who:
+            say(p, who, "small", x + 21, box.translated(0, 7), look.MUTED)
+    x += 30 + max(room, name_wide(row, level))
     lines = kept(row, level)
     if not lines:
         if p is not None:
@@ -81,11 +88,11 @@ def draw(p: QPainter | None, row: Row, box: QRectF, level: int, times: float, ro
     return x - 4
 
 
-def told(row: Row, account: str) -> str:
-    return row.tip() + (f"\n{account}" if account and row.name == "Claude" else "")
+def told(row: Row) -> str:
+    return row.tip() + (f"\nSigned in as {row.who} (A: your accounts)" if row.who else "")
 
 
-def beside(rows: Sequence[Row], level: int, act: Callable[[], None], account: str = "") -> list[Part]:
+def beside(rows: Sequence[Row], level: int, act: Callable[[], None]) -> list[Part]:
     """A part a CLI: under the pointer it says when its windows start anew."""
     parts: list[Part] = []
     for row in rows:
@@ -97,13 +104,13 @@ def beside(rows: Sequence[Row], level: int, act: Callable[[], None], account: st
 
         if parts:
             parts.append(B.bar(f"bar-{row.name}", 5.0))
-        parts.append(Part(f"use-{row.name}", rest, paint, told(row, account), act, full if full > rest else 0.0, 5.0 if parts else 0, (row, level)))
+        parts.append(Part(f"use-{row.name}", rest, paint, told(row), act, full if full > rest else 0.0, 5.0 if parts else 0, (row, level)))
     return parts
 
 
-def under(rows: Sequence[Row], level: int, act: Callable[[], None], account: str = "") -> list[Part]:
+def under(rows: Sequence[Row], level: int, act: Callable[[], None]) -> list[Part]:
     """The same rows under each other, as one part; how tall its island is then: tall()."""
-    room = max(wide(named(row), "strong") for row in rows)
+    room = max(name_wide(row, level) for row in rows)
 
     def paint(p: QPainter, box: QRectF, one: Live, _now: float) -> None:
         B.ground(p, box, one)
@@ -112,7 +119,7 @@ def under(rows: Sequence[Row], level: int, act: Callable[[], None], account: str
             draw(p, row, QRectF(box.left(), top + BAND * k, box.width(), BAND), level, 0.0, room)
 
     rest = max(draw(None, row, QRectF(), level, 0.0, room) for row in rows)
-    return [Part("uses", rest, paint, "\n\n".join(told(row, account) for row in rows), act, gap=0, says=(tuple(rows), level))]
+    return [Part("uses", rest, paint, "\n\n".join(told(row) for row in rows), act, gap=0, says=(tuple(rows), level))]
 
 
 def tall(rows: Sequence[Row]) -> int:

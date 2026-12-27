@@ -211,6 +211,9 @@ class Pen:
     def setTransform(self, t: QTransform) -> None:
         self.t = QTransform(t)
 
+    worldTransform = combinedTransform = transform  # the paper has no window round it
+    setWorldTransform = setTransform
+
     def translate(self, x, y=None) -> None:
         self.t.translate(x.x(), x.y()) if y is None else self.t.translate(x, y)
 

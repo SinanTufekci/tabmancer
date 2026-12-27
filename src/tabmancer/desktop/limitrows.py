@@ -45,6 +45,7 @@ class Row:
     name: str
     lines: tuple[Line, ...] = ()
     said: str = ""  # instead of lines
+    who: str = ""  # the account signed in, where the name has none
 
     def tip(self, now: datetime | None = None) -> str:
         told = [f"{line.word}: {line.percent}% used" + (f", starts anew in {left}" if (left := line.left(now)) else "") for line in self.lines]

@@ -182,3 +182,23 @@ def test_the_page_never_flashes(name: str) -> None:
         if was:
             assert sum(abs(a - b) for a, b in zip(was[::5], seen[::5], strict=True)) / len(seen[::5]) < 45, now
         was = seen
+
+
+@pytest.mark.parametrize("name", ["week", "poor", "month"])  # the huge one has heads in six colours: one page's comes twice
+def test_each_page_has_a_colour_of_its_own(name: str) -> None:
+    show = posters.Posters(demo.STORIES[name]())
+    colours = [show.grounds[page] for page, _ in show.pages if page in show.grounds]
+    assert len(set(colours)) == len(colours)
+
+
+@pytest.mark.parametrize("many", [1, 2, 7, 38, 214, 1_204, 23_518])
+def test_the_first_number_leaves_room_for_its_words(monkeypatch: pytest.MonkeyPatch, many: int) -> None:
+    """However many there were: the words beside it end on the page, and the caps of those behind it are on it too."""
+    ends, tops = [], []
+    says, head = posters.says, posters.head
+    monkeypatch.setattr(posters, "says", lambda p, x, y, words, px, since, *a, wide=0.0, **k: ends.append(
+        x + min(wide or 1e9, posters.long(words, px))) or says(p, x, y, words, px, since, *a, wide=wide, **k))
+    monkeypatch.setattr(posters, "head", lambda p, x, y, r, who, *a, **k: tops.append(y - posters.crown(who, r)) or head(p, x, y, r, who, *a, **k))
+    show = posters.Posters(replace(demo.week(), sessions=many))
+    drawn(STAGE, lambda p: posters.opening(show, p, 9.0, 3.3))
+    assert max(ends) <= STAGE[0] - 40 and min(tops) >= 0

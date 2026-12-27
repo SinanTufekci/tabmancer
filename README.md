@@ -25,7 +25,7 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message on its way from the lead to a member, your own words as a white pixel heart over a session, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
+  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message running from the lead to a member as a body of small squares, your own words leaving the ring round you in cream, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
 </p>
 
 ## Try it
@@ -35,7 +35,13 @@ uvx --from "tabmancer[desktop]" tabmancer --demo    # made-up sessions: nothing 
 uvx --from "tabmancer[terminal]" tabmancer --demo   # the same, in the terminal
 ```
 
-Every key works in the demo, but nothing opens and no model is asked. Then install it:
+Every key works in the demo, but nothing opens and no model is asked. Then install it.
+
+**Windows:** get [tabmancer-setup.exe](https://github.com/SinanTufekci/tabmancer/releases/latest/download/tabmancer-setup.exe)
+and open it: no terminal, no Python and no administrator needed. It is not signed yet, so Windows may say
+"unknown publisher": More info, then Run anyway ([what it does](docs/setup.md#the-windows-setup)).
+
+**From a terminal,** on any system:
 
 ```sh
 uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
@@ -53,9 +59,9 @@ how to add one.
 Coming from 0.1.x, where the terminal dashboard came by itself:
 `uv tool install "tabmancer[desktop,terminal]"` brings it back; later upgrades keep the extras.
 
-It needs Python 3.10+ and Claude Code's `claude` on your PATH. Upgrade it with
-`uv tool upgrade tabmancer` (or `pipx upgrade tabmancer`): the dashboard says when a newer
-version is out ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
+It needs Claude Code's `claude` on your PATH, and Python 3.10+ (the Windows setup brings its own). When a
+newer version is out the window says so, and **Update** does the rest; from a terminal it is
+`uv tool upgrade tabmancer` or `pipx upgrade tabmancer` ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
 one you pick; in the window `Ctrl+K` runs any of them by a few words. The window's key bar shows
 the common ones and the Preview panel's buttons what they do on the session you picked (in the
 terminal dashboard, the footer, on the row you are on).
@@ -76,13 +82,13 @@ installed (`tabmancer doctor` says when).
 - A member wears what it does: a helmet builds, goggles test, a beret designs. The one in the captain's hat leads.
 - Under a face stands what its session is doing, over it how full its context is. The bar above shows your plan limits for
   Claude Code, Codex and Antigravity.
-- Messages fly from one to the other, between teams too, and what you write lands as white pixels.
+- Messages run from one to the other as small squares, between teams too, each kind in its own way; what you write is cream.
 - Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
   tokens, who is up next, and the session you picked with a box to write to it.
 
-![Space at work: teams of Claude Code, Antigravity and Codex sessions, messages inside a team, a letter from one team to another, and a session's question answered in a card beside it](docs/session-space.webp)
+![Space at work: teams of Claude Code, Antigravity and Codex sessions, a message inside a team, a question from one team to another and its answer, a session's question answered in a card beside it, and one long asleep poked awake](docs/session-space.webp)
 
-`v` switches between Space and the **List**, which has three views:
+Beside Space there are three more views, a click each in the bar above (`v` goes to the last one and back):
 
 - **Table.** A team is one block of faces, and a second line says what each one wants, asks or runs. A simple question has
   its answers there as buttons.
@@ -114,7 +120,7 @@ Codex: its members message each other over tabmancer's own bus, with a lead or a
 
 ![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
 
-![The List workspace: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
+![The Table: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
 
 ### Easy on your plan
 
@@ -145,18 +151,18 @@ status means, every key, writing to a session, background sessions, workspaces) 
 ## tabmancer Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-moving.gif" alt="A moment of each of the four: the week as a sky, as a game Bit runs through, as posters, as a collector's card" width="68%">
+  <img src="docs/wrapped-moving.gif" alt="A moment of each of the seven films: a flight through the week's sky where every star is one thing done, Bit crosses a bridge built of messages, a poster of 62.4M tokens, the collector's card is turned over, the newspaper's photo of the four who came back, two sessions sing out of a cassette player, and a goal in the match against last week" width="70%">
+  <img src="docs/wrapped-story.png" alt="A made-up week as a tall picture for a story: the collector's card of the Comeback Kid" width="22%">
 </p>
 <p align="center">
-  <img src="docs/wrapped-slides.png" alt="The last picture of each, of a made-up week: The Comeback Kid, 62.4M tokens, 14 sessions, 4 of them at work at once" width="78%">
-  <img src="docs/wrapped-story.png" alt="The same week as a tall picture for a story: the collector's card" width="20%">
+  <img src="docs/wrapped-slides.png" alt="The picture each of the seven leaves you, of the same made-up week: the Comeback Kid, 62.4M tokens, 14 sessions, 214 messages between them, as a sky, a game, posters, a card, a front page, a mixtape and a match won 62.4M to 41M" width="100%">
 </p>
 
-On Friday your week is a little film, and `W` plays it. There are **four of them and they take turns**: a flight through
-your week's sky, a game Bit runs through, posters in letters as large as the page, and a collector's card for your
-album. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
+On the day you choose, your week is a little film, and `W` plays it. There are **seven of them and they take turns**: a flight through
+your week's sky, a game Bit runs through, posters in letters as large as the page, a collector's card for your
+album, the front page of a newspaper, a mixtape, and a match against the week before. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
 nine more), how many sessions worked and how many at once, what they said to each other and to you, and who came back
-after a restart. `2` makes it your last four weeks. `S` saves the picture, `V` the film, and `P` takes it to X, Bluesky,
+after a restart. With every fourth week your month comes too. `S` saves the picture, `V` the film, and `P` takes it to X, Bluesky,
 Threads or Instagram. Nothing is posted until you post it, and the names of your teams and projects stay out unless
 `N` puts them in.
 
@@ -181,7 +187,7 @@ tabmancer wrapped --show --share x   # or bluesky, threads, instagram
 | `h` | hand a session over to a fresh one; on a team, the whole team (twice) |
 | `c` | continue the sessions stopped at a usage limit |
 | `u` | stats; `5` all time, `p` one project |
-| `W` | Wrapped: your finished week as a film; click it on, `2` the last four weeks, `T` another of the four, `S` saves, `P` shares |
+| `W` | Wrapped: your finished week as a film; click it on, `S` saves, `P` shares |
 | `?` | every key, explained; `Enter` runs the one picked (in the window `Ctrl+K` finds one by a few words) |
 
 In the window the menus name every key too, and `Ctrl+K` finds and runs any of them by a few

@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from itertools import pairwise
 
-from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
 from ...bitart import Frame
@@ -21,6 +21,7 @@ from ...wrapstory import DAYS, MONTHS, WEEK, Crew, Face, Step, Story, clock, dat
 from .. import bitacts, bitfine, faces
 from ..bitacts import eyes, hang
 from . import gamebit as bit
+from . import grounds
 from . import pixels as px
 from .gamebit import FPS, acted, back, idle, mix, moment, smooth
 from .pixels import DARK, GOLD, INK, QUIET, Ground, write
@@ -28,7 +29,8 @@ from .pixels import DARK, GOLD, INK, QUIET, Ground, write
 W, H, UNIT = 320, 180, 4  # a scene in squares, and how many points of the stage a square is
 BIT = 2.6  # how many times as large as in the window Bit is
 RUN = 128.0  # squares a second
-CHANGE = 0.30  # seconds the squares take to close over a scene, and to open on the next
+CHANGE = 0.5  # seconds the picture takes to go on to the next scene, Bit running and jumping over the seam
+ENTER = 38.0  # where Bit is when a scene that it runs into begins
 LAG = 0.165  # seconds from one to the next of those who follow Bit through the air
 NUMBERS = ("No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve")
 Spot = tuple[float, float]
@@ -91,7 +93,7 @@ def _head(cli: str, tint: str, lead: bool, state: str, r: float, key: str) -> QI
 
 
 class Scene:
-    say, out, opens = 2.0, 0.4, True  # when it has said its word; how long it goes on after the click; from the dark
+    say, out, joins = 2.0, CHANGE, False  # when it has said its word; how long it goes on after the click; it is where the last one was
 
     def __init__(self, game: Game) -> None:
         self.game, self.story = game, game.story
@@ -106,8 +108,11 @@ class Scene:
         px.hills(p, w, tones, off, base)
 
     def face(self, p: QPainter, x: float, y: float, r: float, who: Face, now: float, *, glad: float = 0.0, state: str = "working",
-             gaze: Spot | None = None, turn: float = 0.0, shut: bool = False, grows: bool = False) -> None:
-        """A session with its middle at x, y. gaze: where it looks; glad: how much it smiles; grows: its size is changing."""
+             gaze: Spot | None = None, turn: float = 0.0, shut: bool = False, grows: bool = False, legs: float | None = 0.0) -> None:
+        """A session, r over the ground at y without its legs. gaze: where it looks; glad: how much it smiles; grows: its
+        size is changing; legs: how fast they go (None: it lies, or has drawn them in)."""
+        if legs is not None and not shut:
+            y = self.legs(p, x, y, r, who, now, legs)
         unit, drawn = 1 / UNIT, not (turn or shut or grows)
         if drawn:
             screen = p.deviceTransform()
@@ -131,6 +136,17 @@ class Scene:
             seen = (*gaze, 0.0) if gaze is not None and glad < 0.5 else (1.0, 0.0, 1.0) if glad >= 0.5 else None
             faces.eyes(p, o, r, state, key=who.key, now=now, gaze=seen, smile=glad)
         p.restore()
+
+    def legs(self, p: QPainter, x: float, y: float, r: float, who: Face, now: float, pace: float) -> float:
+        """Its two short legs, in squares; and how high its middle is on them."""
+        up, foot, own = 0.42 * r, y + r, faces.seed(who.key) % 97 / 15
+        cloth, thick = px.mix(who.tint, "#10142c", 0.45), max(1.0, round(r * 0.5) / 2)
+        for side in (-1, 1):
+            step = math.sin(now * 15 + own) * side * pace
+            fx, fy = x + side * r * 0.36 + 0.22 * r * step, foot - max(0.0, step) * 0.22 * r
+            p.fillRect(QRectF(fx - thick / 2, fy - up - 0.25 * r, thick, up + 0.25 * r), cloth)
+            p.fillRect(QRectF(fx - thick / 2 - 0.25, fy - 0.19 * r, thick + 0.16 * r, 0.19 * r), QColor(INK))
+        return y - up
 
     def named(self, who: Face | Crew) -> str:
         """Its name as these letters can write it; nothing when they can write none of it (日本語)."""
@@ -200,7 +216,7 @@ class Scene:
 
 class Open(Scene):
     """Night, Bit asleep beside the first sign. Your click is the start button."""
-    say, out, opens = 1.2, 1.55, False
+    say, out = 1.2, 1.55
 
     def draw(self, p: QPainter, s: float, now: float) -> None:
         self.backdrop(p, px.NIGHT, 90, 104)
@@ -262,21 +278,21 @@ class Come(Scene):
             shown = len(who) + min(more, 24)
             across = min(8, shown if shown <= 4 else max(4, math.ceil(shown / 3)))
             middle = x + across * 8
-            hit = (middle + 24) / RUN
+            hit = (middle - ENTER) / RUN
             for n in range(shown):
                 bx, by = x + n % across * 16, 50 + n // across * 16
                 self.blocks.append((bx, by, who[n] if n < len(who) else -1, hit + 0.018 * abs(bx + 8 - middle) / 4 + 0.05 * (n // across)))
             self.hits.append((hit, middle, len(who) + more, cast[who[0]].tint))
             x += across * 16 + 78
         self.end = self.hits[-1][1] + 104  # where Bit stops
-        self.brake = (self.end - 32 + 24) / RUN
+        self.brake = (self.end - 32 - ENTER) / RUN
         self.still = self.brake + 0.5
         self.cast = cast
         self.popped = {who: at for *_, who, at in self.blocks if who >= 0}
         self.from_ = {who: (bx + 8, by + 8) for bx, by, who, _ in self.blocks if who >= 0}
         self.order = sorted(self.popped, key=lambda who: (self.popped[who], who))
         self.say = self.still + 1.15 + 0.022 * len(cast)
-        self.r = 6.7 if len(cast) <= 14 else 5.6 if len(cast) <= 24 else 4.7
+        self.r = 9.0 if len(cast) <= 14 else 7.4 if len(cast) <= 24 else 6.2
         self.places = self.photo()
 
     def photo(self) -> dict[int, tuple[float, float, int]]:
@@ -288,7 +304,7 @@ class Come(Scene):
         while who:
             here, who = who[:left], who[left:]
             for i, one in enumerate(here):
-                out[one] = ((i - (len(here) - 1) / 2) * gap, row * self.r * 1.62, row)
+                out[one] = ((i - (len(here) - 1) / 2) * gap, row * self.r * 1.5, row)
             row, left = row + 1, max(1, left - 1)
         return out
 
@@ -299,7 +315,7 @@ class Come(Scene):
     def bit_x(self, s: float) -> float:
         t = max(0.0, s - self.brake)
         if s <= self.brake:
-            return -24 + RUN * s
+            return ENTER + RUN * s
         u = min(1.0, t / 0.5)
         return self.end - 32 + 32 * (1 - (1 - u) ** 2)
 
@@ -308,7 +324,7 @@ class Come(Scene):
         middle = self.end - 104
         close = smooth((s - self.brake) / 0.9)
         left = max(0.0, mix(max(0.0, x - 118), self.end - 243, close))
-        base = 134.0 + 8 * close
+        base = 134.0 + 14 * close
         self.backdrop(p, px.toward(px.NIGHT, px.DAY, s / self.brake * 0.9), left, base)
         ground.draw(p, W, left, base)
         for n, (bx, by, _, at) in enumerate(self.blocks):
@@ -327,7 +343,7 @@ class Come(Scene):
             if s < at:
                 continue
             one, (bx, by) = self.cast[who], self.from_[who]
-            fx = x - 23 - 14.5 * n
+            fx = x - 26 - 18.5 * n
             fy = ground.at(fx) + self.r + self.hopping(s, n)
             u = (s - at) / 0.8
             if u < 1:
@@ -341,9 +357,9 @@ class Come(Scene):
                 if v >= 1:
                     fy += self.restless(now, one) * (1 if row == 0 or n % 3 else 0.6) + 9 * self.game.leap(now, 0.05 + 0.03 * n)
             if -14 < fx - left < W + 14:
-                party.append((row if v > 0 else 0, fx - left, base - fy, one, u < 1.3 or (v > 0.6 and n % 3 == 0)))
-        for _, fx, fy, one, glad in sorted(party, key=lambda f: -f[0]):
-            self.face(p, fx, fy, self.r, one, now, glad=1.0 if glad else 0.0)
+                party.append((row if v > 0 else 0, fx - left, base - fy, one, u < 1.3 or (v > 0.6 and n % 3 == 0), 1.0 if v < 1 else 0.0))
+        for _, fx, fy, one, glad, pace in sorted(party, key=lambda f: -f[0]):
+            self.face(p, fx, fy, self.r, one, now, glad=1.0 if glad else 0.0, legs=pace)
         y, frame = ground.at(x), None
         for hit, *_ in self.hits:
             u = (s - hit + 0.27) / 0.54
@@ -385,13 +401,13 @@ class Quiet(Scene):
 
     def __init__(self, game: Game, step: int) -> None:
         super().__init__(game)
-        self.step = self.story.steps[step]
+        self.step, self.kind = self.story.steps[step], game.kinds[step]
         here = sorted((f for f in self.story.cast if step < len(f.steps) and f.steps[step]), key=lambda f: -f.steps[step])
         self.here = here[:5] or list(self.story.cast[:2])
 
     @functools.cached_property
     def ground(self) -> Ground:
-        return Ground([24 + 3.0 * math.sin(x / 46) + 1.2 * math.sin(x / 13) for x in range(W + 40)], lambda _: self.step.parts)
+        return Ground([24 + 3.0 * math.sin(x / 46) + 1.2 * math.sin(x / 13) for x in range(W + 40)], lambda _: self.step.parts, made=lambda _: self.kind)
 
     def draw(self, p: QPainter, s: float, now: float) -> None:
         base, ground = 160.0, self.ground
@@ -407,17 +423,18 @@ class Quiet(Scene):
             px.square(p, x - 1 + 0.8 * lean, y - 5, 2, ("#fbf7ec", "#f2a7b5", "#ffd98a")[n % 3])
         px.board(p, 26, base - ground.at(26) + 1, self.step.short)
         for n, one in enumerate(self.here):
-            x = 116 + n * 24.0
+            x = 120 + n * 26.0
             a = smooth((s - 0.10 * n) / 0.9)
-            fx = mix(x - 90, x, a)
+            fx = mix(x - 54, x, a)
             high = self.hopping(s * 0.8, n, 0.8) * (1 - a) + 9 * self.game.leap(now, 0.1 + 0.05 * n)
             asleep = s > 1.2 + 0.1 * n and not self.game.leap(now, 0.1 + 0.05 * n) and self.woken(now) > 1.6
             breath = 0.25 * math.sin(now * 1.6 + n)
-            self.face(p, fx, base - ground.at(fx) - 6.9 - high + breath, 7.4, one, now, state="idle" if asleep else "working", turn=-7 if asleep and n % 2 else 0)
+            self.face(p, fx, base - ground.at(fx) - 9.4 - high + breath, 10.0, one, now, state="idle" if asleep else "working", turn=-7 if asleep and n % 2 else 0,
+                      legs=None if asleep else 1 - a)
             if asleep:
                 for i in range(2):
                     u = (now * 0.35 + n * 0.31 + i / 2) % 1
-                    write(p, fx + 5 + 7 * u, base - ground.at(fx) - 19 - 15 * u, "z", 1, "#ffffff", "", 0.8 * math.sin(math.pi * u))
+                    write(p, fx + 7 + 7 * u, base - ground.at(fx) - 24 - 15 * u, "z", 1, "#ffffff", "", 0.8 * math.sin(math.pi * u))
         bx, by = 210 + 60 * math.sin(now * 0.37) + 9 * math.sin(now * 2.1), 96 + 14 * math.sin(now * 0.8) + 4 * math.sin(now * 5)
         wing, bx, by = 3 if math.sin(now * 19) > 0 else 1, round(bx), round(by)  # a butterfly
         for side in (-1, 1):
@@ -425,7 +442,7 @@ class Quiet(Scene):
             p.fillRect(QRectF(bx - wing if side < 0 else bx + 1, by + 1, max(1, wing - 1), 2), QColor("#ffd98a"))
         p.fillRect(QRectF(bx, by - 2, 1, 5), QColor(DARK))
         a = smooth(s / 1.1)
-        x = mix(-16, 82, a)
+        x = mix(ENTER, 84, a)
         frame = acted(s, ((-9.0, lambda t: bit.running(t * 0.7, 0.5 * min(1.0, (1.1 - t) * 3))), (1.1, lambda t: idle(now, ("sit", "coffee")))))
         self.game.bit(p, x, base - ground.at(x), frame, now, still=s > 1.1)
         name = day_of(self.step)
@@ -470,7 +487,7 @@ class Bridge(Scene):
             sides = [all_[:(len(all_) + 1) // 2], all_[(len(all_) + 1) // 2:]]
             self.signs = ["", ""]
         self.left, self.right = ([cast[i] for i in side] for side in sides)
-        self.at = [(CLIFF - 13 - 17.0 * n, one) for n, one in enumerate(self.left)] + [(OTHER + 23 + 17.0 * n, one) for n, one in enumerate(self.right)]
+        self.at = [(CLIFF - 13 - 21.5 * n, one) for n, one in enumerate(self.left)] + [(OTHER + 13 + 20.5 * n, one) for n, one in enumerate(self.right)]
         rows = 2 + min(2, (self.story.between or 0) // 1500)
         self.tiles: list[tuple[int, int, int, float]] = []  # x, row, whose, when it is there
         for i in range((OTHER - CLIFF) // SIDE):
@@ -483,7 +500,9 @@ class Bridge(Scene):
     @functools.cached_property
     def ground(self) -> Ground:
         tints = [self.left[0].tint, (self.right or self.left)[0].tint]
-        return Ground([-90.0 if CLIFF <= x < OTHER else round(1.2 * math.sin(x / 9)) for x in range(W + 2)], lambda x: ((tints[x >= OTHER], 1.0),))
+        made = [self.game.kind_of(side[0]) for side in (self.left, self.right or self.left)]
+        return Ground([-90.0 if CLIFF <= x < OTHER else round(1.2 * math.sin(x / 9)) for x in range(W + 2)], lambda x: ((tints[x >= OTHER], 1.0),),
+                      made=lambda x: made[x >= OTHER])
 
     @staticmethod
     def sag(x: float) -> float:
@@ -504,7 +523,7 @@ class Bridge(Scene):
             if u >= 1:
                 px.note(p, x, y + 2 * math.exp(-(s - at) * 14), tint, math.exp(-(s - at) * 9))
             elif u > 0:
-                x0, y0 = self.at[who][0], FLOOR - 14
+                x0, y0 = self.at[who][0], FLOOR - 19
                 fly.append((mix(x0, x, u), mix(y0, y, u) - (20 + abs(x - x0) * 0.16) * 4 * u * (1 - u), tint))
         done = s > 2.45
         glad = [0.0] * len(self.at)
@@ -516,7 +535,7 @@ class Bridge(Scene):
                 a, b = (b, a) if (int(n) + lane) % 3 == 0 else (a, b)
                 if u < 0.6:
                     v = u / 0.6
-                    fly.append((mix(self.at[a][0], self.at[b][0], v) - 3, FLOOR - 14 - 44 * 4 * v * (1 - v), self.at[a][1].tint))
+                    fly.append((mix(self.at[a][0], self.at[b][0], v) - 3, FLOOR - 19 - 40 * 4 * v * (1 - v), self.at[a][1].tint))
                     sent[a] = min(sent[a], u * period)
                 elif u < 0.95:
                     glad[b] = 1.0
@@ -524,7 +543,7 @@ class Bridge(Scene):
             px.note(p, x, y, tint, 0.2)
         for n, (x, one) in enumerate(self.at):
             up = 5 * abs(math.sin(min(1.0, sent[n] / 0.3) * math.pi)) + (self.restless(now, one) if done else 0) + 9 * self.game.leap(now, 0.05 * n)
-            self.face(p, x, FLOOR - 6.6 - up, 6.8, one, now, glad=glad[n], gaze=(1.0 if x < W / 2 else -1.0, -0.3))
+            self.face(p, x, FLOOR - 8.4 - up, 8.6, one, now, glad=glad[n], gaze=(1.0 if x < W / 2 else -1.0, -0.3))
         x = min(196.0, 97 + max(0.0, s - 0.78) * 72)
         go = 0.78 < s < 0.78 + 99 / 72
         frame = acted(s, ((-9.0, lambda t: Frame(replace(bitfine.fine(bit.stand(t).pose), turn=26, body=20, look=(2, -2.5)))),
@@ -554,7 +573,8 @@ class Pair(Scene):
     def ground(self) -> Ground:
         a, b = self.two
         return Ground([22 + 13 * (smooth((34 - abs(x - 74)) / 12) + smooth((34 - abs(x - 246)) / 12)) + 1.2 * math.sin(x / 15) for x in range(W + 2)],
-                      lambda x: ((a.tint if x < W / 2 else b.tint, 0.6), (b.tint if x < W / 2 else a.tint, 0.4)))
+                      lambda x: ((a.tint if x < W / 2 else b.tint, 0.6), (b.tint if x < W / 2 else a.tint, 0.4)),
+                      made=lambda x: self.game.kind_of(a if x < W / 2 else b))
 
     def draw(self, p: QPainter, s: float, now: float) -> None:
         base, ground = 166.0, self.ground
@@ -568,15 +588,15 @@ class Pair(Scene):
         n, u = divmod(now / self.THROW, 1.0)
         to = int(n) % 2  # who catches this one
         u = smooth(u) * 0.4 + u * 0.6
-        spots = [(x, base - ground.at(x) - 15) for x in (74, 246)]
+        spots = [(x, base - ground.at(x) - 16.5) for x in (74, 246)]
         x = mix(spots[1 - to][0], spots[to][0], u)
         for side, one in enumerate(self.two):
             t = now % self.THROW
             hop = 7 * math.sin(math.pi * min(1.0, t / 0.26)) if side != to else 0.0
             lands = max(0.0, 1 - (self.THROW - t) / 0.1) if side == to else 0.0
-            self.face(p, spots[side][0], spots[side][1] - hop - 9 * self.game.leap(now, 0.08) + 1.5 * lands, 15, one, now,
+            self.face(p, spots[side][0], spots[side][1] - hop - 9 * self.game.leap(now, 0.08) + 1.5 * lands, 17, one, now,
                       glad=1.0 if side != to and t < 0.45 else 0.0, gaze=((x - spots[side][0]) / 172, -0.7 * math.sin(math.pi * u)))
-        px.note(p, x - 4, spots[0][1] - 10 - 25 * 4 * u * (1 - u), self.two[1 - to].tint, 0.25, 8)
+        px.note(p, x - 4, spots[0][1] - 21 - 25 * 4 * u * (1 - u), self.two[1 - to].tint, 0.25, 8)
         look = (x - W / 2) / 86
         pose = replace(bitfine.fine(bit.stand(now).pose), turn=30 * look, body=12 * look, look=(2.6 * look, -1.8 * math.sin(math.pi * u)), left=hang(12), right=hang(12),
                        antenna=-9 * look, tilt=3 * look, lids=eyes("happy") if now % 5 > 4.2 else eyes("open"))
@@ -596,7 +616,7 @@ class Gate(Scene):
     @functools.cached_property
     def ground(self) -> Ground:
         step = self.game.active[min(2, len(self.game.active) - 1)]
-        return Ground([26 + 1.4 * math.sin(x / 19) for x in range(W + 2)], lambda _: step.parts)
+        return Ground([26 + 1.4 * math.sin(x / 19) for x in range(W + 2)], lambda _: step.parts, made=lambda _: self.game.kinds[self.story.steps.index(step)])
 
     def draw(self, p: QPainter, s: float, now: float) -> None:
         base, ground, wall = 172.0, self.ground, self.WALL
@@ -622,10 +642,11 @@ class Gate(Scene):
             x = mix(self.LINE[slot], self.LINE[slot + 1], move)
             up = 7 * abs(math.sin(move * math.pi * 2)) if 0 < move < 1 else 0.0
             asks = slot == 4 and c < 1.05 and not done
-            y = base - ground.at(x) - 6.8 - up - 9 * self.game.leap(now, 0.04 * slot) - (0 if asks else self.restless(now, one) * 0.6 * (move in (0.0, 1.0)))
-            self.face(p, x, y, 7.2, one, now, state="asks" if (slot < 4 and not done) or asks else "working", glad=1.0 if slot == 4 and (1.05 < c < 1.9 or done) else 0.0)
+            y = base - ground.at(x) - 8.6 - up - 9 * self.game.leap(now, 0.04 * slot) - (0 if asks else self.restless(now, one) * 0.6 * (move in (0.0, 1.0)))
+            self.face(p, x, y, 8.8, one, now, state="asks" if (slot < 4 and not done) or asks else "working", glad=1.0 if slot == 4 and (1.05 < c < 1.9 or done) else 0.0,
+                      legs=1.0 if 0 < move < 1 else 0.0)
             if asks and c > 0.12:
-                write(p, x - 4, y - 18 - 8 * back((c - 0.12) / 0.25), "?", 2, GOLD)
+                write(p, x - 4, y - 24 - 8 * back((c - 0.12) / 0.25), "?", 2, GOLD)
         for x in (wall - 25, wall + 13):  # its two posts, before those who go through
             p.fillRect(QRectF(x - 1, floor - 46, 14, 48), QColor(DARK))
             p.fillRect(QRectF(x, floor - 45, 12, 46), stone)
@@ -656,8 +677,6 @@ class Gate(Scene):
 
 class Rescue(Scene):
     """The computer restarts, the ground goes from under them. Bit fetches them and leads them out in its figure eight."""
-    out = 0.45
-
     def __init__(self, game: Game) -> None:
         super().__init__(game)
         story = self.story
@@ -695,8 +714,8 @@ class Rescue(Scene):
     @functools.cached_property
     def grounds(self) -> tuple[Ground, Ground]:
         tall = [self.tall(x) for x in range(W + 260)]
-        parts = self.story.steps[self.step].parts
-        return Ground(tall, lambda _: parts), Ground(tall, lambda _: parts, hole=(self.a, self.b, -26.0))
+        parts, kind = self.story.steps[self.step].parts, self.game.kinds[self.step]
+        return Ground(tall, lambda _: parts, made=lambda _: kind), Ground(tall, lambda _: parts, hole=(self.a, self.b, -26.0), made=lambda _: kind)
 
     def eight(self, t: float) -> Spot:
         a = t * 2.35
@@ -741,7 +760,7 @@ class Rescue(Scene):
         glide = [self.follower(i, s, now, x) for i in range(len(self.who))]
         for i in reversed(range(len(self.who))):
             fx, fy, turn, shut, glad = glide[i]
-            self.face(p, fx - left, base - fy, 6.8, self.who[i], now, turn=turn, shut=shut, glad=glad)
+            self.face(p, fx - left, base - fy, 8.6, self.who[i], now, turn=turn, shut=shut, glad=glad, legs=1.0 if self.dark and s < self.t0 else None if turn else 0.25)
         if flies:
             x, y = self.flown(s, now)
 
@@ -763,16 +782,16 @@ class Rescue(Scene):
 
     def follower(self, i: int, s: float, now: float, bx: float) -> tuple[float, float, float, bool, float]:
         """x, how high, turned, shut, glad"""
-        low, tip = -19.4, (14, -10, 18, -16, 9, -13)[i]
+        low, tip = -17.6, (14, -10, 18, -16, 9, -13)[i]
         if self.dark and s < self.t0:
-            x = bx - 24 - 16.5 * i
-            return x, self.tall(x) + 6.8 + self.hopping(s, i), 0.0, False, 0.0
+            x = bx - 26 - 19 * i
+            return x, self.tall(x) + 8.6 + self.hopping(s, i), 0.0, False, 0.0
         if s < self.picks[i]:
             if not self.dark:
                 return self.lie[i], low, tip, True, 0.0
             t = max(0.0, s - self.t0 - 0.08 - 0.05 * i)
-            x0 = self.edge - 26 - 24 - 16.5 * i
-            y0 = self.tall(x0) + 8
+            x0 = self.edge - 26 - 26 - 19 * i
+            y0 = self.tall(x0) + 10
             down = min(1.0, t * math.sqrt(330 / (2 * (y0 - low))))
             after = t - math.sqrt(2 * (y0 - low) / 330)
             y = y0 - (y0 - low) * down ** 2 + (9 * abs(math.sin(after * 9)) * math.exp(-after * 6) if after > 0 else 0)
@@ -845,9 +864,10 @@ class Longest(Scene):
 
     @functools.cached_property
     def ground(self) -> Ground:
-        step = self.story.steps[max(range(len(self.who.steps)), key=self.who.steps.__getitem__, default=0)]
+        step, kind = self.story.steps[max(range(len(self.who.steps)), key=self.who.steps.__getitem__, default=0)], self.game.kind_of(self.who)
         tall = [30 + 7 * math.sin(x / 640 * math.tau * 3) + 3 * math.sin(x / 640 * math.tau * 8) for x in range(640)]
-        return Ground(tall, lambda _: step.parts or ((self.who.tint, 1.0),))
+        return Ground(tall, lambda _: step.parts or ((self.who.tint, 1.0),), made=lambda _: kind,
+                      things=[(x, grounds.GROWS[kind][n % 2]) for n, x in enumerate((60, 215, 330, 505))])
 
     def tones(self, day: float) -> px.Tones:
         turns = ((0.0, px.DAY), (0.28, px.DAY), (0.42, px.EVENING), (0.56, px.NIGHT), (0.84, px.NIGHT), (0.93, px.DAWN), (1.0, px.DAY))
@@ -875,11 +895,11 @@ class Longest(Scene):
             return base - self.ground.at((x + left) % 640)
         x = 186.0
         step = now * 1.9
-        y = floor(x) - 11.2 - 2.2 * abs(math.sin(step * math.pi)) - 9 * self.game.leap(now, 0.1)
+        y = floor(x) - 13.6 - 1.4 * abs(math.sin(step * math.pi)) - 9 * self.game.leap(now, 0.1)
         for a, b, w, h, tone in ((-21, -9, 12, 16, "#8a5a3c"), (-21, -9, 12, 5, "#a87049"), (-19, 0, 8, 5, "#6f452c"), (-22, -13, 14, 5, "#4f8a8b"), (-22, -13, 14, 1, "#7fb8b4")):
-            p.fillRect(QRectF(round((x + a) * 4) / 4, round((y + b) * 4) / 4, w, h), QColor(tone))
-        self.face(p, x, y, 11.5, self.who, now, turn=4 * math.sin(step * math.pi))
-        bx = 128.0
+            p.fillRect(QRectF(round((x + a - 3) * 4) / 4, round((y + b - 4) * 4) / 4, w, h), QColor(tone))
+        self.face(p, x, y, 13.6, self.who, now, turn=4 * math.sin(step * math.pi), legs=0.9)
+        bx = 124.0
         self.game.bit(p, bx, floor(bx), bit.running(now * 0.62, 0.42), now, still=True)
         name = self.named(self.who) or "One of them"
         long = "went on and on" if self.story.longest >= 7200 else "kept at it"
@@ -902,6 +922,7 @@ class Top(Scene):
         back_ = [n for n in here if story.cast[n].back]  # the ones just brought back come along
         mixed = [one for some in (back_, [n for n in here if n not in back_], rest) for one in self.mixed(some)]
         self.who = mixed[:max(1, min(24, story.at_once if self.together else min(4, len(here) or 1)))]
+        self.r, self.across, self.gap, self.row = (8.8, 6, 18.6, 12.0) if len(self.who) <= 12 else (6.6, 10, 14.2, 9.0)
         self.top = game.world_x(self.step, 0.655)
         shore = self.step == 0 or not story.steps[self.step - 1].tokens
         self.from_ = max(self.top - 210, game.world_x(self.step, 0.15)) if game.sea is not None and shore else self.top - 210
@@ -914,8 +935,8 @@ class Top(Scene):
 
     def place(self, n: int) -> tuple[float, float]:
         """Where the nth of them stands beside Bit at the end."""
-        a, row = n % 5, n // 5
-        return self.top - 24 - 14.8 * a - 4 * (row % 2), row * 11.0
+        a, row = n % self.across, n // self.across
+        return self.top - 27 - self.gap * a - self.gap / 3 * (row % 2), row * self.row
 
     def view(self, s: float) -> tuple[float, float]:
         """The left edge of the picture in the world, and the row of the world's zero."""
@@ -954,8 +975,8 @@ class Top(Scene):
         beat = now * 1.35 % 1
         for n in reversed(range(len(self.who))):
             fx, fy, glad = self.stands(n, s, now)
-            self.face(p, fx - left, base - fy, 6.8, self.story.cast[self.who[n]], now, glad=glad)
-            if there and beat < 0.7 and s > self.LAST + 0.4 and n < 5:
+            self.face(p, fx - left, base - fy, self.r, self.story.cast[self.who[n]], now, glad=glad, legs=1.0 - glad)
+            if there and beat < 0.7 and s > self.LAST + 0.4 and n < self.across:
                 px.burst(p, beat / 1.35, self.place(n)[0] - left, base - game.floor(self.place(n)[0]) - 2, self.story.cast[self.who[n]].tint, n + int(now * 1.35) % 50 * 9, 6)
         frame = acted(s, ((-9.0, lambda t: bit.running(t, min(1.0, max(0.0, (self.LAST - t) * 4)))),
                           (self.LAST, lambda t: idle(now, ("cheer", "wave", "stand") if self.together else ("wave", "look", "cheer")))))
@@ -973,8 +994,8 @@ class Top(Scene):
         there = smooth((s - self.LAST) / 0.3)
         hop = self.hopping(s, n) * (1 - there)
         u = now * 1.35 % 1 / 0.62
-        hop += 15 * 4 * u * (1 - u) * there if u < 1 else 0.0
-        return run, high + 6.8 + up + hop + 7 * self.game.leap(now, 0.05), there
+        hop += (15 if len(self.who) <= self.across else 11) * 4 * u * (1 - u) * there if u < 1 else 0.0
+        return run, high + self.r + up + hop + 7 * self.game.leap(now, 0.05), there
 
     def words(self, p: QPainter, s: float, gone: float) -> None:
         story, step = self.story, self.story.steps[self.step]
@@ -995,13 +1016,16 @@ class Layout:
         story = game.story
         self.w, self.h, self.flat = w, h, w > h
         self.across = w / (len(story.steps) * game.D)
-        self.up, self.base, self.k, self.r = (0.70, 150.0, 2.1, 5.8) if self.flat else (0.86, 312.0, 3.3, 8.8)
-        self.small = 4.2 if self.flat else 6.0
+        self.up, self.base, self.k, self.r = (0.70, 150.0, 2.1, 7.0) if self.flat else (0.86, 312.0, 3.3, 10.6)
+        self.small = 5.6 if self.flat else 7.6
         wide, high, y = (74, 20, 83.0) if self.flat else (78, 25, 186.0)
 
         def hills(x: float) -> float:
             return max(game.floor(v / self.across) for v in range(round(max(0, x - wide)), round(min(w - 1, x + wide)), 6))
         room = [float(x) for x in range(wide + 23, w - wide - 22, 21)] or [w / 2 - 2]
+        self.why = px.lines(story.why, w - 92 if self.flat else w - 26)[:2 if self.flat else 3]
+        if self.flat and len(self.why) > 1:  # they fly under its second line
+            y, high = y + 5, high - 3
         self.eight = (min(room, key=lambda x: (round(hills(x) / 8), abs(x - w * 0.3))), y, wide, high)
         size = 3 if self.flat else 4
         title = px.plain(story.title)
@@ -1009,7 +1033,6 @@ class Layout:
         while max(px.wide(line, size) for line in self.title) > w - 22 and size > 1:
             size -= 1
         self.size = size
-        self.why = px.lines(story.why, w - 92 if self.flat else w - 26)[:2 if self.flat else 3]
 
     def at(self, t: float) -> Spot:
         a = t * 1.5
@@ -1019,7 +1042,7 @@ class Layout:
 
 class End(Scene):
     """The picture goes back: it was the week all along. Its name falls into place, the score counts up."""
-    say, opens = 4.1, False
+    say, joins = 4.1, True
     ZOOM = 1.45
     POSE = 5.0  # the moment that is shared: Bit high up, ahead of them all
 
@@ -1087,7 +1110,7 @@ class End(Scene):
         for n, who in enumerate(top.who):  # who was on the hill and does not fly along goes home
             if who not in self.flock and s < 0.45:
                 x, y, _ = top.stands(n, 99.0, now)
-                self.face(p, (x - left) * across, base - y * up, 6.8 * (1 - s / 0.45), self.story.cast[who], now, glad=1.0, grows=True)
+                self.face(p, (x - left) * across, base - y * up, top.r * (1 - s / 0.45), self.story.cast[who], now, glad=1.0, grows=True)
 
         def where(ago: float, n: int = 0) -> Spot:
             """The middle of Bit (0), or of the nth behind it, so long ago."""
@@ -1095,7 +1118,7 @@ class End(Scene):
             v = smooth((t - 0.02 * n) / 1.5)
             if n:
                 k = self.flock[n - 1]
-                x, y, _ = top.stands(top.who.index(k), 99.0, now) if k in top.who else (top.top - 24 - 14.8 * n, game.floor(top.top) + 6.8, 0)
+                x, y, _ = top.stands(top.who.index(k), 99.0, now) if k in top.who else (top.top - 27 - 18.6 * n, game.floor(top.top) + 8.8, 0)
             else:
                 x, y = top.top, game.floor(top.top) + 13
             x, y = x - left0, base0 - y
@@ -1107,7 +1130,7 @@ class End(Scene):
             self.trail(p, lambda ago: where(ago) if s - ago > 0.12 or s >= self.say else None, k, feet)
         for n in range(len(self.flock), 0, -1):
             x, y = where(0.0, n)
-            self.face(p, x, y, mix(6.8, z.r, u), self.story.cast[self.flock[n - 1]], now, glad=1.0, grows=0 < u < 1)
+            self.face(p, x, y, mix(top.r, z.r, u), self.story.cast[self.flock[n - 1]], now, glad=1.0, grows=0 < u < 1, legs=0.25)
         x, y = where(0.0)
         ready = idle(now, ("cheer", "wave", "stand") if top.together else ("wave", "look", "cheer"))
         frame = bit.between(ready, self.flight(where, now, k), smooth(s / 0.25))
@@ -1176,7 +1199,9 @@ class Game:
 
     def __init__(self, story: Story) -> None:
         self.story, self.jumped = story, -99.0
-        self.spot: Spot = (W / 2, H / 2)  # where Bit is in the picture being painted
+        self.kinds = grounds.kinds([step.tokens for step in story.steps])
+        self.hidden = False  # Bit is on its way from one scene to the next, and drawn there
+        self.seen: tuple[float, float, float, Frame] = (W / 2, 150.0, BIT, bit.stand(0.0))  # its feet, its size and how it holds itself
         self.active = [step for step in story.steps if step.tokens] or list(story.steps[:1])
         self.build()
         top = Top(self)
@@ -1220,10 +1245,18 @@ class Game:
             a = self.MARGIN + round(self.D * (hole + (0.74 if self.hole_late else 0.07)))
             gone = (a, a + round(self.D * 0.19), -26.0)
         last = len(steps) - 1
+        things = []
+        for k, step in enumerate(steps):
+            if step.tokens:
+                for n, share in enumerate((0.21, 0.83)):
+                    x = self.MARGIN + round(self.D * (k + share))
+                    if gone is None or not gone[0] - 9 < x < gone[1] + 9:
+                        things.append((x, grounds.GROWS[self.kinds[k]][n]))
 
         def parts(x: int) -> px.Parts:
             return steps[max(0, min(last, (x - self.MARGIN) // self.D))].parts or self.active[0].parts[-1:]
-        self.world = Ground([self.height(x - self.MARGIN) for x in range(self.D * len(steps) + 2 * self.MARGIN)], parts, self.sea, gone)
+        self.world = Ground([self.height(x - self.MARGIN) for x in range(self.D * len(steps) + 2 * self.MARGIN)], parts, self.sea, gone,
+                            lambda x: self.kinds[max(0, min(last, (x - self.MARGIN) // self.D))], things)
 
     def height(self, x: float) -> float:
         """How high the world is there: a hill for each step, a dip between two, the sea where nothing was done."""
@@ -1302,11 +1335,19 @@ class Game:
             u = x % each / each
             up = 24 + (6 + 16 * steps[x // each % len(steps)].tokens / best) * smooth(min(u, 1 - u) / 0.34) + 0.9 * math.sin(x / 14)
             return mix(up, 34, smooth((x - level[0] + 50) / 50) * smooth((level[1] + 50 - x) / 50)) if level[1] else up
-        return Ground([tall(x) for x in range(wide)], lambda x: steps[x // each % len(steps)].parts)
+        made = [self.kinds[self.story.steps.index(step)] for step in steps]
+        things = [(x + round(share * each), grounds.GROWS[made[x // each % len(steps)]][n]) for x in range(0, wide, each)
+                  for n, share in enumerate((0.16, 0.86)) if not level[0] - 20 < x + share * each < level[1] + 90]
+        return Ground([tall(x) for x in range(wide)], lambda x: steps[x // each % len(steps)].parts, made=lambda x: made[x // each % len(steps)],
+                      things=things if level[1] else ((22, grounds.GROWS[made[0]][0]), (238, grounds.GROWS[made[0]][1])))
 
     @functools.cached_property
     def road(self) -> Ground:
         return self.rolling(W + 40, 300)
+
+    def kind_of(self, who: Face) -> str:
+        """The ground of the day this one did most on."""
+        return self.kinds[max(range(len(who.steps)), key=who.steps.__getitem__, default=0)]
 
     # --- Bit, and you
 
@@ -1327,7 +1368,7 @@ class Game:
         out = QImage(W * UNIT, H * UNIT, QImage.Format.Format_RGB32)
         p = QPainter(out)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.paint(p, self.starts[scene] + CHANGE + 0.1, 0.0)
+        self.paint(p, self.starts[scene] + 0.1, 0.0)
         if self.scenes[scene] is self.end:
             self.charted(self.end.wide)
         p.end()
@@ -1340,7 +1381,9 @@ class Game:
     def bit(self, p: QPainter, x: float, y: float, frame: Frame, now: float, *, k: float = BIT, jet: float = 0.0, air: bool = False,
             shadow: bool = True, still: bool = False) -> None:
         """Its feet at x, y. still: it stands, so a jump of yours is all it does."""
-        self.spot = x, y - 8 * k
+        self.seen = x, y, k, frame
+        if self.hidden:
+            return
         u = now - self.jumped
         if 0 <= u < bit.JUMP and (air or still or not jet):
             frame = bit.jumping(frame, u, air)
@@ -1358,13 +1401,33 @@ class Game:
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         p.setClipRect(QRectF(0, 0, W * UNIT, H * UNIT))
         p.scale(UNIT, UNIT)
-        self.spot = W / 2, H / 2
-        scene.draw(p, s, now)
-        if scene.opens and s < CHANGE:
-            px.shut(p, W, H, 1 - s / CHANGE, False, px.WAYS[(i - 1) % len(px.WAYS)], self.spot)
-        elif scene.out and s > scene.say + scene.out - CHANGE:
-            px.shut(p, W, H, (s - scene.say - scene.out + CHANGE) / CHANGE, True, px.WAYS[i % len(px.WAYS)], self.spot)
+        u = (s - scene.say - scene.out + CHANGE) / CHANGE
+        if u > 0 and i + 1 < len(self.scenes) and not self.scenes[i + 1].joins:
+            self.go_on(p, scene, self.scenes[i + 1], s, u, now)
+        else:
+            scene.draw(p, s, now)
         p.restore()
+
+    def go_on(self, p: QPainter, old: Scene, new: Scene, s: float, u: float, now: float) -> None:
+        """From one scene to the next with the light on: the picture runs on to the right, and Bit runs with it and
+        jumps over the seam. There is one Bit: it is where the old one was, and comes to where the new one begins."""
+        size = abs(p.deviceTransform().m11()) or 1.0
+        gone = round(W * size * smooth(u)) / size  # whole pixels of the screen, else a line shows between the two
+        self.hidden = True
+        try:
+            for scene, at, x in ((old, s, -gone), (new, 0.0, W - gone)):
+                p.save()
+                p.translate(x, 0)
+                p.setClipRect(QRectF(0, 0, W, H), Qt.ClipOperation.IntersectClip)
+                scene.draw(p, at, now)
+                p.restore()
+                if scene is old:
+                    x0, y0, k0, was = self.seen
+        finally:
+            self.hidden = False
+        x1, y1, k1, then = self.seen
+        frame = bit.between(was, bit.leaping(1 - 2 * u), u / 0.25) if u < 0.75 else bit.between(bit.leaping(1 - 2 * u), then, (u - 0.75) / 0.25)
+        self.bit(p, mix(x0, x1, smooth(u)), mix(y0, y1, u) - 30 * 4 * u * (1 - u), frame, now, k=mix(k0, k1, u), air=True)
 
     def shared(self, p: QPainter, w: int, h: int) -> None:
         p.save()

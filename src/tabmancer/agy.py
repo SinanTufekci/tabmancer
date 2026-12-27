@@ -38,7 +38,9 @@ from .sessions import (
     closing_words,
     command_beside,
     command_words,
+    commits,
     keep_warm_seconds,
+    letters,
     question_words,
     questions_asked,
 )
@@ -159,6 +161,18 @@ def _clean_user_text(raw: str) -> str:
     return found.group(1).strip() if found else raw.strip()
 
 
+def _with_picture(record: dict) -> bool:
+    """Whether a message of yours came with a picture: agy lists what was sent along with it, each by its type."""
+    media = record.get("media") if isinstance(record.get("media"), list) else []
+    return any(isinstance(m, dict) and str(m.get("mime_type") or "").startswith("image/") for m in media)
+
+
+def _of_prompt(meta: dict) -> dict:
+    """What a Session holds of your last prompt beside its words."""
+    return {"prompt_picture": bool(meta.get("picture")), "prompt_letters": letters(str(meta.get("last_prompt") or "")),
+            "prompt_at": meta.get("asked_at")}
+
+
 def team_tag(text: str) -> str:
     """Session name embedded in an agy team member's first prompt ('[tabmancer:shop-ui]'), or ''."""
     found = TEAM_TAG.search(text or "")
@@ -184,6 +198,8 @@ def _parse_arg_string(value: object) -> str:
 # description) and one when it ends: a SYSTEM_MESSAGE ("Task id ... finished with result", or "was canceled")
 # or, when the model cancels it, a GENERIC line ('Task "..." cancelled.'). A start with no end is still running
 # (or was, in an agy that has since gone: background_work leaves those out).
+EXITED = re.compile(r"^[ \t]*(?:Command exited with code|The command (?:exited with code|failed with exit code:)) (-?\d+)"
+                    r"|^[ \t]*The command completed successfully", re.MULTILINE)  # above a command's output
 TASK_START = re.compile(r"running as a background task with task id: (\S+)\s*\nTask Description: ([^\n]*)")
 TASK_END = re.compile(r'Task id "([^"]+)" (?:finished with|was canceled)')
 TASK_CANCELLED = re.compile(r'Task "([^"]+)" cancelled')
@@ -224,7 +240,7 @@ class _Transcript:
         self.stop = 0  # bytes read, always at the end of a record
         self.tail = b""
         self.info: dict = {"started": None, "model": "", "context": 0, "first_prompt": "", "last_prompt": "",
-                           "last_reply": "", "tag": ""}
+                           "last_reply": "", "tag": "", "committed": None, "picture": False, "asked_at": None}
         self.tasks: dict[str, tuple[datetime | None, str]] = {}
         self.listens: dict[str, tuple[datetime | None, str]] = {}
         self.files: list[str] = []
@@ -234,6 +250,7 @@ class _Transcript:
         self.last_had_tools = False
         self.calls: list[dict] = []  # the last reply's tool calls, and how many of them have their result
         self.results = 0
+        self.replied: datetime | None = None  # when that reply was written
         self.last_at: datetime | None = None  # when the last record was written
 
     def goes_on(self, file: BinaryIO, size: int) -> bool:
@@ -268,6 +285,8 @@ class _Transcript:
         if rtype in TASK_RECORDS:
             _note_task(self.tasks, rtype, str(record.get("content") or ""), when, self.listens)
         if rtype in RESULT_RECORDS:
+            if self.committed(str(record.get("content") or "")):
+                info["committed"] = self.replied
             self.results += 1
         elif rtype == "USER_INPUT":
             self.calls, self.results = [], 0  # what was cut off never gets its result
@@ -277,7 +296,8 @@ class _Transcript:
                     info["first_prompt"] = info["first_prompt"] or text
                     info["tag"] = info["tag"] or team_tag(text)
                     info["last_prompt"] = text
-                    self.events.append({"kind": "you", "at": when or datetime.now(), "text": text})
+                    info["picture"], info["asked_at"] = _with_picture(record), when
+                    self.events.append({"kind": "you", "at": when or datetime.now(), "text": text, "picture": info["picture"]})
         elif rtype == "PLANNER_RESPONSE":
             info["model"] = str(record.get("model") or "") or info["model"]
             used = int(record.get("input_tokens") or 0) + int(record.get("cache_read_tokens") or 0)
@@ -286,13 +306,23 @@ class _Transcript:
             info["last_reply"] = str(record.get("content") or "").strip() or info["last_reply"]
             calls = record.get("tool_calls") if isinstance(record.get("tool_calls"), list) else []
             self.last_had_tools = bool(calls)
-            self.calls, self.results = [call if isinstance(call, dict) else {} for call in calls], 0
+            self.calls, self.results, self.replied = [call if isinstance(call, dict) else {} for call in calls], 0, when
             for call in self.calls:
                 if str(call.get("name") or "") in EDIT_TOOLS:
                     args = call.get("args") if isinstance(call.get("args"), dict) else {}
                     target = _parse_arg_string(args.get("Path") or args.get("TargetFile") or args.get("path"))
                     if target and target not in self.files:
                         self.files.append(target)
+
+    def committed(self, result: str) -> bool:
+        """Whether this result of the call at work is of a git commit that ended with no error. One sent to the
+        background is not known to have."""
+        call = self.calls[self.results] if self.results < len(self.calls) else {}
+        args = call.get("args")
+        if str(call.get("name") or "").strip() != "run_command" or not isinstance(args, dict):
+            return False
+        ended = EXITED.search(result) if commits(_arg_str(args, "CommandLine", "command")) else None
+        return ended is not None and ended[1] in (None, "0")
 
     def doing(self) -> str:
         """The tool call at work, in a few words: agy writes a reply's calls down before it runs them, one
@@ -1255,6 +1285,7 @@ def _refresh_live_fields(session: Session) -> dict:
             last_prompt = _shorten(str(meta.get("last_prompt") or ""), 300)
             if last_prompt and last_prompt != session.last_prompt:
                 updates["last_prompt"] = last_prompt
+            updates |= {name: value for name, value in _of_prompt(meta).items() if value != getattr(session, name)}
             last_reply = _shorten(str(meta.get("last_reply") or ""), 400)
             if last_reply and last_reply != session.last_reply:
                 updates["last_reply"] = last_reply
@@ -1269,6 +1300,8 @@ def _refresh_live_fields(session: Session) -> dict:
                 updates["asked"] = asked
             if meta.get("since") != session.since:
                 updates["since"] = meta.get("since")
+            if meta.get("committed") != session.committed:
+                updates["committed"] = meta.get("committed")
             model = str(meta.get("model") or "")
             if model and model != session.model:
                 updates["model"] = model
@@ -1539,11 +1572,13 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         title=tag or _shorten(title or "(untitled)", 80),
         first_prompt=_shorten(first_prompt, 300),
         last_prompt=_shorten(meta.get("last_prompt") or "", 300),
+        **_of_prompt(meta),
         last_reply=_shorten(meta.get("last_reply") or "", 400),
         closing=str(meta.get("closing") or ""),
         ran=list(meta.get("ran") or ()),
         asked=str(meta.get("asked") or ""),
         since=meta.get("since"),
+        committed=meta.get("committed"),
         entrypoint="tool-call" if _is_tool_call(folder) else "cli",
         started=meta.get("started"),
         last_active=last,

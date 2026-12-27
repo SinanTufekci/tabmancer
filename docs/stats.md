@@ -150,20 +150,32 @@ count stays current every minute at next to no cost.
 
 ## tabmancer Wrapped
 
-`W` plays your finished week as a little film: Friday to Thursday, ready on Friday. There are **four of them and they take
-turns**, so it is a different one each week:
+`W` plays your finished week as a little film: the seven days before your day. **Which day that is, Bit asks you once**, after
+the first start; `Settings > Your Wrapped` changes it, or turns it off. There are **seven films and they take turns**, so it is a
+different one each week, and you never have to pick:
 
 - **The sky.** Your week as Space: a camera flies through your teams, day by day, and draws back until the whole week
   is one picture.
-- **Bit's game.** The week as a level Bit runs through, its days the ground: a bridge built of messages, a gate where you
+- **Bit's game.** The week as a level Bit runs through, its days the ground, each of its own kind from sand to snow: a bridge built of messages, a gate where you
   answer the questions, those who fell in a restart fetched from the pit. `Space` makes Bit jump.
 - **Posters.** Each fact a page of one colour, in letters as large as the page, with your sessions' faces among them.
 - **The card.** Bit brings the week's collector's card: it is turned over, filled in, held against last week's and put in
   your album.
+- **The newspaper.** *The Weekly Tab*, hot off the press: the week's title as its headline, a photo by Bit, the weather by how much
+  ran each day, and small ads.
+- **The cassette.** A mixtape: Bit writes the label by hand, your sessions sing out of the speakers, the days are the equaliser, and
+  a restart eats the tape till Bit winds it back with a pencil.
+- **The match.** This week plays last week, and the score is tokens: the line-up, two who pass the ball as often as they wrote to
+  each other, the longest run, the day it went past last week, and the cup. A first week plays against the clock.
 
 **You move it on.** A scene plays, stops and waits, alive, till you click (or `Space`, `Enter`, `→`); `←` goes one back, `R`
-starts again. `1` is the week, `2` the last four weeks. `T`, or the names at the top, shows the same time in another of
-the four.
+starts again.
+
+**Your month** comes with every fourth week, counted from the first after you chose your day: `Watch your month` stands at the end
+of that week, and it is another of the films.
+
+**Watched it already?** Then `W` says so, and when the next one comes. `Watch it again` plays the same one again, and `Your month
+again` the last month.
 
 **What it tells**, each only when there is something to tell: the sessions, the tokens and the largest day, how many
 worked at once and when, the time at work, the messages between your sessions and yours to them, the two who wrote each
@@ -196,8 +208,9 @@ The words say the week in a line, with `#tabmancerWrapped`; they fit X's 280 cha
 names in them. Nothing is posted until you post it. LinkedIn is not in the list: it has no documented way to start a
 post with words in it.
 
-On Fridays from noon, or the first time the window is open over the weekend after, tabmancer reads the week and Bit says
-that it is ready, once a week. The very first time it looks through all the weeks it can still find, which takes about a
+On your day from noon, or the first time the window is open after that, tabmancer reads the week and says once that it is ready:
+Bit in the window, and a note on the desktop while you are elsewhere. A click on either plays it. A week in which nothing ran is
+not spoken of. The very first time it looks through all the weeks it can still find, which takes about a
 minute; after that a few seconds.
 
 What it counts is kept with the [finished days](#all-time): numbers only, never what was said. Your weeks so far, for the
@@ -211,9 +224,9 @@ tabmancer wrapped                                  # that card, in your Download
 tabmancer wrapped --period month --slide tokens    # one slide of the last 30 days
 tabmancer wrapped --story --gif                    # the tall one, its numbers counting up
 tabmancer wrapped --show                           # the window's picture instead (needs the desktop extra)
-tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters)
+tabmancer wrapped --show card --period month       # of the four weeks, as the card (sky, game, posters, paper, cassette, match)
 tabmancer wrapped --share x                        # or bluesky, threads, instagram
-tabmancer wrapped off                              # no word on Fridays (on again with: on)
+tabmancer wrapped off                              # none, and no word of it (on again with: on)
 ```
 
 The sessions brought back are counted from when tabmancer opens them (it keeps their ids, in its own folder, for two

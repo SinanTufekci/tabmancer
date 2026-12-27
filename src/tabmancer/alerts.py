@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
-from . import __version__, claudeupdate, context, handover, typein, updates, viewmodel, wrapped
+from . import __version__, claudeupdate, context, handover, typein, updates, viewmodel, wrapdays, wrapped
 from .actions import Note, Told, back_words, came_up_missing, limit_say
 from .sessions import Exit, Session, Status
 from .tokens import duration, human
@@ -34,7 +34,7 @@ SIGNED_IN = "signed-in"      # Claude Code is signed in with another account now
 NOT_UP = "not-up"            # opened a while ago from here, never seen open
 TEAM_MESSAGE = "team-message"  # one member told another something
 IDLE = "idle"                # background sessions sit idle (once a dashboard)
-WRAPPED = "wrapped"          # the week is ready as a card (Friday from noon, once a week)
+WRAPPED = "wrapped"          # the week is ready as a card (on your day from noon, once a week)
 NEWER = "newer"              # a newer tabmancer is out (once a version)
 LIMIT_NEAR = "limit-near"    # a plan limit at 85% or more (each reading)
 AGY_OUT = "agy-out"          # every agy model in the chain is out (once until it is back)
@@ -333,14 +333,16 @@ def idle_event(idle: int) -> Event | None:
 
 
 def wrapped_event(now: datetime | None = None) -> Event | None:
-    """On Fridays from noon, or the weekend after, once a week (wrapped.due): the week is ready (W).
-    The caller marks it told (wrapped.told)."""
+    """On your day from noon, or the first time after it, once a week (wrapped.due): the week is ready (W), and with
+    every fourth the month. The caller marks it told (wrapped.told)."""
     if not wrapped.due(now):
         return None
-    return Event(WRAPPED, note=Told("tabmancer Wrapped: your week is ready. W shows it.", seconds=15,
-                                    title="Your week"),
-                 bit=Bit("react", "Your week, wrapped! W shows it.", "lifted", tone="accent", seconds=10),
-                 desktop=("Your week, wrapped", "tabmancer Wrapped is ready: W in the dashboard shows it."))
+    month = wrapdays.month_full(wrapdays.last((now or datetime.now()).date()))
+    title, are = ("Your week and your month", "are") if month else ("Your week", "is")
+    return Event(WRAPPED, note=Told(f"tabmancer Wrapped: {title[0].lower()}{title[1:]} {are} ready. W shows it.", seconds=15,
+                                    title=title),
+                 bit=Bit("react", f"{title}, wrapped! W shows it.", "lifted", tone="accent", seconds=10),
+                 desktop=(f"{title}, wrapped", "tabmancer Wrapped is ready: W in the dashboard shows it."))
 
 
 def newer_tabmancer(told: str | None) -> tuple[str, str] | None:

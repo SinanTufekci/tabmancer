@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -44,7 +45,7 @@ def world(shop=(), blog=(), titles=None, prompts=None):
                                   cli="codex" if name == "post" else "claude"))
         states[team] = SimpleNamespace(said=list(said), sessions=own, team=SimpleNamespace(
             members=[SimpleNamespace(name=n) for n in people]))
-    sessions["n"] = SimpleNamespace(title="notes", last_prompt="")
+    sessions["n"] = SimpleNamespace(title="notes", last_prompt=prompts.get("n", ""))
     members.append(Member("", "notes", session="n"))
     return SimpleNamespace(team_states=states, sessions=sessions), members
 
@@ -240,3 +241,69 @@ def test_mail_an_earlier_session_had_does_not_wait_but_a_resumed_ones_and_the_bu
     assert waiting(lead, [typed(40, "go on from the note")], "a2") == {}  # after a handover or /clear
     teambus.send("shop", "lead", "api", "two")
     assert waiting(lead, [typed(61, "go on from the note")], "a3") == {"shop/api": 1}
+
+
+def test_each_new_message_says_what_it_is_and_how_long():
+    now = (T0 + timedelta(minutes=9)).timestamp()
+    seen, asked = SM.Messages(), msg("lead", "api", "Which port is free?")
+    assert seen.said(*world(shop=[asked]), now) == []  # said before the first look
+    told = [asked, msg("api", "lead", "8080, since this morning.", 1), msg("api", "lead", "All fixed and green.", 2), msg("lead", "all", "x " * 2000, 3)]
+    out = seen.said(*world(shop=told), now)
+    assert [(s.a, s.b, s.kind) for s in out] == [("shop/api", "shop/lead", "answer"), ("shop/api", "shop/lead", "done"), ("shop/lead", "shop/api", "all")]
+    assert out[0].weight == 0 and out[2].weight == 1 and (out[2].many, out[2].nth) == (1, 0)
+    seen.said(*world(shop=told, prompts={"blog-post-id": "go"}), now)
+    (mine,) = seen.said(*world(shop=told, prompts={"blog-post-id": "go on"}), now)
+    assert (mine.a, mine.b, mine.kind) == (SM.YOU, "blog/post", "own")
+
+
+def test_done_is_kept_when_its_work_is_in_git_and_an_answer_fits_a_question():
+    """By the commit its session made just before, or the one its words name."""
+    now = (T0 + timedelta(minutes=9)).timestamp()
+
+    def last(*said, commit=None):
+        seen = SM.Messages()
+        seen.said(*world(), now)
+        snap, members = world(shop=said)
+        snap.sessions["shop-api-id"].committed = commit
+        return seen.said(snap, members, now)[-1]
+
+    done = msg("api", "lead", "The cart is done.", 5)
+    assert last(done).kind == "done" and not last(done).kept
+    assert last(done, commit=T0 + timedelta(minutes=4)).kept
+    assert not last(done, commit=T0 - timedelta(minutes=30)).kept and not last(done, commit=T0 + timedelta(minutes=6)).kept
+    assert last(msg("api", "lead", "The cart is done, commit 1a2b3c4.", 5)).kept
+    fits = last(msg("lead", "api", "Which port is free?", 4), msg("api", "lead", "8080", 5))
+    assert (fits.kind, fits.fits) == ("answer", True)
+    assert not last(msg("api", "lead", "Yes, as you say.", 5)).fits
+
+
+def test_yours_are_known_for_thanks_or_one_word_to_several():
+    messages = SM.Messages()
+    messages.said(*world(prompts={"n": "go"}))
+    shop = [msg(teams.YOU, "lead", "Thank you!", 1), msg(teams.YOU, "all", "Stop here", 2)]
+    said = messages.said(*world(shop=shop, prompts={"n": "Teşekkürler"}))
+    assert {s.kind for s in said} == {"own"} and [(s.b, s.own, s.many, s.nth) for s in said] == [
+        ("shop/lead", "thanks", 1, 0), ("shop/api", "many", 2, 0), ("shop/lead", "many", 2, 1), ("/n", "thanks", 1, 0)]
+    said = messages.said(*world(shop=[*shop, msg(teams.YOU, "api", "Run the tests", 3)], blog=[msg(teams.YOU, "post", "Run the tests", 3)],
+                                prompts={"n": "Run the tests"}))
+    assert sorted((s.b, s.own, s.many, s.nth) for s in said) == [("/n", "many", 3, 2), ("blog/post", "many", 3, 1), ("shop/api", "many", 3, 0)]
+
+
+def test_when_you_last_wrote_to_each_is_known_from_the_first_look():
+    messages = SM.Messages()
+    snap, members = world(shop=[msg(teams.YOU, "api", "Go", 1), msg("lead", "api", "And this", 9)], prompts={"n": "go"})
+    snap.sessions["n"].prompt_at = datetime(2026, 5, 20, 12)
+    assert messages.said(snap, members) == []
+    assert messages.written == {"shop/api": msg("", "", minutes=1).at.timestamp(), "shop/lead": 0.0, "blog/lead": 0.0, "blog/post": 0.0,
+                                "/n": datetime(2026, 5, 20, 12).timestamp()}
+    messages = SM.Messages()
+    messages.said(*world(prompts={"n": "go"}))
+    assert "/n" not in messages.written  # its record says no time
+
+
+def test_a_picture_and_the_true_length_of_yours_go_with_it():
+    messages = SM.Messages()
+    messages.said(*world(prompts={"n": "go"}))
+    snap, members = world(shop=[replace(msg(teams.YOU, "api", "x" * 400, 1), letters=900)], prompts={"n": "[Image #2]"})
+    snap.sessions["n"].prompt_picture = True
+    assert [(s.b, s.own) for s in messages.said(snap, members)] == [("shop/api", "long"), ("/n", "picture")]

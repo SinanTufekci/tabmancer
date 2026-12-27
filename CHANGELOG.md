@@ -2,13 +2,52 @@
 
 ## Unreleased
 
+- **A setup for Windows: `tabmancer-setup.exe`.** No terminal, no Python and no administrator needed. It puts tabmancer into a folder
+  of its own and into the Start menu, and Windows' Settings > Apps takes it away again. It is not signed yet, so Windows may say
+  "unknown publisher".
+- **One press updates.** `Update` gets the new version ready, tries it and puts it in place, and the window comes back by itself: no
+  `Restart now` in between and no command to type. With a form open, words half typed or a handover on its way it waits for that first.
+  A newer version is told on your desktop too, and a click on that note updates.
+- **Wrapped comes on the day you choose.** Bit asks once which day of the week you want it on; `Settings > Your Wrapped` changes it.
+  On that day a note on the desktop says it is ready, and a click plays it. The films take turns by themselves, and with
+  every fourth week your month comes too. Once you watched it, `W` says when the next one comes and asks whether you want to
+  see it again. The buttons for the film, `Week` and `Month`, and the keys `T`, `1` and `2` are gone with that.
+- **Three new films for Wrapped: the newspaper, the cassette and the match.** Your week as the front page of *The Weekly Tab*, with the weather by
+  how much ran each day and small ads that do not repeat; and as a mixtape whose label Bit writes by hand, your sessions singing
+  out of the two speakers; and as a match on television, this week against the last, the score in tokens.
+- **Wrapped's first four films are drawn finer.** In the sky each day has its own colour, those who worked leave clouds in theirs, and the
+  team is seen from another side each time; its messages are the same small squares as in Space. On the card each number flies into its row, and the room's light goes from noon to night.
+  In Bit's game each day is its own ground, from sand to snow, everyone has legs to walk on, and the picture runs on from scene to scene
+  where it went dark. On the posters each page has a colour of its own, and the first number is as large as its page.
+- **Messages in Space are made of small squares now**, one lively body that runs along the link, and each kind moves in its own way: a
+  question turns back once and waits, an answer comes back quicker with a loop, `done` bursts open over the listener, trouble
+  comes in jerks, a word to all is one body that parts, a long report comes as several, nose to tail. Yours are cream and leave from the ring round `you`, which comes apart and grows again.
+  An answer waits until its question is heard.
+- **The conversation in the List's preview moves too.** A message that comes while you look at its team runs once along its own row,
+  slim and quick, and leaves its arrow; its words are there from the first moment. With motion reduced the arrow just stands there.
+- **Now and then a message becomes something small on its way**: work that is done a flag, and a cup when it is committed too; a long
+  report a train; an answer the piece of a puzzle that fits its question; trouble a bug; work handed over a box that one
+  pushes and the other pulls; two who talk back and forth play ping-pong, and three short words in a row are a snake. Not for each
+  message: the same one waits ten minutes between the same two. `Settings > Special message animations` turns them off.
+- **Yours have moments of their own.** The answer to a question knocks the `?` out of its bubble and puts a tick there, your OK lifts the
+  barrier it waited at, a word to several bursts over them all, and a thank-you ends in hearts.
+  Your first word of the day to a session brings a small sunrise over it, a picture you send unfolds beside it, a long word goes as one
+  long wave, and one that has slept for more than ten minutes is poked awake with a fingertip.
+- **The space shows how messages stand.** What a busy session has not read yet is a stack beside it, a question nobody answers has a
+  snail on its way back, a message to one at its limit is an hourglass till the limit lifts, one that slept for long is
+  tickled awake, two teams lay a bridge for theirs, a word to all is a cell that parts, and the first one to a new team is a flower.
+- **Space: arrange everything at once.** The new button in the bar down on the right (or `Arrange the space` in the ground's menu,
+  or Ctrl+K) opens eight small maps of your own space: a grid, round you, columns, rows, who needs you, by project, the largest in
+  the middle, close together. Under the pointer the big map shows one, a click keeps it, and a team's own shape can go with it.
+  Nobody is pinned by it, and what you pinned stays unless you tick it. `As it was` and Ctrl+Z bring back what was.
 - **The bars of the window are drawn anew.** Above are three small ones: those who need you with their own faces and the
   counts, then Space, Table, Board and Live a click each, then your limits. Below is a short one of pictures that say their word under
   the pointer. The bars grow and shrink smoothly, and orange is only for what you ticked.
 - **Your limits say what they are.** Each CLI stands there by its name, and each line says `5-hour` or `weekly`. One that is
   nearly full says when it starts anew. In a narrow window the coloured blocks go first; a name or a window's word never does.
 - The sessions ticked are a short `7 ticked` in the bar below, `Open them` under the pointer, with an `×` that unticks them.
-  The account's address is in the tip of Claude's limits (and in `A`).
+- The account Claude Code is signed in as stands under its name in the limits' bar, whole in its tip.
+- A team's colour can be changed from the right-click menu of each of its members too (`Team's colour`), not only from the team's own.
 - **`Enter` twice opens a closed team in the Table and on the Board.** The first press says how many sessions that is and, when it was closed for
   long, what it costs; one press opened them all. `Focus in Teams` on a closed team no longer starts it.
 - **Bit speaks in a bubble of its own kind now**, cream and in squares, from its mouth: the face and the name of the session it

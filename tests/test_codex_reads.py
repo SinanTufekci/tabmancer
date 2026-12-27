@@ -6,7 +6,7 @@ token kept out of memory. All from synthetic lines in the shape of Codex's sourc
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -646,6 +646,16 @@ def test_what_codex_did_and_the_files_it_changed_come_from_the_items_it_writes_w
         assert (session.last_action, session.files, session.live_state) == (action, files, "busy")
 
 
+def test_a_path_written_on_windows_is_read_as_one_on_any_system(monkeypatch):
+    from pathlib import PurePosixPath
+
+    for here in (sessions.Path, PurePosixPath):
+        monkeypatch.setattr(sessions, "Path", here)
+        assert sessions._relative(["C:\\proj\\a\\b.txt", "c:/proj/c.txt", "D:\\x.txt"], "C:\\proj") == ["a\\b.txt", "c.txt"]
+        assert sessions._relative(["\\\\box\\share\\a.txt"], "\\\\box\\share") == ["a.txt"]
+        assert sessions._relative(["/proj/a.txt", "/other/b.txt", "C:\\proj\\c.txt"], "/proj") == ["a.txt"]
+
+
 def test_a_wait_for_a_script_leaves_what_it_does_as_it_was(home):
     waits = at(33, "response_item", {"type": "function_call", "name": "wait", "call_id": "w1", "arguments": '{"cell_id":"1"}'})
     told = [meta(), said(), script(1, READS), back(32, "Script running with cell ID 1"), waits]
@@ -760,3 +770,43 @@ def test_no_list_of_processes_is_no_codex(monkeypatch):
         there.setattr(codex.sys, "platform", "darwin")
         there.setattr(codex.subprocess, "run", none)
         assert codex._live_codex_processes() == (False, frozenset())
+
+
+def test_a_commit_of_a_codex_session_is_known_by_its_exit_code(home):
+    start = [meta(), at(0, "event_msg", {"type": "user_message", "message": "go"})]
+
+    def shell(command: str, output: str) -> datetime | None:
+        path = rollout(home, [*start,
+                              at(3, "response_item", {"type": "function_call", "name": "shell_command", "call_id": "c1",
+                                                      "arguments": json.dumps({"command": command})}),
+                              at(9, "response_item", {"type": "function_call_output", "call_id": "c1", "output": output})])
+        return codex.read(path).committed
+
+    def ran(code: int, *command: str) -> datetime | None:
+        path = rollout(home, [*start, script(1, "await tools.exec_command({})"),
+                              item(8, "CommandExecution", command=list(command), exit_code=code, status="completed",
+                                   duration={"secs": 2, "nanos": 500_000_000})])
+        return codex.read(path).committed
+
+    begun = datetime.fromisoformat("2026-12-02T10:00:03+00:00").astimezone().replace(tzinfo=None)
+    assert shell("git commit -m 'Mend'", "Exit code: 0\nWall time: 1 seconds\nOutput:\n[main 1a2b3c4] Mend\n") == begun
+    assert shell("git commit -m 'Mend'", "Exit code: 1\nWall time: 1 seconds\nOutput:\nExit code: 0\n") is None  # it only prints one
+    assert shell("git commit -m 'Mend'", "Output:\nExit code: 0\n") is None and shell("git status", "Exit code: 0\nOutput:\n") is None
+    assert ran(0, "pwsh.exe", "-Command", "git add -A; git commit -m 'Mend'") == begun + timedelta(seconds=2.5)
+    assert ran(1, "pwsh.exe", "-Command", "git commit -m 'Mend'") is None and ran(0, "bash", "-lc", "git log") is None
+
+
+@pytest.mark.parametrize("message, has", [
+    ({"type": "user_message", "message": "like this", "images": [], "local_images": ["C:/shots/a.png"]}, True),
+    ({"type": "user_message", "message": "like this", "images": ["data:image/png;base64,xx"]}, True),
+    ({"type": "item_completed", "item": {"type": "UserMessage", "content": [
+        {"type": "text", "text": "like this"}, {"type": "local_image", "path": "C:/shots/a.png"}]}}, True),
+    ({"type": "user_message", "message": "like this", "images": None, "local_images": []}, False),
+    ({"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "like this"}]}}, False)])
+def test_whether_your_last_words_to_codex_came_with_a_picture(home, message, has):
+    kept = codex.read(rollout(home, [meta(), at(0, "event_msg", {"type": "user_message", "message": "go"}), at(3, "event_msg", message)]))
+    assert (kept.last_prompt, kept.prompt_picture) == ("like this", has) and "a.png" not in repr(kept)
+    when = datetime.fromisoformat("2026-12-02T10:00:03+00:00").astimezone().replace(tzinfo=None)
+    assert (kept.prompt_letters, kept.prompt_at) == (9, when)
+    after = at(5, "event_msg", {"type": "user_message", "message": "go on"})
+    assert not codex.read(rollout(home, [meta(), at(3, "event_msg", message), after])).prompt_picture

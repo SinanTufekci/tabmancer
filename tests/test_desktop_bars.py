@@ -102,7 +102,25 @@ def test_the_four_views_stand_where_they_are_whichever_is_shown(canvas, qapp, wi
         for part in top.shown():
             if part.key in ("space", "table", "board", "live"):
                 spots.setdefault(part.key, set()).add(round(top.x() + top.box(part).center().x()))
-    assert len(spots) == 4 and all(max(xs) - min(xs) <= 3 for xs in spots.values()), spots  # the one shown is a little bolder
+    assert len(spots) == 4 and all(len(xs) == 1 for xs in spots.values()), spots  # the one shown is bolder: each has room for that
+
+
+def test_the_four_views_do_not_sway_while_the_closed_ones_switch_comes_and_goes(canvas, qapp, monkeypatch):
+    canvas.resize(1920, 800)
+    top, now = canvas.top_hud, [100.0]
+    top.clock = lambda: now[0]
+    monkeypatch.setattr(teamgraph, "motion", lambda: "full")
+    spots, wide = {}, set()
+    for view in ("table", "space", "board", "space"):
+        top.pick(view)
+        for _ in range(60):
+            now[0] += 0.016
+            top.step()
+            wide.add(top.width())
+            for part in top.shown():
+                if part.key != "closed":
+                    spots.setdefault(part.key, set()).add(round(top.x() + top.box(part).center().x()))
+    assert len(wide) > 4 and all(len(xs) == 1 for xs in spots.values()), (wide, spots)
 
 
 def test_one_needs_you_and_several_need_you(canvas):
@@ -201,19 +219,27 @@ def test_only_the_narrowest_window_has_the_clis_under_each_other(canvas, qapp):
 def test_a_clis_part_says_under_the_pointer_when_its_windows_start_anew(canvas, qapp, monkeypatch):
     canvas.resize(3000, 760)
     top = canvas.top_hud
-    top.set_limits(ROWS, "you@example.com")
+    top.set_limits([replace(ROWS[0], who="you@example.com · Max 5x"), *ROWS[1:]])
     qapp.processEvents()
     slim = top.right.width()
     assert not any("resets in" in words for words in drawn(monkeypatch, top.right)[:8])
     QTest.mouseMove(top.right, top.right.rect_of("use-Claude").center())
     assert top.right.width() > slim and sum("resets in" in words for words in drawn(monkeypatch, top.right)) == 4  # three of Claude's, Codex's near its end
-    assert top.right.parts[0].tip.endswith("you@example.com") and "you@" not in top.right.parts[-1].tip
+    assert "Signed in as you@example.com · Max 5x" in top.right.parts[0].tip and "you@" not in top.right.parts[-1].tip
 
 
 def test_a_second_account_is_cut_where_it_is_long_and_whole_in_its_tip():
-    assert limitpart.named(ROWS[1]) == "Codex" and limitpart.named(replace(WORK, name="Claude work")) == "Claude work"
-    short = limitpart.named(WORK)
-    assert short.startswith("Claude a-long") and short.endswith("…") and "a-long-name-for-the-work-account" in WORK.tip()
+    assert limitpart.named(ROWS[1]) == ("Codex", "") and limitpart.named(replace(WORK, name="Claude work")) == ("Claude", "work")
+    cli, short = limitpart.named(WORK)
+    assert cli == "Claude" and short.startswith("a-long") and short.endswith("…") and "a-long-name-for-the-work-account" in WORK.tip()
+
+
+@pytest.mark.parametrize("wide", [900, 1100, 1280, 1660, 2200])
+def test_who_claude_is_signed_in_as_stands_under_its_name_at_every_width(canvas, qapp, monkeypatch, wide):
+    canvas.resize(wide, 760)
+    canvas.top_hud.set_limits([replace(ROWS[0], who="you@example.com · Max 5x"), *ROWS[1:]])
+    qapp.processEvents()
+    assert any(words.startswith("you@exa") for words in drawn(monkeypatch, canvas.top_hud.right))
 
 
 def test_a_long_narrowing_is_cut_and_whole_in_its_tip(canvas, qapp):

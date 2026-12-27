@@ -70,6 +70,7 @@ from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QDockWidget,
     QFrame,
     QHBoxLayout,
@@ -79,9 +80,11 @@ from PySide6.QtWidgets import (
     QMenu,
     QMenuBar,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
+    QTextEdit,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -124,6 +127,9 @@ from .. import (
     wakehook,
     workspaces,
     workspacewords,
+    wrapdays,
+    wrapped,
+    wrapstory,
     wraptell,
 )
 from .. import viewmodel as VM
@@ -141,6 +147,7 @@ from . import (
     bitsays,
     commandbar,
     commandwho,
+    flowing,
     frame,
     icon,
     jobmenu,
@@ -162,7 +169,9 @@ from . import (
     tray,
     unifiednew,
     updatecard,
+    wrapday,
 )
+from .arrangepanel import ArrangeMenu, ArrangePanel
 from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .bands import Bands
 from .bitspeech import Spoken
@@ -189,6 +198,8 @@ from .opening import Opener
 from .rail import Rail, TokensPanel
 from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
+from .spacearrange import NAMES as WHOLE_NAMES
+from .spacearrange import Ahead
 from .spacebubble import AnswerCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
@@ -208,6 +219,8 @@ TICK_MS = 100  # the live dot breathes and the clock goes on
 # percentile, 124 at worst), at 1 ms 32 (47), the count itself no slower; shorter still slows the count.
 SWITCH_SECONDS = 0.001
 INFO_LEAST = 20  # characters the info line keeps before the accounts give way
+ASK_AFTER_MS = 600  # the day of your Wrapped is asked for this long after the tour, or the card before it
+UPDATE_WAIT_MS = 2000  # how often one that is ready looks whether something here is still unfinished
 IN_TRAY = "tabmancer_in_tray"  # a window of the window's that went to the tray with it
 LAYOUT_KEY = "main"  # desktop.json's
 ELSEWHERE = "Not in the window yet."
@@ -317,6 +330,13 @@ CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
 PEEK_NAMES = "Names at the taskbar"
 PEEK_NAMES_TIP = ("While the window is away, Bit's card at the taskbar says who needs you and what for, over your other "
              "programs. Off: how many need you, no names.")
+# Settings ▸ Your Wrapped: the day it comes (wrapdays)
+WRAPPED_DAY = "Your Wrapped"
+WRAPPED_DAY_TIP = "The day of the week your Wrapped comes; every fourth brings your month too"
+# Settings ▸ Special message animations: flowing's special ways
+SPECIALS = "Special message animations"
+SPECIALS_TIP = ("In Space a message now and then becomes something small on its way: a flag for work that is done, a train for a "
+                "long report. Off: every message goes in its plain form")
 WAKING = "Wake idle members for team messages"
 WAKING_TIP = (f"A Claude Code member of a team that sits idle wakes when a message comes for it: a turn of its own, at most "
               f"{wakehook.MOST} an hour until you write to it. Never one you stopped with Esc. Members opened from now on")
@@ -578,9 +598,14 @@ class MainWindow(QMainWindow):
         self._update_checker: threading.Thread | None = None
         self._tour: tour.TourOverlay | None = None
         self._update_card: updatecard.UpdateCard | None = None
+        self._day_card: wrapday.DayCard | None = None
         self._update_command = ""  # what upgrades by hand
         self.new_here: tuple[str, tuple[str, ...]] | None = None  # what is new, at a version's first start
         self.updater: updating.Updater | None = None  # the update asked for: it outlives its card
+        self.update_wanted = False  # asked for in the desktop's note, before its card is there
+        self.update_held = False  # 'Later' was pressed on a version that is ready: only 'Restart now' puts it in
+        self.update_timer = QTimer(self, interval=UPDATE_WAIT_MS)  # one that is ready, and something here is unfinished
+        self.update_timer.timeout.connect(self.update_goes_on)
         self.update_moved.connect(self.update_told)
         self.update_placed.connect(self.restart_for_update)
         self.other_key = OtherKey(self)
@@ -860,6 +885,9 @@ class MainWindow(QMainWindow):
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)
         self.canvas.zoom_hud.physics.connect(self.open_canvas_physics)
+        self.ahead = Ahead(self.teams.space, self)  # the arrangements of the whole space, for its panel and its menu
+        self.arrange_panel: ArrangePanel | None = None
+        self.canvas.zoom_hud.arrange.connect(self.open_canvas_arrange)
         self.canvas.bottom_hud.wrapped.connect(self.wrapped_key)
         self.canvas.zoom_hud.zoom_in.connect(self.canvas_zoom_in)
         self.canvas.zoom_hud.zoom_out.connect(self.canvas_zoom_out)
@@ -1208,6 +1236,13 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.specials = QAction(SPECIALS, self)
+        self.specials.setCheckable(True)
+        self.specials.setChecked(flowing.specials_on())
+        self.specials.setToolTip(SPECIALS_TIP)
+        self.specials.setStatusTip(SPECIALS_TIP)
+        self.specials.triggered.connect(self.set_specials)
+        settings.addAction(self.specials)
         self.names_action = QAction(PEEK_NAMES, self)
         self.names_action.setCheckable(True)
         self.names_action.setChecked(peeknews.names_on())
@@ -1215,6 +1250,19 @@ class MainWindow(QMainWindow):
         self.names_action.setStatusTip(PEEK_NAMES_TIP)
         self.names_action.triggered.connect(self.set_names)
         settings.addAction(self.names_action)
+        coming = settings.addMenu(WRAPPED_DAY)
+        coming.setToolTip(WRAPPED_DAY_TIP)
+        self.wrapped_days = QActionGroup(self)
+        for day in (*range(7), None):
+            if day is None:
+                coming.addSeparator()
+            one = QAction(wrapday.NOT if day is None else f"On {wrapstory.DAYS[day]}s", self)
+            one.setCheckable(True)
+            one.setData(day)
+            self.wrapped_days.addAction(one)
+            coming.addAction(one)
+        self.wrapped_days.triggered.connect(self.wrapped_day_picked)  # no lambda: it would hold a closed window
+        coming.aboutToShow.connect(self.check_wrapped_day)
         shortcut = QAction(SHORTCUT, self)
         windows = shortcut_offered()
         shortcut.setToolTip(SHORTCUT_TIP if windows and not self.demo else
@@ -1342,7 +1390,7 @@ class MainWindow(QMainWindow):
         elif starting and not (self.demo or self.preselected) and self.engine.state.acts and (off := clis.off_words()):
             self.front.put(alerts.Bit("say", off, seconds=15), bitsays.TIPS)
         if starting and self.engine.state.acts:
-            self.front.start_wrapped()  # after Bit's hello: Friday's word on the week
+            self.front.start_wrapped()  # after Bit's hello: the word on the week
         came_up = self.opener.seen(snap.sessions)  # opened from here a while ago, and never showed open?
         if came_up is not None:
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
@@ -1382,10 +1430,8 @@ class MainWindow(QMainWindow):
             self.said_timer.start()  # its words from now on, as long as they were to stay
         if self.nothing_yet:
             self.say(NOTHING_YET, 20)
-        if self.new_here is not None:
-            self.open_update_card(self.new_here)  # a newer one found meanwhile: after it (update_card_closed)
-        elif self._pending_update is not None and self.snap is not None:
-            self.show_update(*self._pending_update)
+        if self.new_here is not None or self._pending_update is not None:
+            self.next_card()
 
     def loading_over(self) -> None:
         if self.loading is not None:
@@ -1784,6 +1830,8 @@ class MainWindow(QMainWindow):
             self.colour_acts(menu, picked.removeprefix(VM.TEAM_CARD))
         if session is not None:
             self.job_acts(menu, session)
+            if team := member_ids(snap.team_states).get(session.session_id, ("", ""))[0]:
+                self.colour_acts(menu, team, "Team's colour")
         if session is not None and session.cli == "claude" and session.status is not Status.RUNNING:
             profiles = accounts.claude_folders()
             if len(profiles) >= 2:
@@ -1799,8 +1847,9 @@ class MainWindow(QMainWindow):
         self.popup = menu
         menu.popup(at)
 
-    def colour_acts(self, menu: actmenu.Menu, name: str) -> None:
-        """A team's colours: one looked at is on it in every view, Enter or a click keeps it."""
+    def colour_acts(self, menu: actmenu.Menu, name: str, words: str = "Colour") -> None:
+        """A team's colours, in its own menu and in each member's: one looked at is on it in every view, Enter or a
+        click keeps it."""
         state = self.snap.team_states.get(name) if self.snap is not None else None
         if state is None or menu.top is None:
             return
@@ -1819,7 +1868,7 @@ class MainWindow(QMainWindow):
 
         colours.tried.connect(look_at)
         colours.chosen.connect(lambda tint: self.give_tint(state.team, tint))
-        menu.sub("Colour", "colour", colours)
+        menu.sub(words, "colour", colours)
 
     def job_acts(self, menu: actmenu.Menu, session: Session) -> None:
         """What a member does, for what it wears; its lead has its antenna instead."""
@@ -2113,8 +2162,9 @@ class MainWindow(QMainWindow):
         self.usage.setText(parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first)))
         if hasattr(self, "canvas"):
             who = next((a for a in snap.accounts if a.cli == "claude"), None)
-            self.canvas.top_hud.set_limits(limitrows.rows(snap.limits, snap.agy_bar, self.agy_first, clis.enabled()),
-                                           accounts.words(who, 80) if who is not None else "")
+            signed_in = accounts.words(who, 80, org=who.email in snap.shared_emails) if who is not None else ""
+            self.canvas.top_hud.set_limits([replace(row, who=signed_in) if row.name == limitrows.NAMES["claude"] else row for row
+                                            in limitrows.rows(snap.limits, snap.agy_bar, self.agy_first, clis.enabled())])
         self.fit_accounts()
 
     def fit_accounts(self) -> None:
@@ -2232,6 +2282,9 @@ class MainWindow(QMainWindow):
         self.pet.hush()
         if self.said_timer.isActive():
             self.said_timer.start(bitpet.HELD_MS)  # then what waited
+        if session_id == alerts.WRAPPED:  # it said that your week is ready
+            self.peek_wrapped()
+            return
         if self.snap is None or session_id not in self.snap.sessions:
             return
         if self.in_canvas_space():
@@ -2641,6 +2694,8 @@ class MainWindow(QMainWindow):
                                          group="Space", target=f"arrange:{shape}:{team}")
                         for team in dict.fromkeys((self.teams.space.focused or "", "")) if self.teams.space.can_shape(team)
                         for shape, name in NAMES.items()]
+            entries += [commands.Command("view", f"Arrange the space: {name.lower()}", group="Space", target=f"whole:{kind}")
+                        for kind, name in (*WHOLE_NAMES.items(), *([(BACK, BACK_WORDS)] if self.teams.space.can_unarrange() else []))]
         sessions = {}
         if self.snap is not None:
             entries += commands.team_jumps(self.snap.view.teams)
@@ -2664,6 +2719,9 @@ class MainWindow(QMainWindow):
             action = self.actions_by_key.get(command.key)
             if action is not None and action.isEnabled():
                 action.trigger()
+            return
+        if command.kind == "view" and command.target.startswith("whole:"):
+            self.canvas_whole(command.target.removeprefix("whole:"))
             return
         if command.kind == "view" and command.target.startswith("arrange:"):
             self.canvas_arrange(*command.target.split(":", 2)[1:])
@@ -3187,7 +3245,10 @@ class MainWindow(QMainWindow):
     def wrapped_key(self) -> None:
         """W: tabmancer Wrapped (WrappedDialog), the finished week told by wraptell.told off this thread, its teams and
         projects in the colours they have in Space and on the stats' pages now."""
-        WrappedDialog(self, self.week_teller(), self.accent, still=teamgraph.motion() == "off", first_time=not wraptell.album()).open()
+        if any(isinstance(one, WrappedDialog) and one.isVisible() for one in self.children()):
+            return  # a click on the desktop's note, and it is open
+        WrappedDialog(self, self.week_teller(), self.accent, still=teamgraph.motion() == "off", first_time=not wraptell.album(),
+                      keep=not self.demo).open()
 
     def week_teller(self) -> Callable[[date, str], Story]:
         """What tells a finished week or month, on another thread: (its last day, the period) -> its Story."""
@@ -3317,7 +3378,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if session is None or snap is None:
             return
-        self.teams.space.shoot_to_session(session.session_id, self.accent)
+        self.teams.space.shoot_to_session(session.session_id, prompt)
         self.opener.write(snap.sessions.get(session.session_id, session), how, prompt, snap.background)
 
     def prompt_sent(self, sent: prompting.Sent) -> None:
@@ -3587,14 +3648,24 @@ class MainWindow(QMainWindow):
         self.place_update_card()
 
     def start_tour(self) -> None:
-        """The Quick Tour over the window, from its first card; in the canvas window over Space, which it speaks of."""
+        """The Quick Tour over the window, from its first card; in the canvas window over Space, which it speaks of. A card
+        that only asks or tells something goes aside for it, and comes back after it."""
         if self.closed:
             return
         if self._tour is not None:
+            self._tour.finished.disconnect(self._tour_finished)  # it begins anew, nothing is over
             self._tour.dismiss()
         overlay = tour.TourOverlay(self, self.accent)
         overlay.finished.connect(self._tour_finished)
         self._tour = overlay
+        self.put_day_card_away()
+        card = self._update_card
+        if card is not None and (card.new is not None or card.now.stage == ""):
+            if card.new is not None:
+                self.new_here = card.new
+            else:
+                self._pending_update = (card.now.version, self._update_command)
+            card.put_away()
         overlay.show()
         overlay.reposition()
         overlay.raise_()
@@ -3604,6 +3675,7 @@ class MainWindow(QMainWindow):
         self._tour = None
         if not self.demo:
             frame.save_tutorial_seen(True)
+        self.next_card()
 
     def check_updates_now(self) -> None:
         """Help ▸ Check for updates…: ask PyPI on a worker thread and let Bit announce any newer release. One under way,
@@ -3638,18 +3710,56 @@ class MainWindow(QMainWindow):
         self.say(f"You're on the latest tabmancer ({__version__}).", 5, look.GREEN)
 
     def show_update(self, version: str, command: str, *, defer_while_loading: bool = False) -> None:
-        """A newer tabmancer is out: its card (updatecard), once Bit is on its floor (found during the first reading).
-        command: what upgrades by hand."""
+        """A newer tabmancer is out: its card (updatecard), once Bit is on its floor (found during the first reading) and the
+        tour is over (next_card). command: what upgrades by hand."""
         if self.closed:
             return
-        if defer_while_loading and self.loading is not None and not self.loading.down:
+        if defer_while_loading and (self._tour is not None or not self.bit_is_down()):
             self._pending_update = (version, command)
             return
         self._pending_update = None
         if self.updater is None or self.updater.progress.stage in updatecard.OVER:
             self.updater = updating.Updater(version, self.update_moved.emit)
+            self.update_held = False
         self._update_command = command
         self.open_update_card()
+        if self.update_wanted:
+            self.update_now()
+
+    def bit_is_down(self) -> bool:
+        """The first reading's flight is over."""
+        return self.loading is None or self.loading.down
+
+    def next_card(self) -> None:
+        """The cards that come by themselves, one at a time and none over the tour: what is new here, a newer version, and
+        which day you want your Wrapped on."""
+        if self.closed or self._tour is not None or self._update_card is not None or not self.bit_is_down():
+            return
+        if self.new_here is not None:
+            new, self.new_here = self.new_here, None
+            self.open_update_card(new)
+        elif self._pending_update is not None and self.snap is not None:
+            self.show_update(*self._pending_update)
+        else:
+            QTimer.singleShot(ASK_AFTER_MS, self.ask_wrapped_day)
+
+    def tell_newer(self, version: str) -> None:
+        """A newer version, told on the desktop too while this window is not the one you look at."""
+        if self.tray is not None and not self.isActiveWindow() and toast.enabled() and updates.upgrade_argv() is not None:
+            self.tray.note(f"tabmancer {version} is out", tray.NEWER, self.update_now)
+
+    def update_now(self) -> None:
+        """The desktop's note was clicked: the window in front, and the update begins, as with its card's Update."""
+        self.come_forward()
+        self.update_wanted = self._pending_update is not None
+        if self.update_wanted and self._tour is not None and self.bit_is_down():
+            self.show_update(*self._pending_update)  # it waited for the tour: you want it now
+            return
+        if self.update_wanted or self.updater is None:
+            return  # still loading: once its card is there (show_update)
+        self.open_update_card()
+        if self.updater.progress.stage in updatecard.OVER:
+            self._update_card.press("Update")
 
     def open_update_card(self, new: tuple[str, tuple[str, ...]] | None = None) -> None:
         """The card of the update there is, at the stage it is in; new: what is new in this version instead, told once."""
@@ -3658,9 +3768,11 @@ class MainWindow(QMainWindow):
                 self._update_card.raise_()
                 return
             self._update_card.put_away()
+        self.put_day_card_away()  # one at a time: it asks again after this one
         card = updatecard.UpdateCard(self, self.accent, self.updater, command=self._update_command, new=new,
                                      motion=teamgraph.motion(), with_bit=self.pet.way != "away")
         card.restart.connect(self.put_update_in_place)
+        card.later.connect(self.hold_update)
         card.closed.connect(self.update_card_closed)
         card.seated.connect(self.bit_seated)
         card.moved.connect(self.update_card_moved)
@@ -3674,11 +3786,17 @@ class MainWindow(QMainWindow):
             self.bit_to_update_card()
 
     def place_update_card(self) -> None:
-        """In the empty part of the right column, on the bars under it; left of the Preview while that is open. Over the
-        list, and in the classic window's Sessions panel, only its words, in the lower corner: a scene would cover rows."""
-        card = self._update_card
-        if card is None:
-            return
+        for card in (self._update_card, self._day_card):
+            if card is not None:
+                card.place(*self.corner_for(card.wide))
+        if self._day_card is not None and self._day_card.bit:
+            self.pet.seat = self._day_card.bit_at()
+            self.pet.speak()
+
+    def corner_for(self, wide: int) -> tuple[int, int, int]:
+        """Where a card's lower right corner is, and how far up it may go: in the empty part of the right column, on the
+        bars under it; left of the Preview while that is open. Over the list, and in the classic window's Sessions panel,
+        only its words, in the lower corner: a scene would cover rows."""
         if self.workspace_mode == "canvas":
             canvas = self.canvas
             at = canvas.mapTo(self, QPoint(0, 0))
@@ -3686,18 +3804,17 @@ class MainWindow(QMainWindow):
             if canvas.preview_open:
                 right = canvas.slides[canvas.right_hud].at.x() - MARGIN  # where it stands, not where it glides now
             for bar in (canvas.zoom_hud, canvas.bottom_hud, canvas.many_hud):
-                if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - card.wide:
+                if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - wide:
                     floor = min(floor, bar.y() - MARGIN)
             up = canvas.activity_hud
-            if up.isVisibleTo(canvas) and not canvas.preview_open and up.geometry().right() > right - card.wide:
+            if up.isVisibleTo(canvas) and not canvas.preview_open and up.geometry().right() > right - wide:
                 top = up.geometry().bottom() + 1 + MARGIN
             if canvas.mode != "space":
                 top = floor
-            card.place(at.x() + right, at.y() + floor, at.y() + top)
-            return
+            return at.x() + right, at.y() + floor, at.y() + top
         dock = self.docks["Sessions"]
         within = dock.geometry() if dock.isVisibleTo(self) and not dock.isFloating() else self.bit_area()
-        card.place(within.right() - MARGIN, within.bottom() - MARGIN, within.bottom() - MARGIN)
+        return within.right() - MARGIN, within.bottom() - MARGIN, within.bottom() - MARGIN
 
     def update_card_moved(self) -> None:
         """The card grows or moves: its upper edge is a floor for Bit, and Bit's words go with it."""
@@ -3745,9 +3862,15 @@ class MainWindow(QMainWindow):
             self._update_card.fold()
 
     def update_told(self, now: updating.Progress) -> None:
-        """Where the update is (updating.Updater, from its thread). Put away, its card comes back when it has something
-        to ask: the new version is ready, or did not come."""
+        """Where the update is (updating.Updater, from its thread). A version that is ready goes in at once, unless
+        something here is unfinished (update_waits_for). Put away, its card comes back when it has something to say: the
+        new version waits, or did not come."""
         waits = now.stage in ("ready", "restart_waits")
+        if now.stage == "ready" and not self.closed and not self.update_held:
+            if not self.update_waits_for():
+                self.put_update_in_place()
+                return
+            self.update_timer.start()
         self.update_action.setText(f"tabmancer {now.version} is ready…" if waits else "Check for updates…")
         if self.closed:
             return
@@ -3755,9 +3878,40 @@ class MainWindow(QMainWindow):
             self._update_card.tell(now)
         elif waits or now.stage == "failed":
             self.open_update_card()
+        if now.stage == "ready" and self._update_card is not None and self._update_card.new is None:
+            self._update_card.wait_for("" if self.update_held else self.update_waits_for())
+
+    def update_waits_for(self) -> str:
+        """What a restart would cut short here, in the card's words; "" for nothing."""
+        if self.engine.state.queued or self.front.handing_now():
+            return "It goes in once the handover is done."
+        if any(asked.isVisible() for asked in self.findChildren(QDialog)):
+            return "It goes in once the window you have open is closed."
+        typed = QApplication.focusWidget()
+        words = (typed.text() if isinstance(typed, QLineEdit) and not isinstance(typed, FilterBox) else
+                 typed.toPlainText() if isinstance(typed, (QPlainTextEdit, QTextEdit)) and not typed.isReadOnly() else "")
+        return "It goes in once you are done typing." if words.strip() and self.isActiveWindow() else ""
+
+    def update_goes_on(self) -> None:
+        """Every few seconds while a version that is ready waits: in, once nothing is unfinished."""
+        now = self.updater.progress if self.updater is not None else None
+        if self.closed or self.update_held or now is None or now.stage != "ready":
+            self.update_timer.stop()
+        elif why := self.update_waits_for():
+            if self._update_card is not None and self._update_card.new is None:
+                self._update_card.wait_for(why)
+        else:
+            self.update_timer.stop()
+            self.put_update_in_place()
+
+    def hold_update(self) -> None:
+        """'Later' on a version that is ready: it stays aside till 'Restart now' (Help ▸ tabmancer … is ready…)."""
+        if self.updater is not None and self.updater.progress.stage == "ready":
+            self.update_held = True
 
     def put_update_in_place(self) -> None:
-        """'Restart now': once the new version is in the old one's place, the window closes and comes back."""
+        """Once the new version is in the old one's place, the window closes and comes back."""
+        self.update_timer.stop()
         if self.updater is not None:
             self.updater.restart(self.update_placed.emit)
             if self._update_card is not None:
@@ -3767,8 +3921,7 @@ class MainWindow(QMainWindow):
         self._update_card = None
         if self.pet.stage is not None:
             self.pet.stage.later.start()  # its edge is no floor any more
-        if self._pending_update is not None and self.snap is not None:
-            self.show_update(*self._pending_update)
+        self.next_card()
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
@@ -3934,12 +4087,11 @@ class MainWindow(QMainWindow):
         others = [s for s in there if s.session_id not in members]
         left = f" {closed} closed, left out." if closed else ""
         if self.demo:
-            for s in there:
-                self.teams.space.shoot_to_session(s.session_id, self.accent)
+            self.teams.space.shoot_to_many([s.session_id for s in there], words)
             self.say(f"In real mode this would send to {len(there)} sessions.{left}", 5)
             self.canvas_let_go()
             return
-        failed = 0
+        failed, sent = 0, []
         for s in there:
             if s.session_id in members:
                 team, member = members[s.session_id]
@@ -3948,7 +4100,7 @@ class MainWindow(QMainWindow):
                 except OSError:
                     failed += 1
                     continue
-                self.teams.space.shoot_to_session(s.session_id, self.accent)
+                sent.append(s.session_id)
         typed = bool(others) and self.front.types_in(others, words)
         if typed:
             queue = self.front.notes()
@@ -3956,7 +4108,9 @@ class MainWindow(QMainWindow):
                 who = self.teams.space.name_of(s.session_id) or s.project
                 waiting = queue.get(s.session_id)  # one on its way already: both go
                 queue[s.session_id] = (who, f"{waiting[1]}\n\n{words}" if waiting else words)
-                self.teams.space.shoot_to_session(s.session_id, self.accent)
+                sent.append(s.session_id)
+        self.teams.space.shoot_to_many(sent, words)
+        if typed:
             self.front.deliver_notes()
         parts = []
         if len(members) - failed:
@@ -4214,6 +4368,72 @@ class MainWindow(QMainWindow):
                  f"{wakehook.MOST} times an hour without a word from you." if on else
                  "Members no longer wake by themselves; their own listen goes on as before.", 7)
 
+    def ask_wrapped_day(self) -> None:
+        """Once: on which day your Wrapped shall come. Not over another card or the tour: later then (Front.tell_wrapped
+        asks again). Answered in another window meanwhile, the card goes by itself."""
+        if self._day_card is not None and (wrapdays.asked() or not self.engine.state.acts):
+            self.put_day_card_away()
+            return
+        if (self.demo or self.closed or self._day_card is not None or self._update_card is not None or self._tour is not None
+                or self.snap is None or not self.engine.state.acts or wrapdays.asked()):
+            return
+        bit = self.pet.way != "away"
+        card = self._day_card = wrapday.DayCard(self, moves=teamgraph.motion() == "full", bit=bit)
+        card.picked.connect(self.set_wrapped_day)
+        card.closed.connect(self.day_card_closed)
+        if bit:
+            self.pet.lend("wrapped day")  # one Bit: it asks, and what it says meanwhile it says from there
+        self.place_update_card()
+        card.show()
+        card.raise_()
+
+    def asking_the_day(self) -> bool:
+        return self._day_card is not None
+
+    def put_day_card_away(self) -> None:
+        card, self._day_card = self._day_card, None
+        if card is not None:
+            card.hide()
+            card.deleteLater()
+            self.pet.seat = None
+            self.pet.give_back("wrapped day")
+            self.pet.speak()
+
+    def set_wrapped_day(self, day: int | None) -> None:
+        """Your day, from the card or Settings ▸ Your Wrapped; None: it is not said any more."""
+        self.put_day_card_away()
+        today = date.today()
+        if not (wrapped.set_enabled(False) if day is None else wrapdays.choose(day, today)):
+            self.say(NOT_SAVED, 8)
+        elif day is None:
+            self.say("Your Wrapped is not announced any more. W shows it all the same.", 7)
+        else:
+            self.say(f"Your Wrapped comes on {wrapstory.DAYS[day]}s: the next one {wrapdays.on(wrapdays.coming(today), today)}.", 7)
+
+    def wrapped_day_picked(self, one: QAction) -> None:
+        self.set_wrapped_day(one.data())
+
+    def day_card_closed(self) -> None:
+        """Without a word it stays Friday; a day chosen in another window meanwhile stays that one."""
+        if wrapdays.asked():
+            self.put_day_card_away()
+        else:
+            self.set_wrapped_day(wrapdays.FRIDAY)
+
+    def check_wrapped_day(self) -> None:
+        day = wrapdays.days().day if wrapped.enabled() else None
+        for one in self.wrapped_days.actions():
+            one.setChecked(one.data() == day)
+
+    def set_specials(self, on: bool) -> None:
+        """Settings ▸ Special message animations: read anew for each message (flowing.specials_on)."""
+        if not flowing.set_specials(on):
+            self.specials.setChecked(flowing.specials_on())
+            self.say(NOT_SAVED, 8)
+            return
+        self.say("Now and then a message in Space becomes something small on its way." if on else
+                 "Every message in Space goes in its plain form now.", 5)
+
     def wake_offer(self, session_id: str) -> wake.Offer | None:
         """The Wake click of a team's member: it has mail, sits at its prompt and does not listen; None: none to show."""
         snap, bus = self.snap, self._bus_member(session_id)
@@ -4353,7 +4573,7 @@ class MainWindow(QMainWindow):
         queue = self.front.notes()
         for m, sess, msg in open_targets:
             queue[sess.session_id] = (team.session_name(m), msg)
-            self.teams.space.shoot_to_session(sess.session_id, self.accent)
+            self.teams.space.shoot_to_session(sess.session_id)
         self.front.deliver_notes()
         self.say(f"Introduced {len(open_targets)} open members in team {team_name} over the team bus.", 6)
         return len(open_targets)
@@ -4529,6 +4749,47 @@ class MainWindow(QMainWindow):
             self.say(f"{who}: {NAMES[shape].lower()}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
         self.canvas.action_pill.shapes.set_back(space.can_unshape(self.canvas.action_pill.team))
 
+    def open_canvas_arrange(self) -> None:
+        """The panel with every arrangement of the whole space, over the bar down on the right."""
+        space, canvas = self.teams.space, self.canvas
+        if not space.space.alive():
+            self.say("Nobody in Space to arrange yet.", 3)
+            return
+        if self.arrange_panel is None:
+            panel = self.arrange_panel = ArrangePanel(canvas, self.ahead, self.accent)
+            panel.looked.connect(self.canvas_look_at)
+            panel.chosen.connect(self.canvas_whole)
+            panel.back_asked.connect(partial(self.canvas_whole, BACK))
+        over = canvas.height() - canvas.zoom_hud.y() if canvas.zoom_hud.isVisibleTo(canvas) else 60
+        self.arrange_panel.open_at(QRect(canvas.mapToGlobal(QPoint(0, 0)), canvas.size()), over,
+                                   sum(n.pinned for n in space.space.alive()), space.can_unarrange())
+
+    def canvas_look_at(self, kind: str | None) -> None:
+        """An arrangement under the pointer, on the map till it leaves."""
+        self.teams.space.try_whole(None if kind is None else self.ahead.of(kind))
+
+    def canvas_whole(self, kind: str) -> None:
+        """The whole space arranged (one of spacewhole.WHOLE), or as it was before (BACK)."""
+        space = self.teams.space
+        if kind == BACK:
+            if space.unarrange():
+                self.say("The space as it was.", 3)
+        elif space.arrange_whole(self.ahead.of(kind)):
+            self.say(f"{WHOLE_NAMES[kind]}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
+
+    def canvas_whole_menu(self, menu: actmenu.Menu) -> None:
+        """The arrangements of the whole space in the ground's menu."""
+        space = self.teams.space
+        if not space.space.alive():
+            return
+        whole = ArrangeMenu(menu, self.ahead)
+        whole.looked.connect(self.canvas_look_at)
+        whole.chosen.connect(self.canvas_whole)
+        whole.line()
+        whole.act(BACK_WORDS, partial(self.canvas_whole, BACK), lines="back", why=None if space.can_unarrange() else "not arranged yet")
+        whole.act("Each team, the pinned…", self.open_canvas_arrange, lines="whole", tip="Every arrangement on a small map, and a shape for each team")
+        menu.sub("Arrange the space", "whole", whole)
+
     def canvas_arrange_menu(self, menu: actmenu.Menu, team: str = "") -> None:
         """The shapes in a menu: a team's, or the ground's for every team."""
         space = self.teams.space
@@ -4681,6 +4942,7 @@ class MainWindow(QMainWindow):
         menu.line()
         menu.act("Fit space", space.fit, key="Home", lines="fit")
         menu.act("Tidy up: place everyone again", space.arrange_again, lines="tidy")
+        self.canvas_whole_menu(menu)
         self.canvas_arrange_menu(menu)
         if self.canvas_steps:
             menu.act(f"Undo {self.canvas_steps[-1].words}", self.canvas_undo, key="Ctrl+Z", lines="back")
@@ -4729,7 +4991,7 @@ class MainWindow(QMainWindow):
                 team_name, member_name = bus
                 if not self.demo:
                     teambus.send(team_name, teams.YOU, member_name, words)
-                self.teams.space.shoot_to_session(session.session_id, self.accent)
+                self.teams.space.shoot_to_session(session.session_id, words)
                 self.say(f"Sent to {member_name} over the team bus." if not self.demo
                          else f"In real mode this would send to {member_name} over the team bus.", 4)
                 return
@@ -4749,7 +5011,7 @@ class MainWindow(QMainWindow):
                 return
             QApplication.clipboard().setText(words)
             if self.demo:
-                self.teams.space.shoot_to_session(session.session_id, self.accent)
+                self.teams.space.shoot_to_session(session.session_id, words)
             self.opener.go_to(session)
             self.say(f"Copied prompt and focused {session.project} — press Ctrl+V, Enter.", 5)
             return
@@ -4765,7 +5027,7 @@ class MainWindow(QMainWindow):
         if self.closed:
             return
         if ok:
-            self.teams.space.shoot_to_session(session.session_id, self.accent)
+            self.teams.space.shoot_to_session(session.session_id, words)
             self.say(f"Sent prompt to {session.project}.", 4)
             return
         QApplication.clipboard().setText(words)

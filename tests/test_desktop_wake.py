@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import demo, shutdowns, wake, wakehook
 from tabmancer.actions import Told
-from tabmancer.desktop import frame, look, main
+from tabmancer.desktop import flowing, frame, look, main
 
 look.fonts_for_offscreen()
 
@@ -122,6 +122,11 @@ def test_the_setting_turns_waking_off_and_on_and_says_when_it_was_not_saved(show
     assert not wakehook.enabled() and "no longer wake" in said[-1]
     shown.waking.trigger()
     assert wakehook.enabled() and "at most 10 times an hour" in said[-1]
+    assert shown.specials.text() == "Special message animations" and shown.specials.isChecked()  # on by default too
+    shown.specials.trigger()
+    assert not flowing.specials_on() and "plain form" in said[-1]
+    shown.specials.trigger()
+    assert flowing.specials_on()
     monkeypatch.setattr(wakehook, "set_enabled", lambda on: False)
     shown.waking.trigger()
     assert shown.waking.isChecked() and said[-1].startswith("Not saved")

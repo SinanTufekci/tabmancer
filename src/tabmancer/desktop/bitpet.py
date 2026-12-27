@@ -2010,7 +2010,7 @@ def hold(timer: QTimer, on: bool) -> None:
     """A timer of what is said held while the pointer is on the words (HOLD_MS at most, should it be left lying there); let
     go, it runs what it had left, HELD_MS at the least. Started anew meanwhile, it is left alone."""
     if on and timer.isActive() and timer.interval() != HOLD_MS:
-        left = timer.remainingTime()
+        left = min(timer.remainingTime(), timer.interval())  # a coarse timer may run late, and says so: more than it was given
         timer.start(HOLD_MS)
         timer.setProperty("left", left)
     elif not on and timer.isActive() and timer.interval() == HOLD_MS:

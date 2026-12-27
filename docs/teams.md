@@ -211,18 +211,19 @@ session was idle. tabmancer never carries a message; it reads them back from the
 transcripts to draw the Team panel:
 
 - the team as a picture: the orchestrator in the middle and the members evenly round it, in the
-  order whose wires cross least, each one glowing while it works, pulsing red while it needs
+  order whose wires cross least, each one a face that is busy while it works, with a red ring while it needs
   your OK, with a `?` while it asks you something, a still green ring while it waits for you,
   quiet at rest and dim once closed; a wire for each pair that has talked, thicker the
   more it carried, a wire between two members bowing round the outside; each member's name,
   what it is doing and its model on a dark backing beside it, where they meet no other
   member's (fewer lines in a big team: hover a member for the rest);
-- every new message flying along its wire from sender to receiver as a comet, the receiver
-  rippling when it lands, and the latest message on one line at the picture's foot (its words
+- every new message running along its wire from sender to receiver as a body of small squares
+  ([Messages in Space](using.md#messages-in-space)), and the latest message on one line at the picture's foot (its words
   are there, not over the picture);
 - under it, the conversation as lanes: a lane for each member (yours on the left), and for
   each message an arrow from the sender's lane to the receiver's, with what it said over it.
-  A message still on its way is a dashed arrow, and a new day is named.
+  A message still on its way is a dashed arrow, and a new day is named. One that comes while you look
+  runs along its row once, as a small body of squares, and leaves its arrow behind.
 
 ### Mixing Claude Code and Antigravity (`@agy`)
 

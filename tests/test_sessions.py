@@ -396,3 +396,25 @@ def test_since_when_a_session_stands_as_it_does_is_what_its_pid_file_says(home, 
     for info in (live["b"], {"status": "idle", "statusUpdatedAt": "soon"}, None):  # not said, or gone: not known
         S.mark_live(session, info)
         assert session.since is None
+
+
+@pytest.mark.parametrize("command, makes", [
+    ("git commit -m 'Mend the cart'", True), ('cd /w && git add -A && git -C "C:/a b" commit -qm "Mend"', True),
+    ("git -c user.name=x commit -F - <<'E'\nMend\nE", True), ("git commit -m @'\nMend it\n'@", True),
+    ("git status", False), ("git log --grep=commit", False), ("git commit --dry-run", False), ("echo 'git commit'", False),
+    ("cat > note <<'E'\nthen\ngit commit -m x\nE\nls", False)])
+def test_what_makes_a_commit(command, makes):
+    assert S.commits(command) is makes
+
+
+def test_a_commit_that_did_not_fail_is_known_with_its_time(home):
+    def run(command, failed):
+        made = assistant([{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": command}}], stop="tool_use")
+        made["timestamp"] = "2026-01-05T10:00:00Z"
+        result = user([{"type": "tool_result", "tool_use_id": "t1", "content": "x", "is_error": failed}])
+        return read(home, [user("go"), made, result, COST])
+
+    kept = run("git commit -m 'Mend'", False)
+    assert kept.committed == datetime.fromisoformat("2026-01-05T10:00:00+00:00").astimezone().replace(tzinfo=None)
+    assert S._from_cache(S._to_cache(kept)).committed == kept.committed
+    assert run("git commit -m 'Mend'", True).committed is None and run("git status", False).committed is None

@@ -4,7 +4,9 @@ has no scene for what is not known."""
 from __future__ import annotations
 
 import os
+from collections import Counter
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 
@@ -18,7 +20,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtWidgets import QApplication
 
-from tabmancer.desktop import look
+from tabmancer.desktop import look, pixelflow
 from tabmancer.desktop.shows import POST, TALL, demo, made, sky
 from tabmancer.desktop.shows.pictures import painter
 from tabmancer.wrapstory import Crew, Face
@@ -98,6 +100,27 @@ def test_nothing_jumps_at_a_click_and_something_lives_while_it_waits(name):
         assert any(drawn(lambda p, stop=stop, now=now, k=k: show.paint(p, stop, now + 0.4 * k)) != rests for k in range(1, 4))
 
 
+@pytest.mark.parametrize("scale", [0.5, 1.0, 1.25, 1.5, 3.0])
+def test_a_messages_squares_are_whole_pixels_in_a_film_of_any_size(scale, monkeypatch):
+    """1080p is one and a half times the stage: a square of three there is 4.5 pixels, so every other one was larger."""
+    show, seen, paint = made("sky")(demo.week()), [], pixelflow.paint
+    monkeypatch.setattr(pixelflow, "paint", lambda p, squares: paint(p, seen.append(list(squares)) or seen[-1]))
+    talk = show.film.talks[0]
+    for k in range(6):
+        drawn(lambda p, k=k: show.paint(p, (talk.start + talk.end) / 2, 5 + 0.31 * k), scale=scale)
+    looked = 0
+    for body in seen:
+        side = Counter(q.side for q in body).most_common(1)[0][0] if body else 0  # a whole one; the others are at an edge
+        lefts = sorted({pixelflow.whole(q.x - side / 2) for q in body if q.side == side})
+        if len(lefts) < 4:
+            continue  # it only just leaves, or is nearly in
+        cell = min(b - a for a, b in pairwise(lefts))
+        assert side == pytest.approx(round(side)) and not any((b - a) % cell for a, b in pairwise(lefts))
+        assert cell == round(side) if scale < 2 else 0 < cell - side < 3  # on the finest a thin line stays between them
+        looked += 1
+    assert looked > 2
+
+
 def test_what_is_not_known_or_did_not_happen_has_no_scene():
     story = demo.week()
     whole = made("sky")(story).film
@@ -164,7 +187,7 @@ def test_no_star_is_cut_by_the_box_the_words_stand_in(name):
             hush = show._hush(view, at, box)
             for born, rects in show._ready.values():
                 for when, star in zip(born, rects, strict=True):
-                    seen = QRectF(QPointF(*view(star.x(), star.y())), star.size() * view.z)
+                    seen = view.way.mapRect(star).adjusted(0.01, 0.01, -0.01, -0.01)
                     if when <= at and seen.intersects(box):
                         assert hush.contains(seen)
                         cut += not box.contains(seen)
@@ -183,7 +206,7 @@ def test_a_line_too_long_for_its_room_is_written_smaller():
     assert (long, sky.size_of(long)) in seen
 
 
-def test_whoever_gets_a_letter_of_yours_smiles(monkeypatch):
+def test_whoever_gets_a_message_of_yours_smiles(monkeypatch):
     show = made("sky")(replace(demo.week(), back=0))  # nobody restarted: then the glad ones rest their smile now and then
     (start, end, ones), = show.film.mail
     assert all(one.dark == float("inf") for one in ones)
@@ -197,6 +220,53 @@ def test_whoever_gets_a_letter_of_yours_smiles(monkeypatch):
     p.end()
     met = {(one.who, n / 10) for one in ones for n in range(120) if show._hop(one, at, n / 10)[1]}
     assert met and all(glad == 1.0 for who, now, glad in seen if (who, now) in met)
+
+
+def going(show, monkeypatch, part, at: float, now: float, scale: float = 1.0) -> list:
+    """The squares of the messages that part of the show draws, in the stage's measures."""
+    seen = []
+    monkeypatch.setattr(sky.pixelflow, "paint", lambda p, squares: seen.extend(squares))
+    image = QImage(sky.W, sky.H, QImage.Format.Format_RGB32)
+    p = painter(image)
+    p.scale(scale, scale)
+    part(p, sky.travelled(show.film.camera, at), at, now)
+    p.end()
+    return [square._replace(x=square.x / scale, y=square.y / scale, side=square.side / scale) for square in seen]
+
+
+@pytest.mark.parametrize("name", ["week", "huge", "month", "big"])
+def test_messages_are_squares_between_the_faces_however_large_the_stage_is_shown(monkeypatch, name):
+    show = made("sky")(STORIES[name]())
+    assert show.film.talks
+    for talk in show.film.talks:
+        at = (talk.start + talk.end) / 2
+        view = sky.travelled(show.film.camera, at)
+        ends = [(*view(one.x, one.y), one.r * view.z) for pair in talk.pairs for one in pair]
+        room = QRectF(QPointF(min(x - r for x, y, r in ends), min(y - r for x, y, r in ends)),
+                      QPointF(max(x + r for x, y, r in ends), max(y + r for x, y, r in ends))).adjusted(-40, -40, 40, 40)
+        found = [going(show, monkeypatch, show._messages, at, at + n * 0.3) for n in range(12)]
+        assert sum(map(bool, found)) > 8 and all(room.contains(QPointF(sq.x, sq.y)) for squares in found for sq in squares)
+        small = going(show, monkeypatch, show._messages, at, at + 0.6, 0.5)  # of whole pixels there too, so not the same squares
+        assert bool(small) == bool(found[2])
+        for n in (0, 1) if small else ():
+            here, there = ([sq[n] for sq in squares] for squares in (small, found[2]))
+            assert (min(here), max(here)) == pytest.approx((min(there), max(there)), abs=12)
+
+
+def test_your_message_is_there_as_its_receiver_smiles(monkeypatch):
+    show = made("sky")(demo.week())
+    (start, end, ones), = show.film.mail
+    at = (start + end) / 2
+    flows = {one.index: show._body(None, one, -0.12, at)[0] for one in ones}
+    assert all(0.3 < flow.lands < 2.2 for flow in flows.values())
+    sent = []
+    monkeypatch.setattr(show, "_send", lambda p, view, a, b, bend, when, since, much: sent.append((b.index, since)))
+    for n in range(400):
+        now = n / 50
+        sent.clear()
+        show._goes_on(None, sky.travelled(show.film.camera, at), at, now)
+        there = {index for index, since in sent if 0.02 < since - flows[index].lands < 0.3}
+        assert there <= {one.index for one in ones if show._hop(one, at, now)[1]}
 
 
 def test_the_small_world_leaves_the_words_free():
@@ -214,3 +284,37 @@ def test_the_small_world_leaves_the_words_free():
 
     assert min(world(3.0)) > longest + 20
     assert not world(show.stops[0] + 0.9)
+
+
+def test_a_camera_that_turned_sees_the_same_world_for_faces_and_for_the_painter():
+    view = sky.Look(40, -25, 1.7, 860, 320, sky.QUARTER)
+    x, y = view(90, 60)
+    there = view.way.map(QPointF(90, 60))
+    assert (there.x(), there.y()) == pytest.approx((x, y)) and view(40, -25) == pytest.approx((860, 320))
+
+
+def test_no_scene_looks_at_the_team_from_where_the_one_before_did():
+    """And the world stands straight again for the map; between two scenes it goes round by a quarter at most."""
+    for name in ("week", "huge", "month"):
+        film = made("sky")(demo.STORIES[name]()).film
+        looks = [view for _, view, stands in film.camera if stands]
+        assert looks[-1].turn == 0 and any(view.turn for view in looks)
+        assert all(abs(b.turn - a.turn) < 1.01 * sky.QUARTER for a, b in pairwise(looks))
+        seen = [(round(v.turn, 2), round(v.x), round(v.y), round(v.z, 1)) for v in looks]
+        assert all(a != b for a, b in pairwise(seen))
+
+
+def test_every_day_has_its_own_sky_and_a_day_without_work_no_veil():
+    story = demo.week()
+    quiet = replace(story, steps=(*story.steps[:2], replace(story.steps[2], tokens=0, parts=()), *story.steps[3:]))
+    world = made("sky")(quiet).world
+    assert not world._veils[2] and all(world._veils[k] for k in (0, 1, 3, 4, 5, 6))
+    assert len({frozenset(one) for one in world._veils}) == 7 and len(set(sky.TONES)) == 7
+
+
+def test_stars_come_in_three_sizes_and_the_large_ones_have_room():
+    stars = made("sky")(demo.week()).world.stars
+    assert len({round(star.size, 2) for star in stars}) == 3 and {star.cross for star in stars} == {True, False}
+    for star in stars:
+        if star.cross:
+            assert all(max(abs(star.x - other.x), abs(star.y - other.y)) > 0.45 * star.size for other in stars if other is not star)
