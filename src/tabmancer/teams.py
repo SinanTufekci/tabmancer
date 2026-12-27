@@ -46,9 +46,11 @@ from .sessions import (
     _text,
     as_sent,
     folder_key,
+    letters,
     sanitize,
     typed_mid_turn,
     whole_lines,
+    with_picture,
 )
 
 FILE = "teams.json"
@@ -1920,6 +1922,8 @@ class Message:
     summary: str = ""
     delivered: bool = True  # False: sent, not read by the receiver yet
     on_bus: bool = False  # kept on the team bus until read, by whichever session its receiver is in then
+    picture: bool = False  # yours, and it came with a picture
+    letters: int = 0  # how long it was, where its text is cut (0: all of it is here)
 
 
 _cache: dict[str, tuple[int, list[dict]]] = {}  # transcript -> (bytes read, events found)
@@ -1979,9 +1983,10 @@ def _events(path: Path, last: int = 0) -> list[dict]:
                           "text": as_sent(str(origin.get("body") or "")), "id": origin.get("msg_id"),
                           "pipe": str(origin.get("from") or "")})
         elif said := typed_mid_turn(record):
-            found.append({"kind": "you", "at": at, "text": said})
+            found.append({"kind": "you", "at": at, "text": said, "picture": with_picture(record)})
         elif record.get("type") == "user" and _is_real_prompt(record):
-            found.append({"kind": "you", "at": at, "text": _text((record.get("message") or {}).get("content"))})
+            found.append({"kind": "you", "at": at, "text": _text((record.get("message") or {}).get("content")),
+                          "picture": with_picture(record)})
         elif record.get("type") == "assistant":
             content = (record.get("message") or {}).get("content")
             for block in content if isinstance(content, list) else []:
@@ -2021,6 +2026,7 @@ def _paired(received: list[Message], sent: list[Message]) -> list[Message]:
     return received + [m for originals in waiting.values() for m in originals]
 
 
+PROMPT_SHOWN = 400  # letters of a prompt in a team's conversation
 LONE_BYTES = 2_000_000  # of a lone session's transcript, read the first time: only what is said from now on flies
 
 
@@ -2049,6 +2055,13 @@ def lone_said(sessions: Iterable[Session], taken: Collection[str] = (), live: di
     return sorted(_paired(received, sent), key=lambda m: m.at)
 
 
+def _prompted(event: dict, sender: str, member: str, text: str) -> Message:
+    """A prompt in a member's transcript as a message: cut, with how long it was."""
+    long = letters(text)
+    return Message(event["at"], sender, member, _shorten(text, PROMPT_SHOWN), picture=sender == YOU and event["picture"],
+                   letters=long if long > PROMPT_SHOWN else 0)
+
+
 def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str, dict] | None = None) -> list[Message]:
     """Everything said in the team, oldest first: your prompts, messages read, messages on their way."""
     live = live_names() if live is None else live
@@ -2070,14 +2083,14 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
             if tpath is not None:
                 for event in agy.user_events(tpath):
                     sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
-                    received.append(Message(event["at"], sender, member, _shorten(_strip_team_tag(event["text"]), 400)))
+                    received.append(_prompted(event, sender, member, _strip_team_tag(event["text"])))
             continue
         for event in heard.get(member, ()):
             if event["kind"] == "in":
                 received.append(Message(event["at"], team.member_of(event["from"]), member, event["text"]))
             elif event["kind"] == "you":
                 sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
-                received.append(Message(event["at"], sender, member, _shorten(event["text"], 400)))
+                received.append(_prompted(event, sender, member, event["text"]))
             else:
                 to = team.member_of(pipes.get(event["to"].removeprefix("uds:"), event["to"]))
                 sent.append(Message(event["at"], member, to, event["text"], event["summary"], delivered=False))
