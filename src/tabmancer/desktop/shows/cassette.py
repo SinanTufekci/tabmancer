@@ -19,7 +19,8 @@ from PySide6.QtGui import QPainter
 from ... import card as pixels
 from ...tokens import human
 from ...wrapstory import DAYS, MONTH, MONTHS, Face, Story, clock, dates, varied
-from . import POST, STAGE, TALL, tapekit as kit
+from . import POST, STAGE, TALL
+from . import tapekit as kit
 from .cardkit import (
     Who,
     arc,
@@ -48,7 +49,23 @@ from .cardkit import (
     toward,
     walk,
 )
-from .tapekit import BLUE, CREAM, INK, MINT, PINK, PLUM, RED, SPEAKERS, TABLE, TOP, VIOLET, YELLOW, Label, Shown, beat
+from .tapekit import (
+    BLUE,
+    CREAM,
+    INK,
+    MINT,
+    PINK,
+    PLUM,
+    RED,
+    SPEAKERS,
+    TABLE,
+    TOP,
+    VIOLET,
+    YELLOW,
+    Label,
+    Shown,
+    beat,
+)
 
 W, H = STAGE
 TRACKS = 4  # to a side
@@ -291,13 +308,13 @@ class Cassette:
     def _goes_in(self, p: QPainter, u: float, now: float) -> None:
         """The tape goes down into the player with Bit on it, who jumps off onto its key PLAY."""
         go, (x, y, w) = ease(u / DOWN), NEAR
-        a, b, c = mix(x, kit.INSIDE[0], go), mix(y, kit.INSIDE[1], go) - 110 * arc(u / DOWN), mix(w, kit.INSIDE[2], go)
+        a, b, c = mix(x, kit.INSIDE[0], go), mix(y, kit.INSIDE[1], go) - 110 * arc(go), mix(w, kit.INSIDE[2], go)
         k = c / 760
         self._why(p, 1.0, u)
         if u <= DOWN:
             with held(p):
                 p.translate(a, b)
-                p.rotate(-3 * (1 - go) + 7 * arc(u / DOWN))
+                p.rotate(-3 * (1 - go) + 7 * arc(go))
                 p.translate(-a, -b)
                 kit.cassette(p, a, b, c, self.label, wound=0.1)
                 bit(p, a + 200 * k, b - 240 * k + 2, 2.05 + 0.45 * go, self._rides(now))
