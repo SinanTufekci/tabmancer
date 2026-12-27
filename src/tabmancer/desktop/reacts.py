@@ -16,6 +16,7 @@ from .poses import Pose, Way, lean
 
 if TYPE_CHECKING:
     from .flowing import Going
+    from .pixelflow import Flow
 
 sin, cos, exp, pi = math.sin, math.cos, math.exp, math.pi
 AFTER = 3.0  # seconds a head goes on about a message once all of it is in, or out
@@ -213,6 +214,7 @@ class Heard:
     nose: Way | None = None  # where the first of it is on the screen
     gone: bool = False  # one of the two closed
     special: str = ""  # the special way it goes
+    flow: Flow | None = None  # and all of its way
 
 
 OUTSIDE = ("waits", "wakes", "runs down")  # special ways that end beside a head (pixelheads)
@@ -238,7 +240,7 @@ class Talk:
                           flow.start + last.out + last.path.out + last.lasts, flow.lands,
                           getattr(flow, "taken", flow.start + last.end - 0.5 * last.path.into),
                           flow.toward, flow.whence, not g.special.startswith(OUTSIDE),
-                          special=g.special)
+                          special=g.special, flow=flow)
                 self.all.append(h)
             h.nose = g.nose
             h.gone = h.gone or g.broken is not None
