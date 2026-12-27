@@ -3979,8 +3979,11 @@ class TeamsSpace(QWidget):
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))
-        sessions = {n.key: n.session for n in self.space.space.alive()}
-        for said in self.messages.said(snap, members):
+        nodes, listed = self.space.space.nodes, {m.key for m in members}
+        leaving = [Member(n.team, n.name, n.lead, session=n.session, project=n.project, live=False) for n in nodes.values()
+                   if n.gone is not None and n.key != YOU and n.key not in listed]  # a last word, and closed: seen while its head shrinks
+        sessions = {n.key: n.session for n in nodes.values()}
+        for said in self.messages.said(snap, members + leaving):
             self.space.send(said.a, said.b, said)
             self.told.emit(sessions.get(said.a, ""), sessions.get(said.b, ""))
         for said in self.answers.new(snap, members):
