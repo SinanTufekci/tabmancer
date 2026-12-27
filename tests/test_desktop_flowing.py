@@ -1,4 +1,4 @@
-"""The space's messages as bodies of squares (flowing), behind TABMANCER_FLOW=1: whose turn it is, how they go along
+"""The space's messages as bodies of squares (flowing), the comets of before with TABMANCER_FLOW=0: whose turn it is, how they go along
 with the map, and what is left as it was without the switch."""
 
 import importlib
@@ -36,7 +36,7 @@ class Clock:
 
 
 def made(monkeypatch, on: bool = True):
-    monkeypatch.setenv("TABMANCER_FLOW", "1" if on else "")
+    monkeypatch.setenv("TABMANCER_FLOW", "" if on else "0")
     clock = Clock()
     space = G.GraphSpace(clock)
     space.resize(900, 560)
@@ -71,7 +71,7 @@ def head(space, key):
     return at.x(), at.y()
 
 
-def test_without_the_switch_all_is_as_it_was(qapp, monkeypatch):
+def test_with_the_switch_off_all_is_as_it_was(qapp, monkeypatch):
     space = made(monkeypatch, on=False)
     space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api", "done"))
     assert space.flows is None and len(space.flights) == 1
@@ -227,3 +227,19 @@ def test_yours_comes_from_the_foot_where_there_is_no_dot_for_you(space):
     (going,) = space.flows.going
     x, y = going.nose
     assert abs(x - space.width() / 2) < 60 and y > space.view_height() / 2
+
+
+def test_the_heads_look_out_for_it_and_are_glad_of_it(space):
+    """The speaker's pose knows it goes, the listener's that it comes and from where."""
+    space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api", "done"))
+    fly(space, 0.05)
+    flow, a, b = space.flows.going[0].flow, space.space.nodes["shop/lead"], space.space.nodes["shop/api"]
+    ahead = math.copysign(1, b.x - a.x)
+    fly(space, flow.leaves - space.clock.at + 0.05)
+    said = space.letters_of("shop/lead", space.clock.at)
+    assert 0 <= said.went < 0.1 and said.out[0] * ahead > 0 and space.gaze_of("shop/api", space.clock.at) is None
+    fly(space, flow.lands - space.clock.at - 0.2)
+    x, _, glad = space.gaze_of("shop/api", space.clock.at)
+    assert x * ahead < 0 and glad == 0 and space.letters_of("shop/api", space.clock.at).way[0] * ahead < 0
+    fly(space, 0.4)
+    assert space.gaze_of("shop/api", space.clock.at)[2] > 0.9

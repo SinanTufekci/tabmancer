@@ -374,8 +374,9 @@ def test_the_sender_leans_out_and_the_receiver_is_glad_of_a_message(qapp):
     a, b = space.space.nodes["shop/lead"], space.space.nodes["shop/idle0"]
     asleep = space.pose_of(b, clock.at, 20.0)
     space.send(a.key, b.key)
-    flight = space.flights[0]
-    clock.at = flight.start + 0.1
+    space.on_frame()  # its path is made
+    flight = space.flows.going[0].flow
+    clock.at = flight.leaves + 0.1
     space.on_frame()
     side = math.copysign(1, b.x - a.x)
     assert space.awake and space.pose_of(a, clock.at, 20.0).look_x * side > 0

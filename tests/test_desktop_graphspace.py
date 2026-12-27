@@ -443,22 +443,18 @@ def test_the_wheel_zooms_round_the_pointer_and_dragging_the_ground_pans(qapp):
     assert space.fitting
 
 
-def test_a_message_flies_along_its_link_lights_it_and_ripples_its_receiver(qapp):
+def test_a_message_goes_along_its_link_and_is_gone(qapp):
     space, clock = made(qapp, members())
     run(space, clock)
     space.send("shop/api", "shop/ui")  # no wire yet: one is made
     link = space.space.links[G.pair("shop/api", "shop/ui")]
-    assert link.kind == "bus" and link.count == 0 and space.flights and space.frames.isActive()
-    flight = space.flights[0]
-    clock.at = flight.lands + 0.01
-    space.on_frame()
-    assert link.lit_at == flight.lands and space.ripples[0][0] == "shop/ui"
+    assert link.kind == "bus" and link.count == 0 and space.flows.going and space.frames.isActive()
     run(space, clock)
-    assert space.flights == [] and space.ripples == []
+    assert space.flows.going == [] and space.ripples == [] and link.lit_at == -math.inf  # nothing glows after it
     space.send("shop/lead", G.YOU)
     assert space.space.links[G.pair("shop/lead", G.YOU)].kind == "you"
     space.send("shop/gone", "shop/ui")  # nobody: nothing
-    assert len(space.flights) == 1
+    assert [(g.a, g.b) for g in space.flows.going] == [("shop/lead", G.YOU)]
 
 
 def test_while_only_messages_fly_the_still_picture_is_kept_and_only_their_ground_drawn(qapp):
@@ -466,7 +462,9 @@ def test_while_only_messages_fly_the_still_picture_is_kept_and_only_their_ground
     run(space, clock)
     space.grab()
     space.send("shop/lead", "shop/tests")
-    clock.at += 0.1
+    for _ in range(40):  # its breath, and out of its head
+        clock.at += 0.016
+        space.on_frame()
     space.full = space.reshaping(clock.at)
     assert not space.full and space.breaths.isActive()  # the arc keeps its Beat while a message flies
     asked = []
@@ -475,7 +473,7 @@ def test_while_only_messages_fly_the_still_picture_is_kept_and_only_their_ground
     assert asked and all(len(r) == 1 and r[0].width() < space.width() for r in asked)
 
 
-def test_calm_motion_settles_at_once_lights_a_link_and_breathes_not(qapp, monkeypatch):
+def test_calm_motion_settles_at_once_shows_a_still_message_and_breathes_not(qapp, monkeypatch):
     space, clock = made(qapp, members(states={"api": "working", "ui": "needs"}))
     run(space, clock)
     space.set_motion("calm")
@@ -484,13 +482,13 @@ def test_calm_motion_settles_at_once_lights_a_link_and_breathes_not(qapp, monkey
     assert space.space.nodes["shop/docs"].born == -math.inf and not space.space.running()
     assert not space.frames.isActive()
     space.send("shop/api", "shop/ui")
-    link = space.space.links[G.pair("shop/api", "shop/ui")]
-    assert space.flights == [] and link.lit_at == clock.at and space.unlit.isActive()
+    (going,) = space.flows.going
+    assert going.flow.still and space.unlit.isActive() and not space.frames.isActive()
     space.set_members(members(names=("lead", "api"), states={"api": "working"}))
     assert "shop/ui" not in space.space.nodes  # gone at once
     space.set_motion("off")
     space.send("shop/lead", "shop/api")
-    assert space.flights == [] and space.space.links[G.pair("shop/lead", "shop/api")].lit_at == -math.inf
+    assert space.flows.going == []
     assert not space.grab().isNull()
 
 
@@ -956,27 +954,24 @@ def test_your_shot_flies_once_comes_to_rest_and_respects_motion(qapp):
     space.grab()
 
     assert space.shoot_to_session("shop-api-id", "#d97757") is True
-    assert len(space.user_shots) == 1 and space.frames.isActive()
-    shot = space.user_shots[0]
-    for _ in range(10):
+    assert [g.kind for g in space.flows.going] == ["own"] and space.frames.isActive()
+    going = space.flows.going[0]
+    for _ in range(25):
         clock.at += 0.03
         space.on_frame()
     assert space.flight_rects() and not space.grab().isNull()
-    clock.at = shot.lands + 0.02
-    space.on_frame()
-    assert shot.landed is True and not space.grab().isNull()
     run(space, clock)
-    assert space.user_shots == [] and space.space_rings == [] and not space.frames.isActive()
+    assert going.landed and space.flows.going == [] and space.space_rings == [] and not space.frames.isActive()
 
-    # send(YOU, b) also routes through UserShot
+    # send(YOU, b) is yours too
     space.send(G.YOU, "shop/ui")
-    assert len(space.user_shots) == 1 and space.flights == []
+    assert [g.kind for g in space.flows.going] == ["own"]
 
-    # Calm mode clears what flies; your picture only comes up over its receiver; off mode does nothing
+    # Calm mode clears what flies, and yours only stands on its way for a moment; off mode does nothing
     space.set_motion("calm")
-    assert space.user_shots == [] and space.smoke == []
+    assert space.flows.going == [] and space.smoke == []
     assert space.shoot_to_session("shop-tests-id", "#d97757") is True
-    assert [s.still for s in space.user_shots] == [True]
+    assert [g.flow.still for g in space.flows.going] == [True]
     assert space.space.links[G.pair(G.YOU, "shop/tests")].lit_at == -math.inf
 
     space.set_motion("off")
@@ -1157,25 +1152,25 @@ def test_send_from_you_fires_without_you_node_and_dedups_recent_shot(qapp):
     space.space.nodes.pop(G.YOU, None)
     space.space.links = {k: v for k, v in space.space.links.items() if G.YOU not in k}
     space.send(G.YOU, "shop/lead")
-    assert len(space.user_shots) == 1 and space.frames.isActive()
+    assert len(space.flows.going) == 1 and space.frames.isActive()
     clock.at += 0.25
     space.on_frame()
     assert not space.grab().isNull()
     run(space, clock)
-    assert space.user_shots == [] and space.smoke == []
+    assert space.flows.going == [] and space.smoke == []
 
     # Quick-reply shoot_to_session followed shortly by Messages.new() send(YOU, ...) must not double-fire
     assert space.shoot_to_session("shop-api-id", "#d97757") is True
-    assert len(space.user_shots) == 1
+    assert len(space.flows.going) == 1
     clock.at += 0.5
     space.send(G.YOU, "shop/api")
-    assert len(space.user_shots) == 1  # deduplicated
+    assert len(space.flows.going) == 1  # deduplicated
     run(space, clock)
 
     # After cooldown expires, send(YOU, shop/api) fires normally
     clock.at += 3.1
     space.send(G.YOU, "shop/api")
-    assert len(space.user_shots) == 1
+    assert len(space.flows.going) == 1
     run(space, clock)
 
 
@@ -1207,9 +1202,10 @@ def test_messages_broadcast_to_all_fans_out_to_every_open_member(qapp):
     run(space, clock)
 
 
-def test_link_lit_glow_renders_dynamically_over_static_cache(qapp):
+def test_link_lit_glow_renders_dynamically_over_static_cache(qapp, monkeypatch):
     """Glowing links (link.lit_at) render in the dynamic draw_auras pass over cached draw_under,
-    keep flying() active until GLOW_SECONDS elapses, and expose dirty rects in flight_rects()."""
+    keep flying() active until GLOW_SECONDS elapses, and expose dirty rects in flight_rects(). With the comets of before only."""
+    monkeypatch.setenv("TABMANCER_FLOW", "0")
     space, clock = made(qapp, members())
     run(space, clock)
     before_img = space.grab().toImage()  # populates static self.cache
@@ -1253,26 +1249,25 @@ def test_lone_session_prompt_fires_user_shot_without_cold_load_spam_and_dedups(q
     panel.show()
     qapp.processEvents()
 
-    # Cold load with an existing prompt does NOT fire a UserShot
+    # Cold load with an existing prompt sends nothing
     rows = [lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="initial prompt")]
     panel.set(snapshot(lone=rows))
     assert panel.messages.seen_lone == {"s1": "initial prompt"}
-    assert panel.space.user_shots == []
+    assert panel.space.flows.going == []
 
-    # Subsequent poll with a new terminal prompt fires a UserShot to /s1
+    # Subsequent poll with a new terminal prompt sends one to /s1
     rows[0] = lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="add tests")
     panel.set(snapshot(lone=rows))
-    assert len(panel.space.user_shots) == 1
-    assert panel.space.user_shots[0].a == G.YOU and panel.space.user_shots[0].b == "/s1"
+    assert [(g.a, g.b, g.kind) for g in panel.space.flows.going] == [(G.YOU, "/s1", "own")]
     run(panel.space, clock)
 
     # Quick Reply shoot_to_session + subsequent poll prompt update within 3s deduplicates cleanly
     assert panel.space.shoot_to_session("s1", "#d97757") is True
-    assert len(panel.space.user_shots) == 1
+    assert len(panel.space.flows.going) == 1
     clock.at += 0.6
     rows[0] = lone_row("s1", "API work", "working", cli="agy", model="gemini-4-neon-high", last_prompt="quick reply")
     panel.set(snapshot(lone=rows))
-    assert len(panel.space.user_shots) == 1
+    assert len(panel.space.flows.going) == 1
     run(panel.space, clock)
 
     # Closing/removing the lone session prunes it from seen_lone

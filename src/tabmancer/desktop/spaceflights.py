@@ -402,7 +402,8 @@ class Flights:
     # you), its sender's dot, whom it is for in words, and where it and its receiver are on the screen (None: not seen).
     on_mail: Callable[[str, str, str, Callable[[], QPoint | None], Callable[[], QPoint | None]], None] | None = None
 
-    flows: flowing.Flows | None = None  # messages as bodies of squares, in place of the comets and of your pictures
+    flows: flowing.Flows | None = None  # messages as bodies of squares, in place of the comets and of your pictures (None:
+    # those of before, TABMANCER_FLOW=0)
 
     def clear_flights(self) -> None:
         """Nothing in the air: at the start, and when the motion setting goes to calm or none."""
@@ -739,6 +740,8 @@ class Flights:
             return None
         coming = [(f.lands, f.way, f.head) for f in self.flights if f.b == key and f.way]
         coming = [c for c in coming if -LOOKS <= now - c[0] < GLAD]
+        flows = [] if self.flows is None else [(flow.lands, g.nose, flow.whence) for g, flow in self.flows.moving()
+                                               if g.b == key and -LOOKS <= now - flow.lands < GLAD]
         said = self.answered.get(key)
         if said is not None and said.folds and now >= said.leaves + FOLDS / 2:  # your answer is in
             return 0.0, -1.0, 1.0
@@ -754,6 +757,14 @@ class Flights:
             x, y = 0.3 * ((you.x if you is not None else shot.ox) - n.x) * self.cam.s if t < 0.8 else 0.0, -60.0
             far = math.hypot(x, y)
             return x / far, y / far, 0.0
+        if flows:
+            lands, nose, whence = min(flows, key=lambda c: abs(now - c[0]))
+            spot = self.to_screen(n.x, n.y)
+            if nose is not None and now < lands:
+                x, y = nose[0] - spot.x(), nose[1] - spot.y()
+                far = max(1e-4, math.hypot(x, y))
+                return x / far, y / far, 0.0
+            return *whence, math.sin(math.pi * clamp((now - lands) / GLAD))
         if not coming:
             if self.watched is None or n.state not in faces.ALIVE:
                 return None
@@ -766,7 +777,7 @@ class Flights:
 
     def letters_of(self, key: str, now: float) -> Letters:
         """The message coming to a head or just there, and the one it sends, while it holds itself for them (poses)."""
-        if not self.flights:
+        if not self.flights and (self.flows is None or not self.flows.going):
             return NO_LETTERS
         came, way, went, out = NO_LETTERS
         n = self.space.nodes.get(key)
@@ -783,6 +794,11 @@ class Flights:
                 x, y, *_ = on_way(f.way, max(f.head, 0.1))
                 far = max(1e-4, math.hypot(x - n.x, y - n.y))
                 went, out = now - f.start, ((x - n.x) / far, (y - n.y) / far)
+        for g, flow in self.flows.moving() if self.flows is not None else ():
+            if g.b == key and -poses.COMES < now - flow.lands < poses.FELT and abs(now - flow.lands) < abs(came):
+                came, way = now - flow.lands, flow.whence
+            if g.a == key and -poses.LEAVES < now - flow.leaves < poses.SENT and abs(now - flow.leaves) < abs(went):
+                went, out = now - flow.leaves, flow.toward
         return Letters(came, way, went, out) if min(came, went) < 99.0 else NO_LETTERS
 
     def _add_ring(self, ring: SpaceRing) -> None:
@@ -1027,8 +1043,9 @@ class Flights:
             if (bubble := self.bubbles.get(key)) is not None and (n := self.space.nodes.get(key)) is not None:
                 spot = self.to_screen(n.x, n.y)
                 out.append(bubble.reach().united(QRectF(spot.x() - 2, spot.y() - 2, 4, 4)).toAlignedRect())
-        for key in {end for f in self.flights for end in (f.a, f.b)} | {s.b for s in self.user_shots} | self.answered.keys():
-            if self.gaze_of(key, now) is not None or self.letters_of(key, now) is not NO_LETTERS:  # it moves
+        flows = self.flows.going if self.flows is not None else []
+        for key in {end for f in (*self.flights, *flows) for end in (f.a, f.b)} | {s.b for s in self.user_shots} | self.answered.keys():
+            if key in self.space.nodes and self.gaze_of(key, now) is not None or self.letters_of(key, now) is not NO_LETTERS:  # it moves
                 out.append(self.aura_rect(self.space.nodes[key]))
         for sp in self.smoke:
             age = max(0.0, now - sp.born)

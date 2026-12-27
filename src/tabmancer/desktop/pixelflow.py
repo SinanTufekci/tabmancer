@@ -415,6 +415,8 @@ class Flow:
         for i, (after, part) in enumerate(each):
             lasts, out = mix(*self.how.lasts, self.weight), self.how.breath + after
             self.bodies.append(Body(i, out, lasts, part, path, out + path.seconds + lasts))
+        self.leaves = start + self.bodies[0].out + path.out  # the first of it is out of the one's head
+        self.lands = start + self.bodies[0].out + path.seconds - path.into  # and comes to the other's
         self.end = start + (STILL if still else self.bodies[-1].end)
         self._last: tuple[object, Frame] = (None, NOTHING)
 
@@ -423,8 +425,10 @@ class Flow:
         gap = max(20.0, line.long - ra - rb)
         _, _, dx, dy, nx, ny = line.at(ra)
         here = Compass(dx, dy, nx, ny)
+        self.toward = dx, dy  # a unit's length from the one's head to where it leaves, and from the other's to where it comes in
         _, _, dx, dy, nx, ny = line.at(line.long - rb)
         there = Compass(-dx, -dy, nx, ny)
+        self.whence = -dx, -dy
         leave, arrive = LEAVES[self.how.leave], ARRIVALS[self.how.arrive]
         first, last = leave.curve(ra, here), arrive.curve(rb, there)
         course = _kind_curve("plain" if self.still else self.kind, round(gap))

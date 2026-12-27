@@ -270,7 +270,7 @@ def test_space_end_to_end_mixed_teams_bus_codex_agy_and_bit(qapp, tmp_path, monk
         space = win.teams.space
         space.gathered_till = 0.0  # the first reading's heads are home: their words are up
         assert {"shop/lead", "shop/ui", "shop/api", "docs/lead", "docs/site", f"/{LONE_SID}"} <= set(space.space.nodes)
-        assert space.flights == [] and space.user_shots == []
+        assert space.flows.going == []
         assert space.mail == {}
         assert bit_calls == []
 
@@ -312,8 +312,7 @@ def test_space_end_to_end_mixed_teams_bus_codex_agy_and_bit(qapp, tmp_path, monk
         qapp.processEvents()
 
         # Cross-team flight + Codex user shot.
-        assert [(f.a, f.b, f.letter) for f in space.flights] == [("shop/lead", "docs/lead", True)]
-        assert [(s.a, s.b) for s in space.user_shots] == [(G.YOU, "shop/api")]
+        assert [(g.a, g.b, g.kind) for g in space.flows.going] == [("shop/lead", "docs/lead", "plain"), (G.YOU, "shop/api", "own")]
 
         # Standing cross-team arc link between shop/lead and docs/lead.
         arc_key = G.pair("shop/lead", "docs/lead")
@@ -363,16 +362,14 @@ def test_space_end_to_end_mixed_teams_bus_codex_agy_and_bit(qapp, tmp_path, monk
         assert win.pet.speech is not None and "docs" in win.pet.speech[0]
 
         # --- Poll 3: nothing new on disk -> nothing played twice ---
-        flights_before = list(space.flights)
-        shots_before = list(space.user_shots)
+        flows_before = list(space.flows.going)
         bit_count_before = len(bit_calls)
 
         snap3 = dash_store.poll()
         win.take(dash_store, snap3, False, "")
         qapp.processEvents()
 
-        assert space.flights == flights_before
-        assert space.user_shots == shots_before
+        assert space.flows.going == flows_before
         assert len(bit_calls) == bit_count_before
         assert space.mail == {"docs/lead": 1}
 
@@ -383,7 +380,7 @@ def test_space_end_to_end_mixed_teams_bus_codex_agy_and_bit(qapp, tmp_path, monk
         qapp.processEvents()
 
         assert space.mail == {}
-        assert space.flights == flights_before
+        assert space.flows.going == flows_before
         assert len(bit_calls) == bit_count_before
     finally:
         win.settle()

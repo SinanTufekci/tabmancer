@@ -1,6 +1,6 @@
 """The space's messages as bodies of squares (pixelflow): which are on their way now, whose turn it is, and where they
 are on the map as it stands. Flights (spaceflights) hands each message on to it, steps it, and has it drawn: under the
-heads and over them, never over names. With TABMANCER_FLOW=1 only; without it the space's flights are as they were.
+heads and over them, never over names. With TABMANCER_FLOW=0 the space's comets and pictures of before are there again.
 
 A path is worked out while its speaker draws breath, a few in a frame, so many at once hold no frame up. With motion
 reduced a message is one still body for a moment."""
@@ -32,7 +32,7 @@ MADE = 2  # paths worked out in one frame
 
 
 def wanted() -> bool:
-    return os.environ.get("TABMANCER_FLOW") == "1"
+    return os.environ.get("TABMANCER_FLOW") != "0"
 
 
 @dataclass(eq=False)
@@ -154,6 +154,12 @@ class Flows:
                 self.place(g, now)
         if any(g.frame.over if over else g.frame.under for g in self.going):
             pixelflow.paint(p, itertools.chain.from_iterable(g.frame.over if over else g.frame.under for g in self.going))
+
+    def moving(self) -> Iterator[tuple[Going, Flow]]:
+        """Those that are seen on their way."""
+        for g in self.going:
+            if g.flow is not None and not g.flow.still:
+                yield g, g.flow
 
     def news(self, key: str, now: float) -> Iterator[News]:
         """What a head speaks and gets just now."""
