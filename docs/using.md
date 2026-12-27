@@ -212,7 +212,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `X` | show the hidden ones too (`x` on one brings it back) |
 | `f` | pin the ticked sessions, or the highlighted one, above the rest; again unpins |
 | `u` | stats: a timeline of your teams, the teams as a picture that plays, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project, `b` by team or by project |
-| `W` | Wrapped: your finished week as a film, a different one each week; click it on, `2` the last four weeks, `T` another of the four, `S` saves, `P` shares ([stats](stats.md#tabmancer-wrapped)) |
+| `W` | Wrapped: your finished week as a film, a different one each week; click it on, `S` saves, `P` shares ([stats](stats.md#tabmancer-wrapped)) |
 | `B` | background sessions: attach, stop, remove, clean up |
 | `A` | your Claude accounts, their plans and limits: sign in with another ([above](#another-account)) |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
