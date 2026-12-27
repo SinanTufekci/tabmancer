@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - **A setup for Windows: `tabmancer-setup.exe`.** No terminal, no Python and no administrator needed. It puts tabmancer into a folder
   of its own and into the Start menu, and Windows' Settings > Apps takes it away again. It is not signed yet, so Windows may say

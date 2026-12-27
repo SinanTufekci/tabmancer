@@ -1,5 +1,12 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.6.0
+- Messages in Space are lively little bodies of squares now, each kind with its own way, and yours have moments of their own.
+- Arrange the space puts all your teams in order at once: eight small maps to pick from, and Ctrl+Z brings back what was.
+- tabmancer Wrapped comes on the day of the week you choose, with a note on the desktop, and has three new films.
+- One press on Update does it all, and the window comes back by itself. Windows has a setup file too, no terminal needed.
+- The bars say which limit is the 5-hour one and which the weekly one, for each CLI; Bit speaks in a bubble you can click.
+
 ## 0.5.0
 - The List and the Board are drawn anew: every session by its face, how long it has waited for you, and a question's answers as buttons.
 - Live (l) shows the last hour of every open session, and what happened while you were away.
