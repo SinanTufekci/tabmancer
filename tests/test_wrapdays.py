@@ -127,6 +127,16 @@ def test_another_day_tells_no_days_twice_over_and_no_month_late(monkeypatch, old
             assert months == [(n + 1) % 4 == 0 for n in range(len(told))], (old, new, k, months)
 
 
+def test_the_next_one_comes_on_the_day_it_was_said_to():
+    """Friday morning, before the week was told, Saturday is chosen: it comes tomorrow, and Friday's does not go before it."""
+    wrapdays.choose(4, FRIDAY - timedelta(days=7))
+    wrapdays.choose(5, FRIDAY)
+    tomorrow = wrapdays.coming(FRIDAY)
+    assert tomorrow == FRIDAY + timedelta(days=1)
+    assert not wrapdays.due(at(FRIDAY)) and wrapdays.due(at(tomorrow)) and wrapdays.last(tomorrow) == FRIDAY
+    assert wrapdays.number(FRIDAY) == 2
+
+
 def test_a_day_chosen_while_the_clock_was_ahead_is_as_good_as_none():
     wrapdays.choose(2, date(2027, 12, 25))
     ends = {wrapdays.last(FRIDAY + timedelta(days=k)) for k in range(14)}
