@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from itertools import zip_longest
 
-SHOWS = ("sky", "game", "posters", "card")  # the order they take turns in
+SHOWS = ("sky", "game", "posters", "card", "paper")  # the order they take turns in
 FIRST = date(2026, 12, 24)  # the last day of the week that the first of them told
 WEEK, MONTH = "week", "month"
 
