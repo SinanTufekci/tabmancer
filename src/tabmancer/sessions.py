@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 18  # bump when Session or the parser changes shape (18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 19  # bump when Session or the parser changes shape (19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -173,6 +173,7 @@ class Session:
     # By when the call a Codex session runs had to be back, had it not stopped to ask for your OK, which Codex notes
     # nowhere (codex._due). None: nothing of the kind runs, or it may take any time.
     due: datetime | None = None
+    committed: datetime | None = None  # when it last made a commit (a Claude session's git commit that did not fail; local time)
     settled: datetime | None = None  # when a Codex session's turn began, or a call of it was last over: older questions are answered
 
     @property
@@ -219,6 +220,10 @@ SETTING_UP = re.compile(r"""\s*(?:\#[^\n]*(?:\n|$)
     |(?:cd|pushd|set-location|export|source|set)\s(?:"[^"]*"|'[^']*'|[^;&|\n"'])*(?:&&|;|\n|$)
     |\$?[A-Za-z_][\w:]*\s?=\s?(?:"[^"]*"|'[^']*'|\$\([^)]*\)|[^\s;&|"']*)(?:\s*(?:&&|;|\n)|\s|$))""",
                         re.IGNORECASE | re.VERBOSE)
+# A git commit in a command, at the start of one of its parts, once what is only written in it (a text in quotes, a
+# here-document) is taken out: a message that tells of one is none.
+WRITTEN = re.compile(r"""<<-?[ \t]*(['"]?)(\w+)\1.*?^[ \t]*\2[ \t]*$|@'\n.*?^'@|@"\n.*?^"@|'[^']*'|"(?:\\.|[^"\\])*\"""", re.DOTALL | re.MULTILINE)
+COMMITS = re.compile(r"(?:^|[;&|(\n])\s*git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b(?![^;&|\n]*\s--dry-run)")
 COMMAND_MOST = 2000  # letters of a command looked at for that: a script written in one can be very long
 
 
@@ -239,6 +244,11 @@ def command_words(command: str, sentence: str = "") -> str:
         return _shorten(sentence, ACTION_MOST)
     first = work_of(command)
     return _shorten(f"Run {first}", ACTION_MOST) if first else ""
+
+
+def commits(command: str) -> bool:
+    """Whether a command makes a commit."""
+    return "commit" in command and COMMITS.search(WRITTEN.sub("x", command)) is not None
 
 
 def command_beside(command: str, sentence: str) -> list[str]:
@@ -732,7 +742,8 @@ def _read_on(path: Path, stat: os.stat_result, followed: _Followed) -> Session:
         data = f.read(max(0, stat.st_size - followed.read))
     whole = data.rfind(b"\n") + 1  # a line still being written waits for the next read
     tail = replace(followed.tail, files=dict(followed.tail.files), shells=dict(followed.tail.shells),
-                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking), calls=set(followed.tail.calls))
+                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking), calls=set(followed.tail.calls),
+                   committing=dict(followed.tail.committing))
     session = replace(followed.session, size=stat.st_size, last_active=datetime.fromtimestamp(stat.st_mtime),
                       live_state="", resets=None, signed_in_again=False)
     records = _parse_lines(data[:whole], drop_first=False, drop_last=False)
@@ -834,6 +845,7 @@ class _Tail:
     asked_in: str = ""
     calls: set[str] = field(default_factory=set)  # tool calls with no result yet, their ids; and the reply they are of
     called_in: str = ""
+    committing: dict[str, datetime | None] = field(default_factory=dict)  # git commits whose result is still to come: call id -> begun
 
 
 def _watch_model(record: dict, tail: _Tail) -> None:
@@ -1149,6 +1161,8 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                     if act:
                         session.last_action = act
                         if tname in ("Bash", "PowerShell"):
+                            if commits(str(tinp.get("command") or "")):
+                                tail.committing[str(block.get("id"))] = _stamp(record)
                             session.ran = command_beside(str(tinp.get("command") or ""), str(tinp.get("description") or ""))
                     if tname in EDIT_TOOLS:
                         target = tinp.get("file_path") or tinp.get("notebook_path")
@@ -1160,7 +1174,12 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                 session.last_action = ""
                 tail.calls.clear()
             else:
-                tail.calls -= {str(b.get("tool_use_id")) for b in content if isinstance(b, dict)} if isinstance(content, list) else set()
+                results = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+                tail.calls -= {str(b.get("tool_use_id")) for b in results}
+                for b in results if tail.committing else ():
+                    begun = tail.committing.pop(str(b.get("tool_use_id")), None)
+                    if begun is not None and not b.get("is_error"):
+                        session.committed = begun
     tail.seen += len(records)
 
 
@@ -1429,6 +1448,7 @@ def _to_cache(session: Session | None) -> dict | None:
                 warm_until=session.warm_until.isoformat() if session.warm_until else None,
                 since=session.since.isoformat() if session.since else None,
                 due=session.due.isoformat() if session.due else None,
+                committed=session.committed.isoformat() if session.committed else None,
                 settled=session.settled.isoformat() if session.settled else None)
 
 
@@ -1441,6 +1461,7 @@ def _from_cache(data: dict) -> Session:
         warm_until=datetime.fromisoformat(data["warm_until"]) if data.get("warm_until") else None,
         since=datetime.fromisoformat(data["since"]) if data.get("since") else None,
         due=datetime.fromisoformat(data["due"]) if data.get("due") else None,
+        committed=datetime.fromisoformat(data["committed"]) if data.get("committed") else None,
         settled=datetime.fromisoformat(data["settled"]) if data.get("settled") else None))
 
 

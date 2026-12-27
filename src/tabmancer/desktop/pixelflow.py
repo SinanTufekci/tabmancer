@@ -351,27 +351,52 @@ class Site(NamedTuple):
 HAT = 11.0
 
 
+class Brush(NamedTuple):
+    """What draws a form out of single squares needs to know."""
+
+    at: Callable[[float], Spot]  # where the nose is at a time of its own
+    spot: Callable[[Spot, float], Spot]  # where a place of the site is now, so far along the way (0 to 1)
+    colour: Callable[[float], str]  # so far along it
+    scale: float
+    ratio: float
+
+
 @dataclass(frozen=True)
 class Form:
     """A picture a body becomes for a while. Times are seconds since the body began, places pixels; what takes the time
     is asked anew for each frame."""
 
-    pic: str
-    start: float  # it begins to be built out of the body
-    stop: float  # and to end:
+    pic: str = ""
+    start: float = 0.0  # it begins to be built out of the body
+    stop: float = 0.0  # and to end:
     end: str = "back"  # as the body again; "fall": it falls apart; "in": its squares go into the listener
     rise: float = 0.36  # how long it takes to be built
     sink: float = 0.30  # and to end; falling apart takes FALLS
     at: float | None = None  # it stands where the nose is then, else it goes along with it
-    dx: float = 0.0  # from there
+    dx: float | Callable[[float], float] = 0.0  # from there
     up: Callable[[float], float] = lambda t: 0.0
     frame: Callable[[float], int] | None = None  # which of its frames, else by its own time
     flip: bool | None = None  # mirrored; None: it looks the way the message goes
+    more: Callable[[float], float] | None = None  # lighter or darker, -1 to 1
+    lag: float | None = None  # it stands on that part of the body, 0 nose to 1 tail, and start and stop are that part's own
+    beside: bool = False  # it is there beside the body, which stays
+    home: Spot | None = None  # where its squares come from, on the site; None: out of the body
+    paint: Callable[[float, Brush], list[Square]] | None = None  # in place of a picture: squares of its own
+    hides: bool = False  # and the body is not seen from start on
+
+    @property
+    def covers(self) -> bool:
+        return self.hides or bool(self.pic and not self.beside)
 
     def takes(self, t: float) -> float:
         """How much of the body it has, 0 to 1."""
         got = clamp((t - self.start) / (self.rise * 0.8))
         return min(got, clamp((self.stop + self.sink - t) / (self.sink * 0.8))) if self.end == "back" else got
+
+
+def taken(forms: Sequence[Form], t: float, lag: float) -> float:
+    """How much of a body is in its forms, at the part so many seconds behind the nose."""
+    return max([form.takes(t if form.lag is None else t - lag) for form in forms if form.covers], default=0.0)
 
 
 FALLS = 0.85
@@ -658,7 +683,7 @@ class Flow:
             loose += (loose1 - loose) * u
             here = min(1.0, t * come + 0.1, (ends - t) * go + 0.1, 1 - 1.5 * loose)
             if forms:
-                here = min(here, 1 - max(form.takes(t0) for form in forms))
+                here = min(here, 1 - taken(forms, t0, t0 - t))
             if here <= 0:
                 continue
             x, y, dx, dy, s = x + (x1 - x) * u, y + (y1 - y) * u, dx + (dx1 - dx) * u, dy + (dy1 - dy) * u, s + (s1 - s) * u
@@ -740,18 +765,26 @@ class Flow:
                 y -= (6 + 11 * h) * scale * 4 * j * (1 - j) + broad * 0.5
                 size = 4 * j * (1 - j) * smooth(row[4] * zoom / 60) * 0.85 * clamp(min(t, ends - t) / 0.15)
                 if forms:
-                    size *= 1 - max(form.takes(t0) for form in forms)
+                    size *= 1 - taken(forms, t0, t0 - t)
             else:
                 continue
             if size > 0.25:
                 ink = self.inks[round(HUES * smooth((row[8] - 0.2) / 0.6))][round(row[7] * 4), i % 3]
                 (over if path.over[k] else under).append(Square(x, y, SIDE * scale * min(1.1, size), ink))
-        for form in forms:
-            under += self._form(form, b, t0, place, ratio, scale)
 
-    def _form(self, form: Form, b: Body, t: float, place: Callable[[float], tuple], ratio: float,
-              scale: float) -> list[Square]:
+        def stand(spot: Spot, share: float) -> Spot:
+            return spot[0] * zoom + vx + ax + (bx - ax) * share, spot[1] * zoom + vy + ay + (by - ay) * share
+
+        for form in forms:
+            under += self._form(form, b, t0, place, stand, ratio, scale)
+
+    def _form(self, form: Form, b: Body, t0: float, place: Callable[[float], tuple], stand: Callable[[Spot, float], Spot],
+              ratio: float, scale: float) -> list[Square]:
         """The picture a body is just then."""
+        if form.paint is not None:
+            return form.paint(t0, Brush(lambda t: place(t)[:2], stand, self.colour, scale, ratio))
+        behind = 0.0 if form.lag is None else form.lag * b.lasts
+        t = t0 - behind
         late = t - form.stop
         built, fall = clamp((t - form.start) / form.rise), 0.0
         if late > 0:
@@ -768,13 +801,22 @@ class Flow:
         def home(i: int) -> Spot:  # each square has its own place in the body
             if form.end == "in" and late > 0:
                 return into
-            hx, hy, r, _ = place(t - chance(i * 13 + 7) * b.lasts)
+            if form.home is not None:
+                return stand(form.home, 1.0)
+            h = chance(i * 13 + 7)
+            hx, hy, r, _ = place(t0 - (h if form.lag is None else clamp(form.lag + 0.2 * (h - 0.5))) * b.lasts)
             aside = broad * (2 * chance(i * 29 + 1) - 1)
             return hx - r[3] * aside, hy + r[2] * aside
 
-        return stamp(form.pic, x + form.dx * scale, y - form.up(t) * scale, self.colours[round(HUES * smooth((row[8] - 0.2) / 0.6))], t=t,
+        dx = form.dx if isinstance(form.dx, float | int) else form.dx(t)
+        return stamp(form.pic, x + dx * scale, y - form.up(t) * scale, self.colour(row[8]), t=t,
                      frame=None if form.frame is None else form.frame(t), built=built, home=home, fall=fall, ratio=ratio, scale=scale,
-                     flip=self.line.rows[-1][0] < self.line.rows[0][0] if form.flip is None else form.flip)
+                     flip=self.line.rows[-1][0] < self.line.rows[0][0] if form.flip is None else form.flip,
+                     more=0.0 if form.more is None else form.more(t))
+
+    def colour(self, share: float) -> str:
+        """So far along the way."""
+        return self.colours[round(HUES * smooth((share - 0.2) / 0.6))]
 
 
 LAID = 1.3  # of a square: how far apart a body is laid down over the raster

@@ -59,6 +59,11 @@ class Spoken(NamedTuple):
     weight: float = 0.35
     many: int = 1  # to how many it is said at once, and which of them this is
     nth: int = 0
+    kept: bool = False  # done, and in git
+    fits: bool = False  # the answer to a question that was asked
+
+
+JUST_KEPT = 900.0  # seconds: a commit this long before its session says "done" is that work's
 
 
 class Unread(NamedTuple):
@@ -117,6 +122,13 @@ def members_named(state: object) -> set[str]:
     """Every member of a team, open or not."""
     team = getattr(state, "team", None)
     return {m.name for m in team.members} if team is not None else set()
+
+
+def committed(snap: DashSnapshot, members: list[Member], key: str, at: float) -> bool:
+    """Whether the session of a dot made a commit shortly before (epoch seconds)."""
+    sid = next((m.session for m in members if m.key == key), "")
+    when = getattr((getattr(snap, "sessions", None) or {}).get(sid), "committed", None)
+    return when is not None and 0.0 <= at - when.timestamp() <= JUST_KEPT
 
 
 def said_in(snap: DashSnapshot) -> Iterator[tuple[str, set[str], list[Message]]]:
@@ -218,24 +230,28 @@ class Messages:
                 if first or (now - at > JUST_SAID and
                              any(name.removeprefix(f"{team}-") in other for name in (m.sender, m.receiver))):
                     if now - at < messagekind.WHILE:  # a question what is new may answer
-                        self.meant(names, team, m)
+                        self.meant(names, team, m, snap, members)
                     continue
                 if not self.known(names, team, m, told.ever):
-                    out.extend(self.meant(names, team, m))
+                    out.extend(self.meant(names, team, m, snap, members))
         for gone in set(self.seen) - set(snap.team_states) - {LONE}:
             del self.seen[gone]
             self.looked.pop(gone, None)
             self.in_team.pop(gone, None)
         return out + self.prompts(snap, members)
 
-    def meant(self, names: Names, team: str, m: Message) -> list[Spoken]:
+    def meant(self, names: Names, team: str, m: Message, snap: DashSnapshot, members: list[Member]) -> list[Spoken]:
         """What a message is, to each it goes to."""
         ends, to_all = self.ends(names, team, m), m.receiver in EVERYONE
         if not ends:
             return []
-        what = self.talks.hear(ends[0][0], f"{team}/*" if to_all else ends[0][1], m.at.timestamp(), m.text, m.summary, to_all=to_all)
+        a, b = ends[0]
+        fits = not to_all and self.talks.last.get((b, a), (0.0, ""))[1] == messagekind.QUESTION
+        what = self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
         weight = weighs(len(m.text), what.kind)
-        return [Spoken(a, b, what.kind, weight, len(ends), nth) for nth, (a, b) in enumerate(ends)]
+        kept = what.kind == messagekind.DONE and (messagekind.in_git(m.text) or committed(snap, members, a, m.at.timestamp()))
+        return [Spoken(a, b, what.kind, weight, len(ends), nth, kept, fits and what.kind == messagekind.ANSWER)
+                for nth, (a, b) in enumerate(ends)]
 
     def known(self, names: Names, team: str, m: Message, times: int) -> bool:
         """Whether another team's list told of this message: the same words between the same two that often. Who is
