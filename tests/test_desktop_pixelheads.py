@@ -199,6 +199,34 @@ def test_a_question_sends_a_snail_and_its_answer_takes_it_along(space):
     assert snail.answer is not None and quiet(space, 15) and not space.scenes.snails
 
 
+def test_a_snail_never_rests_on_the_words_under_a_head(space):
+    assert PH.NAMED == G.NO_NAMES
+    keys = [n.key for n in space.space.nodes.values() if n.key != YOU]
+    seen = 0
+    for zoom in (0.5, 1.0, 1.6):
+        space.cam.s = zoom
+        for a in keys:
+            for b in keys:
+                crawl = PH.Crawl(a, b, space.clock.at)
+                if a == b or (snail := crawl.at(space.scenes.stage)) is None:
+                    continue
+                seen += 1
+                words = [space.scenes.stage.words(key) for key in (a, b)]
+                for at in (0.6, 1e5):  # where it sets out, and where it waits
+                    body = [q for q in snail.squares(space.clock.at + at) if q.ink != snail.dots]
+                    assert body and not [q for q in body for l, t, r, low in words if l < q.x < r and t < q.y < low]
+    assert seen > 20
+
+
+@pytest.mark.parametrize("kind", ["done", "report", "trouble", "handover"])
+def test_what_has_a_way_of_its_own_keeps_it_to_one_at_rest(space, kind):
+    know(space, rested={"shop/ui": space.clock.at - 700})
+    now = space.clock.at
+    assert space.scenes.pick("shop/lead", "shop/ui", Spoken("shop/lead", "shop/ui", kind), now) is None
+    for other in ("plain", "question", "answer"):
+        assert space.scenes.pick("shop/lead", "shop/ui", Spoken("shop/lead", "shop/ui", other), now)[0] == "wakes"
+
+
 def test_a_forgotten_question_has_none_and_five_are_the_most(space):
     keys = [n.key for n in space.space.nodes.values() if n.key != YOU]
     know(space, asked={(keys[0], keys[1]): space.clock.at - 4000})
