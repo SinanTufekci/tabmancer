@@ -269,12 +269,11 @@ def _hearts(site: Site, path: Path, waits: Waits) -> list[Form]:
 
 def _pleased(q: Held, t: float, x: float) -> None:
     """It smiles, sways, and hops twice."""
-    t += 0.3
-    q.be("glad", between(0.05, 0.2, 2.4, 2.8, t))
-    q.tilt += 8 * math.sin(TAU * 1.1 * t) * between(0, 0.3, 1.8, 2.3, t)
-    q.hop(t - 0.1, 0.4, 0.34)
-    q.hop(t - 0.8, 0.25, 0.28)
-    q.toss(t - 0.2, 0.4, 0.4)
+    q.be("glad", between(0, 0.15, 2.1, 2.5, t))
+    q.tilt += 8 * math.sin(TAU * 1.1 * t) * between(0, 0.3, 1.5, 2.0, t)
+    q.hop(t, 0.4, 0.36)
+    q.hop(t - 0.7, 0.25, 0.28)
+    q.toss(t - 0.1, 0.4, 0.4)
 
 
 # --- to several at once: one firework --------------------------------------------------------------------------------------
