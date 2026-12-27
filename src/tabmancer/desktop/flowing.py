@@ -225,6 +225,8 @@ class Flows:
             foot = sp.to_world(QPointF(sp.width() / 2, max(24.0, sp.view_height() - 28.0)))
             way = [foot, (to.x, to.y)]
         spots = [(q.x(), q.y()) for q in (sp.to_screen(x, y) for x, y in way)]
+        if g.kind == "own":
+            spots = pixelown.rounded(spots)
         one, g.zoom = sp.space.nodes.get(g.a), sp.cam.s
         rims = (one.radius if one is not None else 8.0) * g.zoom, to.radius * g.zoom
         mine = sp.colour_of(to)

@@ -2,6 +2,7 @@
 to several. How each goes, what the Space knows it from, and that with motion reduced or special ones off all is plain."""
 
 import importlib
+import itertools
 import math
 import os
 
@@ -86,7 +87,7 @@ def test_over_a_bubble_the_mark_comes_out_of_it_and_the_tick_drops_in():
     f = own("own.answer", mark=(30.0, -40.0))
     x, y = ENDS[0][0] + 30, ENDS[0][1] - 40
     assert not [q for q in squares(f, f.lands - 0.6) if math.dist((q.x, q.y), (x, y)) < 20]
-    over, into = (squares(f, f.lands + after) for after in (0.8, pixelown.DROPS + 0.15))
+    over, into = (squares(f, f.lands + after) for after in (0.6, pixelown.DROPS + 0.15))
     assert max(q.y for q in over) <= y < min(q.y for q in into)
 
 
@@ -214,7 +215,10 @@ def test_an_answer_is_said_by_its_bubble_from_when_it_is_there(space):
     fly(space, 0.3)
     space.grab()
     flow = space.flows.going[0].flow
-    assert said.lands == flow.lands and flow.mark is not None and space.bubbles["shop/api"].words == asked
+    assert said.lands == flow.lands + pixelown.DROPS and said.knocked < flow.lands and flow.mark is not None
+    fly(space, flow.lands - space.clock.at + 0.4)  # the squares stand over it: it says the question still
+    space.grab()
+    assert space.bubbles["shop/api"].words == asked
     fly(space, said.lands - space.clock.at + 0.1)
     space.grab()
     assert space.bubbles["shop/api"].words == "The dark one"
@@ -292,3 +296,26 @@ def test_what_is_drawn_anew_holds_all_that_is_drawn(space):
         for g in space.flows.going:
             assert all(any(b.left() - 1 <= q.x <= b.right() + 2 and b.top() - 1 <= q.y <= b.bottom() + 2 for b in boxes)
                        for q in [*g.frame.under, *g.frame.over])
+
+
+def test_a_way_round_somebody_has_no_corner_and_keeps_its_ends():
+    bent = [(0.0, 0.0), (300.0, 0.0), (400.0, 60.0), (700.0, 60.0)]
+
+    def sharpest(spots):
+        ways = [math.atan2(b[1] - a[1], b[0] - a[0]) for a, b in itertools.pairwise(spots) if math.dist(a, b) > 0.01]
+        return max(abs(b - a) for a, b in itertools.pairwise(ways))
+
+    soft = pixelown.rounded(bent)
+    assert math.dist(soft[0], bent[0]) < 0.01 and math.dist(soft[-1], bent[-1]) < 0.01
+    assert sharpest(pf.Line(bent).rows) > 0.25
+    assert sharpest(soft) < 0.08
+    assert max(min(math.dist(a, b[:2]) for b in pf.Line(bent).rows) for a in soft) < 14
+    assert pixelown.rounded(bent[:2]) == bent[:2]
+
+
+def test_an_answer_keeps_to_its_line_till_it_is_near():
+    f = own("own.answer", mark=(20.0, -40.0))
+    path = f.bodies[0].path
+    for x, y, *_ in path.rows[round(path.out * pf.HZ) + 4:]:
+        if math.dist((x, y), ENDS[1]) > 60 and math.dist((x, y), ENDS[0]) > 120:
+            assert min(math.dist((x, y), row[:2]) for row in f.line.rows) < 10

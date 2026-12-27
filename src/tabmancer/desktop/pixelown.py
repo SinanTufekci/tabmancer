@@ -9,6 +9,7 @@ everyday one. How each goes is in OWN, special ways as pixelway's; what their li
 from __future__ import annotations
 
 import functools
+import itertools
 import math
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
@@ -43,6 +44,22 @@ def placed(line: Line, x: float, y: float) -> tuple[float, float]:
     n = min(range(len(line.rows)), key=lambda i: (line.rows[i][0] - x) ** 2 + (line.rows[i][1] - y) ** 2)
     ax, ay, dx, dy, nx, ny = line.rows[n]
     return line.long * n / line.n + (x - ax) * dx + (y - ay) * dy, (x - ax) * nx + (y - ay) * ny
+
+
+ROUND = 70.0  # pixels before and after a bend: so long does it take
+
+
+def rounded(spots: Sequence[Spot]) -> list[Spot]:
+    """A way without its corners: where it goes round somebody it leaves the straight softly. Its ends stay."""
+    rows = [(x, y) for x, y, *_ in Line(spots).rows]
+    n, much = len(rows) - 1, round(ROUND / Line.STEP)
+    if n < 4 or len(spots) < 3:
+        return list(spots)
+    for _ in range(2):  # the mean of what is about it, and again: a curve without a corner of its own
+        sums = [(0.0, 0.0), *itertools.accumulate(rows, lambda a, b: (a[0] + b[0], a[1] + b[1]))]
+        rows = [((sums[i + k + 1][0] - sums[i - k][0]) / (2 * k + 1), (sums[i + k + 1][1] - sums[i - k][1]) / (2 * k + 1))
+                for i in range(n + 1) for k in (min(much // 2, i, n - i),)]
+    return rows
 
 
 # --- each day's: out of your ring ---------------------------------------------------------------------------------------
@@ -104,8 +121,9 @@ def ring_of(flows: Iterable[Flow], at: Spot, r: float, now: float, scale: float 
 # --- an answer: the mark goes, a tick stands -----------------------------------------------------------------------------
 
 ANSWERED = 1.75  # seconds the tick stands over a hat;
-DROPS = 0.90  # over a bubble it drops into it after so long, where the mark was,
-SAYS = 2.0  # and the bubble says your answer for so long
+KNOCKS = 0.2  # before that the bubble's own mark is out of it already
+DROPS = 0.75  # over a bubble it drops into it after so long, where the mark was,
+SAYS = 1.8  # and the bubble says your answer for so long
 
 
 def mark_of(site: Site) -> Spot:
@@ -116,7 +134,9 @@ def mark_of(site: Site) -> Spot:
 def _to_the_mark(gap: float, site: Site) -> Sequence[Point]:
     x, y = mark_of(site)
     (x, up), h = site.beside(x, y - 9 * site.scale), 10 * site.scale
-    return [(0, 0, 0.8), (0.25 * x, 16, 1), (0.55 * x, up + h, 1.05), (0.85 * x, up + h, 1.1), (max(0.9 * x, x - 8), up + 3, 0.9),
+    near = max(0.55 * x, x - 90)  # it keeps to its line till here: that goes clear of the others and of their names
+    return [(0, 0, 0.8), (0.3 * x, 7, 1), (0.7 * near, 3, 1.05), (near, 5, 1.05), (mix(near, x, 0.55), mix(5, up + h, 0.6), 1.05),
+            (max(0.9 * x, x - 8), up + 3, 0.9),
             (x, up, 0.7, ANSWERED), (x, up, 2), (gap, 0, 4)]
 
 

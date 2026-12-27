@@ -323,7 +323,8 @@ class Answered:
     lands: float
     folds: bool = True  # else it only goes (calm, no motion)
     says: float = TOLD_FOR  # seconds
-    signed: float = 0.0  # from when after it the tick stands in it: till then there is no sign, yours is over it
+    signed: float = 0.0  # from when after it the tick stands in it
+    knocked: float = math.inf  # from when its "?" is out of it: your squares stand over it then, and drop in as the tick
     going: flowing.Going | None = None  # your answer on its way: lands is known once its own way is
 
     @property
@@ -663,7 +664,7 @@ class Flights:
         going = self.goes(key, kind, words, now) if kind != "refused" else None
         if going is not None:
             if kind == "answer" and key in self.bubbles:
-                self.answered[key] = Answered(words, math.inf, says=pixelown.SAYS, signed=pixelown.DROPS + 0.12, going=going)
+                self.answered[key] = Answered(words, math.inf, says=pixelown.SAYS, signed=0.12, going=going)
             self.redraw()
             return
         shot = self._launch_user_shot(n, look.accent(), now, kind) if self.mode != "off" else None
@@ -681,12 +682,12 @@ class Flights:
         return self.flows.send(YOU, key, Spoken(YOU, key, "own", weighs(len(words)), own="answer" if kind == "answer" else "ok"), now)
 
     def answers_come(self, now: float) -> None:
-        """When each of your answers is at its bubble, as soon as its own way is known; from then the bubble says it."""
+        """When each of your answers drops into its bubble, as soon as its own way is known; from then the bubble says it."""
         for said in self.answered.values():
             if (going := said.going) is None:
                 continue
             if going.flow is not None and going.broken is None:
-                said.lands = going.flow.lands
+                said.lands, said.knocked = going.flow.lands + pixelown.DROPS, going.flow.lands - pixelown.KNOCKS
             elif self.flows is None or going not in self.flows.going:  # it was not seen on its way
                 said.lands = min(said.lands, now)
             if now >= said.lands:
@@ -704,7 +705,7 @@ class Flights:
             words = self.scenes.stage.words(g.b)
             if len(way) < 2 or words is None:
                 return None
-            line, far = pixelflow.Line([(q.x(), q.y()) for q in (self.to_screen(x, y) for x, y in way)]), r + pixelown.BEFORE
+            line, far = pixelflow.Line(pixelown.rounded([(q.x(), q.y()) for q in (self.to_screen(x, y) for x, y in way)])), r + pixelown.BEFORE
             left, top, right, bottom = words
             while far < line.long - 40:
                 x, y = line.at(line.long - far)[:2]
