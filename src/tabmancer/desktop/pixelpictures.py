@@ -22,6 +22,7 @@ from . import look
 Spot = tuple[float, float]
 
 CELL = 3.0  # pixels from one square to the next
+SIDE = 2.7  # and the side of a body's own square, which is less than whole at its edge
 LIT = (-0.66, -0.40, 0.0, 0.34, 0.80)  # the tones: under 0 to the ground, over 0 to white
 PALE, PALER = 640, 0.16  # a colour this light (red, green and blue together) has its tones so much darker
 
@@ -106,6 +107,13 @@ def pictures() -> dict[str, Picture]:
 def cell_at(ratio: float, scale: float = 1.0) -> float:
     """A picture's squares lie on whole pixels of the screen, all alike: at 125 % they are 4 of them, so 3.2 of ours."""
     return max(1, whole(CELL * scale * ratio)) / ratio
+
+
+def full_at(ratio: float, scale: float = 1.0) -> float:
+    """The side of a whole square of a body: it fills its cell; on a screen of two pixels in one of ours, and finer, a thin
+    line stays between them."""
+    cell = cell_at(ratio, scale)
+    return cell if ratio < 2 else min(cell, whole(SIDE * scale * ratio) / ratio)
 
 
 def stamp(name: str, x: float, y: float, colour: str, *, t: float = 0.0, frame: int | None = None, flip: bool = False,

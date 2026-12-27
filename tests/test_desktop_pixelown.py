@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication
 from tabmancer.desktop import flowing, look, pixelown
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import pixelflow as pf
+from tabmancer.desktop import pixelpictures as pp
 from tabmancer.desktop.pixelheads import Known
 from tabmancer.desktop.spacemessages import Spoken, together, yours
 
@@ -382,3 +383,16 @@ def test_an_answer_keeps_to_its_line_till_it_is_near():
     for x, y, *_ in path.rows[round(path.out * pf.HZ) + 4:]:
         if math.dist((x, y), ENDS[1]) > 60 and math.dist((x, y), ENDS[0]) > 120:
             assert min(math.dist((x, y), row[:2]) for row in f.line.rows) < 10
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0])
+@pytest.mark.parametrize("scale", [1.0, 0.8, 2 / 3])
+def test_the_squares_of_a_body_are_evenly_apart_on_every_screen(ratio, scale):
+    f = own("own.long", scale=scale)
+    side = pp.full_at(ratio, scale)
+    whole = [q for q in squares(f, 0.45 * f.end, ratio=ratio, size=scale) if q.side == side]
+    lefts = sorted({pp.whole(q.x * ratio - side * ratio / 2) for q in whole})
+    steps = {b - a for a, b in itertools.pairwise(lefts)}
+    cell, wide = pp.cell_at(ratio, scale) * ratio, side * ratio
+    assert len(whole) > 100 and min(steps) == round(cell) and not any(step % round(cell) for step in steps)  # a column of parts alone is left out
+    assert wide == pytest.approx(cell) if ratio < 2 else cell - 1.01 <= wide <= cell + 0.01  # no lines between them; the finest screens have a thin one

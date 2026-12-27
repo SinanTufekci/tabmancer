@@ -23,14 +23,27 @@ from typing import NamedTuple
 from PySide6.QtGui import QColor, QPainter, QTransform
 
 from . import look
-from .pixelpictures import CELL, Spot, Square, chance, clamp, mix, smooth, stamp, tint, whole
+from .pixelpictures import (
+    CELL,
+    SIDE,
+    Spot,
+    Square,
+    cell_at,
+    chance,
+    clamp,
+    full_at,
+    mix,
+    smooth,
+    stamp,
+    tint,
+    whole,
+)
 
 Row = tuple[float, float, float]  # along, up (to the top of the screen), pace
 Point = Row | tuple[float, float, float, float]  # and how many seconds it waits there
 
 TAU = 2 * math.pi
 HZ = 60  # samples of a path in a second
-SIDE = 2.7  # and a square's own side
 BROAD, BROAD_OWN = 7.0, 8.0  # pixels: half of a body where it is fullest
 CREAM = "#efe6d3"
 TONES = (0.58, 0.26, -0.02, -0.44)  # lit rim, light, plain, shade: over 0 to white, under 0 to the ground
@@ -651,7 +664,7 @@ class Flow:
                  ratio: float, scale: float, under: list[Square], over: list[Square]) -> None:
         """The body is laid over a raster that glides with its nose, so its front never flickers; a square at its edge is
         the smaller the less of it is covered, so none pops."""
-        path, t0, lasts, cell = b.path, now - b.out, b.lasts, CELL * scale
+        path, t0, lasts, cell, full = b.path, now - b.out, b.lasts, cell_at(ratio, scale), full_at(ratio, scale)
         zoom, vx, vy = view
         (ax, ay), (bx, by) = pull
         ends = path.seconds
@@ -749,7 +762,7 @@ class Flow:
             up = 1.0 if up > 1 else max(up, -1.0)
             lit, edge = up * 0.75 + band, deep < 1.4
             tone = 0 if edge and up > 0.35 else 1 if lit > 0.32 else 2 if lit > -0.42 and not (edge and up < -0.3) else 3
-            (over if before_it else under).append(Square(ox + g * cell, py, SIDE * scale * (0.35 + 0.65 * size), inks[light, tone]))
+            (over if before_it else under).append(Square(ox + g * cell, py, full if size >= 1 else SIDE * scale * (0.35 + 0.65 * size), inks[light, tone]))
         # Single ones: they hop out of its back on the way, and are all of it when it bursts.
         many = round(104 * b.weight * (1.118 if self.own else 1.0) / self.many**0.25)
         opened = any(rows[i][6] > 0.02 for i in range(lo, hi + 1))

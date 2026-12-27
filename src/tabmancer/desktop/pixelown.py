@@ -20,7 +20,6 @@ from PySide6.QtGui import QColor
 from . import look, reacts
 from .paint import ASK_SIGN
 from .pixelflow import (
-    CELL,
     CREAM,
     HAT,
     LEAVES,
@@ -37,7 +36,7 @@ from .pixelflow import (
     Site,
 )
 from .pixelflow import ring as round_
-from .pixelpictures import Spot, Square, chance, clamp, mix, smooth, stamp, tone, whole
+from .pixelpictures import Spot, Square, cell_at, chance, clamp, mix, smooth, stamp, tone, whole
 from .reacts import between, rise, wag
 
 if TYPE_CHECKING:
@@ -413,7 +412,7 @@ def _sunrise(site: Site, path: Path, waits: Waits) -> list[Form]:
             return out
         x, y = brush.spot((bx + mx, by + my), 1.0)
         hx, hy = brush.spot((bx, by - site.rb), 1.0)
-        cell = CELL * k
+        cell = cell_at(brush.ratio, k)
         rows = math.floor(6 * smooth(s - RISES) + 0.2) - math.floor(6 * smooth((s - SETS) / 0.45) + 0.2)
         if rows > 0:  # row by row it comes out from behind the horizon
             out += [q for q in stamp("sun", x, y - cell + (6 - rows) * cell, SUN, t=t, ratio=brush.ratio, scale=k) if q.y < y - 0.6 * cell]
@@ -464,7 +463,7 @@ def _unfolds(site: Site, path: Path, waits: Waits) -> list[Form]:
         if s < 0 or built <= 0:
             return []
         x, y = brush.spot((bx + mx, by + my), 1.0)
-        home, half = brush.spot((bx, by), 1.0), (whole(6 * smooth(s / 0.28)) + 0.5) * CELL * k
+        home, half = brush.spot((bx, by), 1.0), (whole(6 * smooth(s / 0.28)) + 0.5) * cell_at(brush.ratio, k)
         drawn = stamp("photo", x, y + (10 + 1.2 * reacts.ring(s - 0.25, 2.6, 8)) * k, PAPER, built=built, home=lambda i: home, ratio=brush.ratio, scale=k)
         return drawn if s > 0.4 else [q for q in drawn if abs(q.x - x) <= half]
 

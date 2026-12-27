@@ -27,7 +27,7 @@ from . import jobgear, look
 from .faces import wearing
 from .flowing import specials_on
 from .pixelflow import ARRIVALS, KINDS, LEAVES, SIDE, Compass, Door, Flow, Line, Now, paint
-from .pixelpictures import CELL, Square, chance, clamp, stamp, tone
+from .pixelpictures import CELL, Square, cell_at, chance, clamp, full_at, stamp, tone
 from .pixelspecials import SPECIALS, Snail
 from .reacts import Held, between, mix, ring, rise, smooth, wag
 from .teamgraph import YOU
@@ -90,12 +90,12 @@ def _perch(seconds: float, spot, by, over: bool = True) -> Door:
     return Door(0, points, lambda u, out, up, before: Now(mix(1, 0.8, u), over=over), turned=True, seconds=seconds)
 
 
-BLOCK = 3 * CELL + 1  # from one block of a stack to the next
 MOST = 5  # blocks in one
 
 
-def _stack_spot(r: float, level: float, scale: float = 1.0) -> tuple[float, float]:
-    return -(r + 13.5 * scale), r - (1 + 1.5 * CELL + level * BLOCK) * scale
+def _stack_spot(r: float, level: float, scale: float = 1.0, cell: float = CELL) -> tuple[float, float]:
+    """cell: a square's on this screen, scale and all."""
+    return -(r + 13.5 * scale), r - scale - 1.5 * cell - level * (3 * cell + scale)
 
 
 def _glass_spot(r: float, scale: float = 1.0) -> tuple[float, float]:
@@ -202,8 +202,8 @@ class Stage:
         return (cam.x, cam.y, cam.s, self.ratio, *((n.x, n.y, n.half, n.below) for key in keys if (n := nodes.get(key)) is not None))
 
 
-def _square(x: float, y: float, ink: QColor, size: float, scale: float) -> Square:
-    return Square(x, y, SIDE * scale * size, ink)
+def _square(x: float, y: float, ink: QColor, size: float, scale: float, ratio: float) -> Square:
+    return Square(x, y, full_at(ratio, scale) if size >= 1 else SIDE * scale * size, ink)
 
 
 class Act:
@@ -340,7 +340,7 @@ class Stack(Act):
         if at is None:
             return out
         came = max((b.on for b in self.blocks if b.on < now), default=-math.inf)
-        lean, hidden = 1.1 * wag(now - came, 1.7, 2.2), 0
+        lean, hidden, cell = 1.1 * wag(now - came, 1.7, 2.2), 0, cell_at(stage.ratio, s)
         for i, b in enumerate(self.blocks):
             if b.into is None or now < b.into or now > b.gone + GOES:
                 continue
@@ -352,7 +352,7 @@ class Stack(Act):
             if level > MOST - 0.5:
                 hidden += 1
                 continue
-            x, y = _stack_spot(at.r, level, s)
+            x, y = _stack_spot(at.r, level, s, cell)
             on, soft, u = clamp((now - b.into) / max(0.05, b.on - b.into)), _land(now - b.on) * 1.6 + fall * 1.6, 0.0
             if now > b.gone:
                 u = (now - b.gone) / GOES
@@ -363,11 +363,11 @@ class Stack(Act):
                 for c, mark in enumerate(row):
                     seen = smooth((on * 1.35 - chance(c * 31 + j * 977) * 0.9 - (2 - j) * 0.05) / 0.3) * (1 - 0.45 * u) if on < 1 or u else 1.0
                     if seen > 0.2:
-                        out.under.append(_square(at.x + x + lean * i + (c - (wide - 1) / 2) * CELL * s, at.y + y + soft + (j - 1) * CELL * s,
-                                                 tone(b.ink, int(mark)), seen, s))
+                        out.under.append(_square(at.x + x + lean * i + (c - (wide - 1) / 2) * cell, at.y + y + soft + (j - 1) * cell,
+                                                 tone(b.ink, int(mark)), seen, s, stage.ratio))
         if hidden:  # there are more
-            x, y = _stack_spot(at.r, MOST, s)
-            out.under += [_square(at.x + x + k * 2 * CELL * s, at.y + y + 1.5 * CELL * s, tone(look.MUTED, 3), 1, s) for k in (-1, 0, 1)]
+            x, y = _stack_spot(at.r, MOST, s, cell)
+            out.under += [_square(at.x + x + k * 2 * cell, at.y + y + 1.5 * cell, tone(look.MUTED, 3), 1, s, stage.ratio) for k in (-1, 0, 1)]
         return out
 
     def hold(self, key: str, q: Held, now: float, state: str) -> None:
@@ -451,7 +451,7 @@ class Wake(Act):
                 x = mix(px + cos(a) * far * out_ * 1.25, 0, gone)
                 y = mix(py + sin(a) * far * out_ * 0.8 + 15 * u * u, 0.1 * r, gone)
                 size = 1 - 0.5 * gone
-            into.append(_square(at.x + x, at.y + y, tone(self.ink, 1 + (k + j) % 4), size, s))
+            into.append(_square(at.x + x, at.y + y, tone(self.ink, 1 + (k + j) % 4), size, s, stage.ratio))
         out.over[:0] = rims
         return out
 
@@ -625,7 +625,7 @@ class Glass(Act):
         if at is None:
             return out
         x0, y0 = _glass_spot(at.r, s)
-        x0, y0, cell = at.x + x0, at.y + y0, CELL * s
+        x0, y0, cell = at.x + x0, at.y + y0, cell_at(stage.ratio, s)
         t = now - self.over
         shake, bump, away = 4.4 * wag(t - 0.02, 3.2, 5) * s, 5 * between(0, 0.1, 0.12, 0.28, t) * s, smooth((now - self.goes - 0.5) / 0.35)
         built = 1.0 if self.quiet else clamp((now - self.start - 0.1) / self.STAND)
@@ -652,7 +652,7 @@ class Glass(Act):
                 x, y, size = mix(x, at.x, v), mix(y, at.y, v) - 60 * go * (1 - go), 1 - 0.3 * go
             else:
                 y -= bump
-            out.under.append(_square(x + shake, y, tone(self.inks[k % len(self.inks)], (3, 3, 2)[k % 3]), size, s))
+            out.under.append(_square(x + shake, y, tone(self.inks[k % len(self.inks)], (3, 3, 2)[k % 3]), size, s, stage.ratio))
         return out
 
     def hold(self, key: str, q: Held, now: float, state: str) -> None:
@@ -720,17 +720,19 @@ class Bridge(Act):
             if j >= HELD and now < landed:
                 u = smooth((now - self.lift[j - HELD]) / 0.34)
                 x, y, dx, dy, *_ = line.at(first + (mix(j - HELD, j, u) + 0.5) * size)
-                self.tile(out.under, x, y - 136 * u * (1 - u) * s, j, size, dx, dy, 1.0, 0.0, s)
+                self.tile(out.under, x, y - 136 * u * (1 - u) * s, j, size, dx, dy, 1.0, 0.0, s, stage.ratio)
                 continue
             fall = clamp((now - lifted) / 0.5) if last else 0.0
             if fall < 1:
                 x, y, dx, dy, *_ = middle(j)
-                self.tile(out.under, x, y - 2 * abs(ring(now - landed, 3, 9)), j, size, dx, dy, clamp((now - landed + 0.3) / 0.3) if j < HELD else 1.0, fall, s)
+                self.tile(out.under, x, y - 2 * abs(ring(now - landed, 3, 9)), j, size, dx, dy, clamp((now - landed + 0.3) / 0.3) if j < HELD else 1.0, fall, s, stage.ratio)
         return out
 
-    def tile(self, out: list[Square], x: float, y: float, j: int, size: float, dx: float, dy: float, seen: float, fall: float, s: float) -> None:
+    def tile(self, out: list[Square], x: float, y: float, j: int, size: float, dx: float, dy: float, seen: float, fall: float, s: float,
+             ratio: float) -> None:
         """One piece: a slab with a pier under it, along the way; where that is steep it is laid across."""
-        n, cell = max(3, round(size / (CELL * s))), CELL * s
+        cell = cell_at(ratio, s)
+        n = max(3, round(size / cell))
         ink = _between(*self.inks, smooth(j / max(1, self.many - 1)))
         side = 1 if dx >= 0 else -1
         nx, ny = -dy * side, dx * side  # down from the way
@@ -745,7 +747,7 @@ class Bridge(Act):
                     continue
                 along, down = (i - (n - 1) / 2) * cell, k * cell + 1.5 * s
                 out.append(_square(x + dx * along + nx * down + (h - 0.5) * 24 * fall, y + dy * along + ny * down + 42 * fall * fall,
-                                   tone(ink, 4 if k == 0 else 2 if k == 1 else 1), there, s))
+                                   tone(ink, 4 if k == 0 else 2 if k == 1 else 1), there, s, ratio))
 
 
 def _between(a: str, b: str, u: float) -> str:
@@ -787,7 +789,7 @@ class Cells(Act):
         gone = smooth((now - self.goes - 0.05) / 0.28)
         if at is None or t < 0.15 or gone >= 1:
             return out
-        born, many, r, cell = smooth((t - 0.15) / 0.5), len(self.ways), at.r, CELL * s
+        born, many, r, cell = smooth((t - 0.15) / 0.5), len(self.ways), at.r, cell_at(stage.ratio, s)
         cells = []
         for i in range(many):
             x, y, u = self.at(i, t, r)
@@ -809,7 +811,7 @@ class Cells(Act):
         for (gx, gy), f in field_.items():
             size = smooth((f - 0.78) / 0.35)
             if size >= 0.25:
-                out.under.append(_square(at.x + gx * cell, at.y + gy * cell, inks[0 if (gx, gy) in cores else 1 if f < 1.75 else 2], size, s))
+                out.under.append(_square(at.x + gx * cell, at.y + gy * cell, inks[0 if (gx, gy) in cores else 1 if f < 1.75 else 2], size, s, stage.ratio))
         return out
 
     def hold(self, key: str, q: Held, now: float, state: str) -> None:
