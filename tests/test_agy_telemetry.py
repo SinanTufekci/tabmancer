@@ -500,3 +500,15 @@ def test_a_commit_of_an_agy_session_is_known_by_its_exit_code(written, said, kep
     assert found == (datetime.fromisoformat("2026-11-20T10:00:00+00:00").astimezone().replace(tzinfo=None) if kept else None)
     updates = agy._refresh_live_fields(_session())
     assert updates.get("committed") == found
+
+
+@pytest.mark.parametrize("media, has", [([{"mime_type": "image/png", "uri": "file:///a.png"}], True), ([], False), (None, False),
+                                         ([{"mime_type": "application/pdf", "uri": "file:///a.pdf"}], False)])
+def test_whether_your_last_words_to_agy_came_with_a_picture(written, media, has):
+    said = {"type": "USER_INPUT", "source": "USER_EXPLICIT", "status": "DONE", "content": "like this", "created_at": "2026-11-20T10:00:00Z"}
+    written({**said, "media": media} if media is not None else said)
+    path = agy.transcript_path(SID)
+    assert [event["picture"] for event in agy.user_events(path)] == [has]
+    assert agy._refresh_live_fields(_session()).get("prompt_picture", False) is has
+    written({**said, "media": [{"mime_type": "image/png", "uri": "x"}]}, {**said, "content": "go on"})
+    assert agy._read_transcript(path)["picture"] is False

@@ -794,3 +794,17 @@ def test_a_commit_of_a_codex_session_is_known_by_its_exit_code(home):
     assert shell("git commit -m 'Mend'", "Output:\nExit code: 0\n") is None and shell("git status", "Exit code: 0\nOutput:\n") is None
     assert ran(0, "pwsh.exe", "-Command", "git add -A; git commit -m 'Mend'") == begun + timedelta(seconds=2.5)
     assert ran(1, "pwsh.exe", "-Command", "git commit -m 'Mend'") is None and ran(0, "bash", "-lc", "git log") is None
+
+
+@pytest.mark.parametrize("message, has", [
+    ({"type": "user_message", "message": "like this", "images": [], "local_images": ["C:/shots/a.png"]}, True),
+    ({"type": "user_message", "message": "like this", "images": ["data:image/png;base64,xx"]}, True),
+    ({"type": "item_completed", "item": {"type": "UserMessage", "content": [
+        {"type": "text", "text": "like this"}, {"type": "local_image", "path": "C:/shots/a.png"}]}}, True),
+    ({"type": "user_message", "message": "like this", "images": None, "local_images": []}, False),
+    ({"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "like this"}]}}, False)])
+def test_whether_your_last_words_to_codex_came_with_a_picture(home, message, has):
+    kept = codex.read(rollout(home, [meta(), at(0, "event_msg", {"type": "user_message", "message": "go"}), at(3, "event_msg", message)]))
+    assert (kept.last_prompt, kept.prompt_picture) == ("like this", has) and "a.png" not in repr(kept)
+    after = at(5, "event_msg", {"type": "user_message", "message": "go on"})
+    assert not codex.read(rollout(home, [meta(), at(3, "event_msg", message), after])).prompt_picture

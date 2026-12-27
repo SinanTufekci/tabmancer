@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 19  # bump when Session or the parser changes shape (19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 20  # bump when Session or the parser changes shape (20: whether your last prompt had a picture; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -123,6 +123,7 @@ class Session:
     title: str = ""
     first_prompt: str = ""
     last_prompt: str = ""
+    prompt_picture: bool = False  # that prompt came with a picture: only that, not which
     last_reply: str = ""
     closing: str = ""  # what that reply comes to in one sentence: the question it ends with, else its first (closing_words)
     git_branch: str = ""
@@ -589,6 +590,13 @@ def _is_real_prompt(record: dict) -> bool:
         return False
     text = _text(content).strip()
     return bool(text) and not CLAUDE_TAG.match(text) and not text.startswith("[Request interrupted")
+
+
+def with_picture(record: dict) -> bool:
+    """Whether a prompt of yours, or words typed mid-turn, came with a picture."""
+    held = record.get("attachment") if record.get("type") == "attachment" else record.get("message")
+    content = (held.get("content") or held.get("prompt")) if isinstance(held, dict) else None
+    return isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "image" for b in content)
 
 
 def typed_mid_turn(record: dict) -> str:
@@ -1103,7 +1111,8 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
         elif kind == "last-prompt":
             tail.last_prompt_record = record
         elif kind == "attachment":
-            session.last_prompt = _shorten(typed_mid_turn(record), 300) or session.last_prompt
+            if typed := _shorten(typed_mid_turn(record), 300):
+                session.last_prompt, session.prompt_picture = typed, with_picture(record)
         elif kind == "cost-state":
             tail.last_cost, tail.cost_state = i, record
         elif kind in ("mode", "permission-mode"):
@@ -1172,7 +1181,7 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                             tail.files.pop(target, None)
                             tail.files[target] = None
             elif _is_real_prompt(record):
-                session.last_prompt = _shorten(_text(content), 300)
+                session.last_prompt, session.prompt_picture = _shorten(_text(content), 300), with_picture(record)
                 session.last_action = ""
                 tail.calls.clear()
             else:

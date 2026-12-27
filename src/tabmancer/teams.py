@@ -49,6 +49,7 @@ from .sessions import (
     sanitize,
     typed_mid_turn,
     whole_lines,
+    with_picture,
 )
 
 FILE = "teams.json"
@@ -1920,6 +1921,7 @@ class Message:
     summary: str = ""
     delivered: bool = True  # False: sent, not read by the receiver yet
     on_bus: bool = False  # kept on the team bus until read, by whichever session its receiver is in then
+    picture: bool = False  # yours, and it came with a picture
 
 
 _cache: dict[str, tuple[int, list[dict]]] = {}  # transcript -> (bytes read, events found)
@@ -1979,9 +1981,10 @@ def _events(path: Path, last: int = 0) -> list[dict]:
                           "text": as_sent(str(origin.get("body") or "")), "id": origin.get("msg_id"),
                           "pipe": str(origin.get("from") or "")})
         elif said := typed_mid_turn(record):
-            found.append({"kind": "you", "at": at, "text": said})
+            found.append({"kind": "you", "at": at, "text": said, "picture": with_picture(record)})
         elif record.get("type") == "user" and _is_real_prompt(record):
-            found.append({"kind": "you", "at": at, "text": _text((record.get("message") or {}).get("content"))})
+            found.append({"kind": "you", "at": at, "text": _text((record.get("message") or {}).get("content")),
+                          "picture": with_picture(record)})
         elif record.get("type") == "assistant":
             content = (record.get("message") or {}).get("content")
             for block in content if isinstance(content, list) else []:
@@ -2070,14 +2073,16 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
             if tpath is not None:
                 for event in agy.user_events(tpath):
                     sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
-                    received.append(Message(event["at"], sender, member, _shorten(_strip_team_tag(event["text"]), 400)))
+                    received.append(Message(event["at"], sender, member, _shorten(_strip_team_tag(event["text"]), 400),
+                                            picture=sender == YOU and event["picture"]))
             continue
         for event in heard.get(member, ()):
             if event["kind"] == "in":
                 received.append(Message(event["at"], team.member_of(event["from"]), member, event["text"]))
             elif event["kind"] == "you":
                 sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
-                received.append(Message(event["at"], sender, member, _shorten(event["text"], 400)))
+                received.append(Message(event["at"], sender, member, _shorten(event["text"], 400),
+                                        picture=sender == YOU and event["picture"]))
             else:
                 to = team.member_of(pipes.get(event["to"].removeprefix("uds:"), event["to"]))
                 sent.append(Message(event["at"], member, to, event["text"], event["summary"], delivered=False))

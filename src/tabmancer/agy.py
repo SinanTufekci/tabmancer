@@ -160,6 +160,12 @@ def _clean_user_text(raw: str) -> str:
     return found.group(1).strip() if found else raw.strip()
 
 
+def _with_picture(record: dict) -> bool:
+    """Whether a message of yours came with a picture: agy lists what was sent along with it, each by its type."""
+    media = record.get("media") if isinstance(record.get("media"), list) else []
+    return any(isinstance(m, dict) and str(m.get("mime_type") or "").startswith("image/") for m in media)
+
+
 def team_tag(text: str) -> str:
     """Session name embedded in an agy team member's first prompt ('[tabmancer:shop-ui]'), or ''."""
     found = TEAM_TAG.search(text or "")
@@ -227,7 +233,7 @@ class _Transcript:
         self.stop = 0  # bytes read, always at the end of a record
         self.tail = b""
         self.info: dict = {"started": None, "model": "", "context": 0, "first_prompt": "", "last_prompt": "",
-                           "last_reply": "", "tag": "", "committed": None}
+                           "last_reply": "", "tag": "", "committed": None, "picture": False}
         self.tasks: dict[str, tuple[datetime | None, str]] = {}
         self.listens: dict[str, tuple[datetime | None, str]] = {}
         self.files: list[str] = []
@@ -283,7 +289,8 @@ class _Transcript:
                     info["first_prompt"] = info["first_prompt"] or text
                     info["tag"] = info["tag"] or team_tag(text)
                     info["last_prompt"] = text
-                    self.events.append({"kind": "you", "at": when or datetime.now(), "text": text})
+                    info["picture"] = _with_picture(record)
+                    self.events.append({"kind": "you", "at": when or datetime.now(), "text": text, "picture": info["picture"]})
         elif rtype == "PLANNER_RESPONSE":
             info["model"] = str(record.get("model") or "") or info["model"]
             used = int(record.get("input_tokens") or 0) + int(record.get("cache_read_tokens") or 0)
@@ -1271,6 +1278,8 @@ def _refresh_live_fields(session: Session) -> dict:
             last_prompt = _shorten(str(meta.get("last_prompt") or ""), 300)
             if last_prompt and last_prompt != session.last_prompt:
                 updates["last_prompt"] = last_prompt
+            if bool(meta.get("picture")) != session.prompt_picture:
+                updates["prompt_picture"] = bool(meta.get("picture"))
             last_reply = _shorten(str(meta.get("last_reply") or ""), 400)
             if last_reply and last_reply != session.last_reply:
                 updates["last_reply"] = last_reply
@@ -1557,6 +1566,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         title=tag or _shorten(title or "(untitled)", 80),
         first_prompt=_shorten(first_prompt, 300),
         last_prompt=_shorten(meta.get("last_prompt") or "", 300),
+        prompt_picture=bool(meta.get("picture")),
         last_reply=_shorten(meta.get("last_reply") or "", 400),
         closing=str(meta.get("closing") or ""),
         ran=list(meta.get("ran") or ()),
