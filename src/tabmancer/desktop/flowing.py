@@ -22,7 +22,7 @@ from PySide6.QtCore import QPointF, QRect, QRectF
 from PySide6.QtGui import QPainter
 
 from ..config import merge_json, read_json
-from . import pixelflow, pixelway
+from . import pixelflow, pixelown, pixelway
 from .pixelflow import NOTHING, Flow, Frame, Kind, Spot
 from .teamgraph import YOU
 
@@ -135,7 +135,7 @@ class Flows:
         """A message begins, or waits for its turn; None: too many are on their way already."""
         kind, weight, many = ("plain", 0.35, 1) if said is None else (said.kind, said.weight, said.many)
         if a == YOU:
-            kind, many = "own", 1
+            kind, many = "own", many if said is not None and said.own == "many" else 1
         lively = self.space.lively()
         # With motion reduced no frame lets those go that are over, and a new one takes the place of the one before it.
         self.going = [g for g in self.going if not (g.flow is not None and now >= g.flow.end) and (lively or (g.a, g.b) != (a, b))]
@@ -153,7 +153,7 @@ class Flows:
         if not self.room(a, b, kind, many):
             return None
         g = Going(a, b, kind, weight, start, self.said, many, *(special or ()), seed=pixelflow.chance(self.said))
-        if special:
+        if special and a != YOU:
             self.gone[frozenset((a, b)), special[0]] = self.seen_last[special[0]] = now
         self.going.append(g)
         if not lively:
@@ -162,7 +162,9 @@ class Flows:
 
     def special(self, a: str, b: str, said: Spoken | None, now: float) -> Way | None:
         """The special way this message goes, if any. All to whom one word goes have the same."""
-        if said is None or a == YOU:  # the user's own goes in its plain form
+        if a == YOU:  # each day's way, or the occasion's
+            return pixelown.way_of(said, specials_on()) if self.space.lively() else None
+        if said is None:
             return None
         if said.many > 1 and self.whole[0] == self.said:
             return self.whole[1]
@@ -229,7 +231,7 @@ class Flows:
         g.corner, g.ends = sp.to_world(QPointF(0, 0)), (way[0], way[-1])
         g.flow = Flow(g.kind, spots, rims, (sp.colour_of(one) if one is not None else mine, mine), g.start, weight=g.weight,
                       own=g.kind == "own", many=g.many, seed=g.seed, still=not sp.lively(),
-                      how=g.how, scale=self.size())
+                      how=g.how, scale=self.size(), mark=sp.mark_of(g))
 
     def stands(self) -> tuple[float, float, float, float]:
         """The map as it is on the screen."""

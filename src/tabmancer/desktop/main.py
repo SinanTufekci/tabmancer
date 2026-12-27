@@ -3315,7 +3315,7 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if session is None or snap is None:
             return
-        self.teams.space.shoot_to_session(session.session_id, self.accent)
+        self.teams.space.shoot_to_session(session.session_id, self.accent, prompt)
         self.opener.write(snap.sessions.get(session.session_id, session), how, prompt, snap.background)
 
     def prompt_sent(self, sent: prompting.Sent) -> None:
@@ -3932,12 +3932,11 @@ class MainWindow(QMainWindow):
         others = [s for s in there if s.session_id not in members]
         left = f" {closed} closed, left out." if closed else ""
         if self.demo:
-            for s in there:
-                self.teams.space.shoot_to_session(s.session_id, self.accent)
+            self.teams.space.shoot_to_many([s.session_id for s in there], self.accent, words)
             self.say(f"In real mode this would send to {len(there)} sessions.{left}", 5)
             self.canvas_let_go()
             return
-        failed = 0
+        failed, sent = 0, []
         for s in there:
             if s.session_id in members:
                 team, member = members[s.session_id]
@@ -3946,7 +3945,7 @@ class MainWindow(QMainWindow):
                 except OSError:
                     failed += 1
                     continue
-                self.teams.space.shoot_to_session(s.session_id, self.accent)
+                sent.append(s.session_id)
         typed = bool(others) and self.front.types_in(others, words)
         if typed:
             queue = self.front.notes()
@@ -3954,7 +3953,9 @@ class MainWindow(QMainWindow):
                 who = self.teams.space.name_of(s.session_id) or s.project
                 waiting = queue.get(s.session_id)  # one on its way already: both go
                 queue[s.session_id] = (who, f"{waiting[1]}\n\n{words}" if waiting else words)
-                self.teams.space.shoot_to_session(s.session_id, self.accent)
+                sent.append(s.session_id)
+        self.teams.space.shoot_to_many(sent, self.accent, words)
+        if typed:
             self.front.deliver_notes()
         parts = []
         if len(members) - failed:
@@ -4778,7 +4779,7 @@ class MainWindow(QMainWindow):
                 team_name, member_name = bus
                 if not self.demo:
                     teambus.send(team_name, teams.YOU, member_name, words)
-                self.teams.space.shoot_to_session(session.session_id, self.accent)
+                self.teams.space.shoot_to_session(session.session_id, self.accent, words)
                 self.say(f"Sent to {member_name} over the team bus." if not self.demo
                          else f"In real mode this would send to {member_name} over the team bus.", 4)
                 return
@@ -4798,7 +4799,7 @@ class MainWindow(QMainWindow):
                 return
             QApplication.clipboard().setText(words)
             if self.demo:
-                self.teams.space.shoot_to_session(session.session_id, self.accent)
+                self.teams.space.shoot_to_session(session.session_id, self.accent, words)
             self.opener.go_to(session)
             self.say(f"Copied prompt and focused {session.project} — press Ctrl+V, Enter.", 5)
             return
@@ -4814,7 +4815,7 @@ class MainWindow(QMainWindow):
         if self.closed:
             return
         if ok:
-            self.teams.space.shoot_to_session(session.session_id, self.accent)
+            self.teams.space.shoot_to_session(session.session_id, self.accent, words)
             self.say(f"Sent prompt to {session.project}.", 4)
             return
         QApplication.clipboard().setText(words)

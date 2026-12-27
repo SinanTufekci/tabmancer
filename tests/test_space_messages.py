@@ -44,7 +44,7 @@ def world(shop=(), blog=(), titles=None, prompts=None):
                                   cli="codex" if name == "post" else "claude"))
         states[team] = SimpleNamespace(said=list(said), sessions=own, team=SimpleNamespace(
             members=[SimpleNamespace(name=n) for n in people]))
-    sessions["n"] = SimpleNamespace(title="notes", last_prompt="")
+    sessions["n"] = SimpleNamespace(title="notes", last_prompt=prompts.get("n", ""))
     members.append(Member("", "notes", session="n"))
     return SimpleNamespace(team_states=states, sessions=sessions), members
 
@@ -274,3 +274,15 @@ def test_done_is_kept_when_its_work_is_in_git_and_an_answer_fits_a_question():
     fits = last(msg("lead", "api", "Which port is free?", 4), msg("api", "lead", "8080", 5))
     assert (fits.kind, fits.fits) == ("answer", True)
     assert not last(msg("api", "lead", "Yes, as you say.", 5)).fits
+
+
+def test_yours_are_known_for_thanks_or_one_word_to_several():
+    messages = SM.Messages()
+    messages.said(*world(prompts={"n": "go"}))
+    shop = [msg(teams.YOU, "lead", "Thank you!", 1), msg(teams.YOU, "all", "Stop here", 2)]
+    said = messages.said(*world(shop=shop, prompts={"n": "Teşekkürler"}))
+    assert {s.kind for s in said} == {"own"} and [(s.b, s.own, s.many, s.nth) for s in said] == [
+        ("shop/lead", "thanks", 1, 0), ("shop/api", "many", 2, 0), ("shop/lead", "many", 2, 1), ("/n", "thanks", 1, 0)]
+    said = messages.said(*world(shop=[*shop, msg(teams.YOU, "api", "Run the tests", 3)], blog=[msg(teams.YOU, "post", "Run the tests", 3)],
+                                prompts={"n": "Run the tests"}))
+    assert sorted((s.b, s.own, s.many, s.nth) for s in said) == [("/n", "many", 3, 2), ("blog/post", "many", 3, 1), ("shop/api", "many", 3, 0)]
