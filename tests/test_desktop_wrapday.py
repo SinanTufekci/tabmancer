@@ -244,3 +244,73 @@ def test_it_comes_after_the_tour(qapp, window, unasked):
     shown._tour.dismiss()
     until(qapp, shown.asking_the_day)
     assert shown._tour is None
+
+
+def told(shown) -> str:
+    return "" if shown._update_card is None else shown._update_card.telling().title
+
+
+def test_first_the_tour_then_the_newer_version_then_the_day(qapp, window, unasked):
+    shown = window()
+    shown.resize(1000, 700)  # there its card would lie over the tour's Next
+    until(qapp, lambda: shown._tour is not None)
+    shown.show_update("9.9.9", "the command", defer_while_loading=True)
+    shown.front.tell_wrapped()
+    for _ in range(4):
+        shown._tour.next_step()
+        assert shown._update_card is None and not shown.asking_the_day()
+    shown._tour.next_step()  # the last card's button
+    assert shown._tour is None and told(shown) == "tabmancer 9.9.9 is out" and not shown.asking_the_day()
+    QTest.qWait(main.ASK_AFTER_MS + 200)
+    assert not shown.asking_the_day()
+    shown._update_card.press("Later")
+    assert shown._update_card is None
+    until(qapp, shown.asking_the_day)  # by itself, not at the next look
+
+
+def test_a_tour_by_hand_has_the_window_to_itself_and_all_comes_back(qapp, window, unasked):
+    shown = window()
+    shown.resize(1000, 700)
+    until(qapp, lambda: shown._tour is not None)
+    shown._tour.dismiss()
+    until(qapp, shown.asking_the_day)
+    shown.start_tour()
+    assert not shown.asking_the_day() and shown.pet.isVisible()
+    shown.start_tour()  # and once more while it is there
+    QTest.qWait(main.ASK_AFTER_MS + 200)
+    assert shown._tour is not None and shown._tour.isVisible() and not shown.asking_the_day()
+    shown._tour.dismiss()
+    until(qapp, shown.asking_the_day)
+    shown.show_update("9.9.9", "the command")  # one at a time
+    assert not shown.asking_the_day() and told(shown)
+    shown.start_tour()
+    assert shown._update_card is None
+    shown._tour.dismiss()
+    assert told(shown) == "tabmancer 9.9.9 is out"
+    shown.open_update_card(("9.9.8", ("A line",)))
+    shown.start_tour()
+    assert shown._update_card is None
+    shown._tour.dismiss()
+    assert told(shown) == "New in 9.9.8"
+    shown._update_card.press("Got it")
+    assert shown._update_card is None and shown.new_here is None
+    until(qapp, shown.asking_the_day)
+
+
+def test_an_update_under_way_does_not_wait_for_the_tour(qapp, window, unasked, monkeypatch):
+    shown, placed = window(), []
+    until(qapp, lambda: shown._tour is not None)
+    shown.show_update("9.9.9", "the command", defer_while_loading=True)
+    begun = []
+    monkeypatch.setattr(main.updating.Updater, "start", lambda self: begun.append(self.progress.version))
+    monkeypatch.setattr(main.updates, "upgrade_argv", lambda: ["uv"])
+    shown.update_now()  # the desktop's note was clicked
+    assert begun == ["9.9.9"] and shown._update_card is not None and shown._tour is not None and not shown.update_wanted
+    monkeypatch.setattr(shown, "put_update_in_place", lambda: placed.append(1))
+    under_way = main.updating.Progress("preparing", "9.9.9")
+    shown.updater.progress = under_way
+    shown.update_told(under_way)
+    shown.start_tour()
+    assert shown._update_card is not None and shown._update_card.now.stage == "preparing"  # what is under way stays in sight
+    shown.update_told(main.updating.Progress("ready", "9.9.9"))
+    assert placed == [1]
