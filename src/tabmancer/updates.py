@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
 
-from . import __version__
+from . import __version__, winsetup
 from .config import merge_json, read_json, write_json
 
 PYPI = "https://pypi.org/pypi/tabmancer/json"
@@ -141,12 +141,24 @@ def uv_pip() -> str:
     return f'uv pip install --python "{sys.prefix}"'
 
 
+def uv() -> str | None:
+    """The uv that has this tabmancer: the Windows setup's own, else yours. None without one."""
+    own = winsetup.home()
+    return str(own / "uv.exe") if own else "uv" if shutil.which("uv") else None
+
+
+def uv_env() -> dict[str, str]:
+    """The environment uv runs in: this one, kept inside the setup's folder where the setup made one."""
+    own = winsetup.home()
+    return {**os.environ, **(winsetup.env(own) if own else {})}
+
+
 def upgrade_argv() -> list[str] | None:
     """Strict, shell-free argv for an explicit user-confirmed upgrade; None for editable and uvx installs, and for a
     uv venv, which has no pip."""
     cmd = upgrade_command()
     if cmd == "uv tool upgrade tabmancer":
-        return ["uv", "tool", "upgrade", "tabmancer"]
+        return [uv() or "uv", "tool", "upgrade", "tabmancer"]
     if cmd == "pipx upgrade tabmancer":
         return ["pipx", "upgrade", "tabmancer"]
     if cmd == "pip install --upgrade tabmancer":
@@ -267,9 +279,11 @@ def last_line(text: str) -> str:
 
 def by_hand() -> str:
     """The command that sets tabmancer right whatever its state, the extras there kept: upgrade_command's does nothing
-    after an upgrade cut short, nor for one fixed version."""
+    after an upgrade cut short, nor for one fixed version. From the Windows setup: where that is, to be run again."""
     from . import extras
 
+    if winsetup.home():
+        return winsetup.SETUP_URL
     command = upgrade_command() or ""
     named = extras.requirement()
     if not command.startswith(("uv tool", "pipx")):
@@ -291,7 +305,7 @@ def upgrade(version: str) -> Upgraded:
     said = ""
     try:
         done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                              timeout=UPGRADE_SECONDS, check=False, stdin=subprocess.DEVNULL,
+                              timeout=UPGRADE_SECONDS, check=False, stdin=subprocess.DEVNULL, env=uv_env(),
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if done.returncode:
             said = last_line(done.stderr) or last_line(done.stdout) or f"exit code {done.returncode}"

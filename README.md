@@ -35,7 +35,13 @@ uvx --from "tabmancer[desktop]" tabmancer --demo    # made-up sessions: nothing 
 uvx --from "tabmancer[terminal]" tabmancer --demo   # the same, in the terminal
 ```
 
-Every key works in the demo, but nothing opens and no model is asked. Then install it:
+Every key works in the demo, but nothing opens and no model is asked. Then install it.
+
+**Windows:** get [tabmancer-setup.exe](https://github.com/SinanTufekci/tabmancer/releases/latest/download/tabmancer-setup.exe)
+and open it: no terminal, no Python and no administrator needed. It is not signed yet, so Windows may say
+"unknown publisher": More info, then Run anyway ([what it does](docs/setup.md#the-windows-setup)).
+
+**From a terminal,** on any system:
 
 ```sh
 uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
@@ -53,9 +59,9 @@ how to add one.
 Coming from 0.1.x, where the terminal dashboard came by itself:
 `uv tool install "tabmancer[desktop,terminal]"` brings it back; later upgrades keep the extras.
 
-It needs Python 3.10+ and Claude Code's `claude` on your PATH. Upgrade it with
-`uv tool upgrade tabmancer` (or `pipx upgrade tabmancer`): the dashboard says when a newer
-version is out ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
+It needs Claude Code's `claude` on your PATH, and Python 3.10+ (the Windows setup brings its own). When a
+newer version is out the window says so, and **Update** does the rest; from a terminal it is
+`uv tool upgrade tabmancer` or `pipx upgrade tabmancer` ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
 one you pick; in the window `Ctrl+K` runs any of them by a few words. The window's key bar shows
 the common ones and the Preview panel's buttons what they do on the session you picked (in the
 terminal dashboard, the footer, on the row you are on).
