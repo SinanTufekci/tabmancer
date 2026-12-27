@@ -236,3 +236,16 @@ def test_every_strength_has_its_own_light_and_the_evening_comes_back():
     lights = [card._light(card.stops[3 + k]) for k in range(len(card.strengths))]
     assert len(set(lights)) == 4 and cards.EVENING not in lights
     assert card._light(card.scene_at) == cards.EVENING and card._light(card.stops[-1]).wall == cards.EVENING.wall
+
+
+@pytest.mark.parametrize("name", ["week", "huge"])
+def test_the_album_is_drawn_ahead_while_the_camera_rests(name):
+    show = Card(demo.STORIES[name]())
+    at, made = show.out_at, []
+    while at < show.end_at:
+        before = len(show._small)
+        drawn(lambda p, at=at: show.paint(p, at, at), scale=0.25)
+        made.append((at, len(show._small) - before))
+        at += 1 / 30
+    assert all(n == 0 for t, n in made if t < show.out_at + 0.8)  # it is on its way out of the picture
+    assert max(n for _, n in made) == 1 and sum(n for _, n in made) == len(show.weeks) - 1

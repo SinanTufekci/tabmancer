@@ -552,7 +552,7 @@ class Card:
     def paint(self, p: QPainter, at: float, now: float) -> None:
         at = max(0.0, min(at, self.stops[-1]))
         p.setPen(Qt.PenStyle.NoPen)
-        if at > self.out_at and not self.month:
+        if at > self.out_at + 0.85 and not self.month and int(now * 30) % 3 == 0:  # the camera rests: until then a frame has enough to do
             self._get_ready(p)
         with held(p):
             near, x, y = self._view(at)
@@ -913,7 +913,7 @@ class Card:
         say(p, x, 91, f"Your {nth(same)} {name}.", 28, ROSE)
 
     def _get_ready(self, p: QPainter) -> None:
-        """One card of the album a frame, so that they are all there when it comes up."""
+        """One card of the album now and then, so that they are all there when it comes up."""
         size = self._size(p, CELL_W)
         if one := next((one for one in self.weeks[:-1] if (one.number, size) not in self._small), None):
             self._image(one, size)
