@@ -14,7 +14,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
+from .. import messagekind
 from ..store import DashSnapshot
+from .pixelflow import weighs
 from .teamgraph import YOU, node_of
 
 if TYPE_CHECKING:
@@ -45,6 +47,17 @@ class Wire(NamedTuple):
     count: int
     at: float = 0.0
     last: str = ""
+
+
+class Spoken(NamedTuple):
+    """A message new since the last look: the dots it goes between, what it is, and how long (pixelflow)."""
+
+    a: str
+    b: str
+    kind: str = "plain"
+    weight: float = 0.35
+    many: int = 1  # to how many it is said at once, and which of them this is
+    nth: int = 0
 
 
 class Names:
@@ -151,10 +164,14 @@ class Messages:
         self.in_team: dict[str, dict[str, str]] = {}  # each team's members' sessions at the last look
         self.looked: dict[str, tuple] = {}  # each team's list at the last look, in short: the same, nothing new
         self.seen_lone: dict[str, str] = {}
+        self.talks = messagekind.Talks()
 
     def new(self, snap: DashSnapshot, members: list[Member], now: float | None = None) -> list[tuple[str, str]]:
+        return [(said.a, said.b) for said in self.said(snap, members, now)]
+
+    def said(self, snap: DashSnapshot, members: list[Member], now: float | None = None) -> list[Spoken]:
         names, now = Names(snap, members), time.time() if now is None else now
-        out: list[tuple[str, str]] = []
+        out: list[Spoken] = []
         # The teams known first: a message of theirs is not lost to the first look at the other team it is in.
         for team, own, said in sorted(all_said(snap), key=lambda told: told[0] not in self.seen):
             short = (len(said), said[-1].at, said[-1].sender, said[-1].receiver, said[-1].text) if said else (0,)
@@ -190,14 +207,25 @@ class Messages:
                 told.ever, told.newest = told.ever + 1, max(told.newest, at)
                 if first or (now - at > JUST_SAID and
                              any(name.removeprefix(f"{team}-") in other for name in (m.sender, m.receiver))):
+                    if now - at < messagekind.WHILE:  # a question what is new may answer
+                        self.meant(names, team, m)
                     continue
                 if not self.known(names, team, m, told.ever):
-                    out.extend(self.ends(names, team, m))
+                    out.extend(self.meant(names, team, m))
         for gone in set(self.seen) - set(snap.team_states) - {LONE}:
             del self.seen[gone]
             self.looked.pop(gone, None)
             self.in_team.pop(gone, None)
         return out + self.prompts(snap, members)
+
+    def meant(self, names: Names, team: str, m: Message) -> list[Spoken]:
+        """What a message is, to each it goes to."""
+        ends, to_all = self.ends(names, team, m), m.receiver in EVERYONE
+        if not ends:
+            return []
+        what = self.talks.hear(ends[0][0], f"{team}/*" if to_all else ends[0][1], m.at.timestamp(), m.text, m.summary, to_all=to_all)
+        weight = weighs(len(m.text), what.kind)
+        return [Spoken(a, b, what.kind, weight, len(ends), nth) for nth, (a, b) in enumerate(ends)]
 
     def known(self, names: Names, team: str, m: Message, times: int) -> bool:
         """Whether another team's list told of this message: the same words between the same two that often. Who is
@@ -222,7 +250,7 @@ class Messages:
             to = [names.key(team, m.receiver)]
         return [(a, b) for b in to if b is not None and b != a]
 
-    def prompts(self, snap: DashSnapshot, members: list[Member]) -> list[tuple[str, str]]:
+    def prompts(self, snap: DashSnapshot, members: list[Member]) -> list[Spoken]:
         """Your new prompts to the open sessions no team's list tells of."""
         out = []
         sessions = getattr(snap, "sessions", None) or {}
@@ -237,7 +265,7 @@ class Messages:
             before = self.seen_lone.get(m.session)
             self.seen_lone[m.session] = prompt
             if before is not None and prompt and prompt != before:
-                out.append((YOU, m.key))
+                out.append(Spoken(YOU, m.key, "own", weighs(len(prompt))))
         for gone in set(self.seen_lone) - told:
             del self.seen_lone[gone]
         return out

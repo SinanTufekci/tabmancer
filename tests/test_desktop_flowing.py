@@ -1,0 +1,229 @@
+"""The space's messages as bodies of squares (flowing), behind TABMANCER_FLOW=1: whose turn it is, how they go along
+with the map, and what is left as it was without the switch."""
+
+import importlib
+import math
+import os
+from itertools import pairwise
+
+import pytest
+
+if os.environ.get("TABMANCER_NEEDS_QT"):
+    importlib.import_module("PySide6")
+else:
+    pytest.importorskip("PySide6", reason="the desktop extra is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from tabmancer.desktop import flowing, look, pixelflow
+from tabmancer.desktop import graphspace as G
+from tabmancer.desktop.spacemessages import Spoken
+
+look.fonts_for_offscreen()
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication(["tabmancer-tests"])
+
+
+class Clock:
+    at = 100.0
+
+    def __call__(self) -> float:
+        return self.at
+
+
+def made(monkeypatch, on: bool = True):
+    monkeypatch.setenv("TABMANCER_FLOW", "1" if on else "")
+    clock = Clock()
+    space = G.GraphSpace(clock)
+    space.resize(900, 560)
+    space.show()
+    space.set_members([
+        G.Member("shop", "lead", True, "idle", session="s1"), G.Member("shop", "api", session="s2"),
+        G.Member("shop", "ui", session="s3"), G.Member("blog", "lead", True, "idle", session="b1"),
+        G.Member("", "tidy the notes", session="n1", project="notes")])
+    space.clock = clock
+    fly(space, 60, till_still=True)
+    return space
+
+
+@pytest.fixture
+def space(qapp, monkeypatch):
+    space = made(monkeypatch)
+    yield space
+    space.close()
+    space.deleteLater()
+
+
+def fly(space, seconds: float, till_still: bool = False) -> None:
+    end = space.clock.at + seconds
+    while space.clock.at < end and not (till_still and not space.frames.isActive()):
+        space.clock.at += 0.016
+        space.on_frame()
+
+
+def head(space, key):
+    n = space.space.nodes[key]
+    at = space.to_screen(n.x, n.y)
+    return at.x(), at.y()
+
+
+def test_without_the_switch_all_is_as_it_was(qapp, monkeypatch):
+    space = made(monkeypatch, on=False)
+    space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api", "done"))
+    assert space.flows is None and len(space.flights) == 1
+    assert space.shoot_to_session("s2") and len(space.user_shots) == 1
+    space.close()
+    space.deleteLater()
+
+
+@pytest.mark.parametrize("a, b", [("shop/lead", "shop/api"), ("shop/api", "blog/lead"), ("/n1", "shop/ui"), (G.YOU, "shop/ui")])
+def test_a_message_goes_from_the_one_head_into_the_other_and_is_gone(space, a, b):
+    space.send(a, b, Spoken(a, b, "question"))
+    (going,) = space.flows.going
+    assert not space.flights and not space.user_shots and not space.space_rings
+    assert (going.kind == "own") == (a == G.YOU)
+    fly(space, 0.6)
+    assert math.dist(going.nose, head(space, a)) < 90 and space.frames.isActive()
+    noses = []
+    while space.flows.going:
+        assert not space.grab().isNull()
+        fly(space, 0.03)
+        noses += [going.nose] if going.nose else []
+        assert space.clock.at < 200
+    assert math.dist(noses[-1], head(space, b)) < 12
+    fly(space, 20, till_still=True)
+    assert not space.flying(space.clock.at)
+
+
+def test_what_is_drawn_anew_holds_the_squares_that_are_drawn(space):
+    space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api", "report", 1.0))
+    seen = 0
+    while space.flows.going:
+        fly(space, 0.05)
+        rects = space.flight_rects()
+        for frame in (g.frame for g in space.flows.going):
+            for q in (*frame.under, *frame.over):
+                assert any(r.contains(round(q.x), round(q.y)) for r in rects)
+                seen += 1
+    assert seen > 1000
+
+
+def test_the_same_two_speak_one_after_the_other_and_a_flood_stays_out(space):
+    for _ in range(5):
+        space.send("shop/lead", "shop/api", Spoken("shop/lead", "shop/api"))
+    starts = [g.start for g in space.flows.going]
+    assert len(starts) == flowing.SAME_WAY
+    assert all(b - a > pixelflow.passes("plain", 0.35) for a, b in pairwise(starts))
+
+
+def test_to_all_leaves_as_one_and_others_a_moment_apart(space):
+    to = ["shop/api", "shop/ui", "blog/lead"]
+    for nth, b in enumerate(to):
+        space.send("shop/lead", b, Spoken("shop/lead", b, "all", 0.5, len(to), nth))
+    assert len({(g.start, g.seed) for g in space.flows.going}) == 1
+    space.flows.clear()
+    space.send("shop/lead", "shop/api")
+    space.send("shop/ui", "blog/lead")
+    a, b = space.flows.going
+    assert b.start - a.start == pytest.approx(flowing.APART) and a.seed != b.seed
+
+
+def test_many_at_once_are_made_a_few_in_a_frame_before_any_leaves(space):
+    keys = [k for k in space.space.nodes if k != G.YOU]
+    for a, b in [(a, b) for a in keys for b in keys if a != b][:11]:
+        space.send(a, b, Spoken(a, b, "answer"))
+    going, before = list(space.flows.going), 0
+    assert len(going) == 11
+    while any(g.flow is None for g in going):
+        fly(space, 0.016)
+        ready = sum(g.flow is not None for g in going)
+        assert ready - before <= flowing.MADE
+        before = ready
+    breath = pixelflow.KINDS["answer"].breath
+    assert space.clock.at < going[-1].start + breath
+
+
+def test_it_goes_along_with_the_map_and_a_dragged_head(space):
+    space.send("shop/lead", "shop/api")
+    fly(space, 1.2)
+    (going,) = space.flows.going
+    flow, was = going.flow, going.nose
+    space.cam.x += 40 / space.cam.s
+    space.flows.step(space.clock.at)
+    assert going.flow is flow
+    assert (going.nose[0] - was[0], going.nose[1] - was[1]) == (pytest.approx(-40, abs=0.01), pytest.approx(0, abs=0.01))
+    n, before = space.space.nodes["shop/api"], going.frame.boxes[0]
+    n.x += 60
+    space.flows.step(space.clock.at)
+    assert going.flow is flow and going.frame.boxes[0][2] > before[2]
+
+
+def test_a_head_that_goes_takes_its_messages_with_it(space):
+    space.send("shop/lead", "shop/api")
+    space.send("shop/lead", "shop/ui")
+    fly(space, 0.5)
+    space.space.nodes["shop/ui"].gone = space.clock.at
+    fly(space, 0.02)
+    assert [g.b for g in space.flows.going] == ["shop/api"]
+
+
+def test_with_motion_reduced_one_still_body_and_no_frames(space):
+    space.mode = "calm"
+    space.send("shop/lead", "blog/lead")
+    (going,) = space.flows.going
+    assert not space.lively() and going.flow.still
+    space.grab()
+    first = [*going.frame.under, *going.frame.over]
+    space.clock.at += 1.0
+    space.grab()
+    assert first and first == [*going.frame.under, *going.frame.over]
+    assert not space.flows.busy()
+    space.clock.at += 1.0
+    space.grab()
+    assert not going.frame.under and not going.frame.over
+    space.send("shop/lead", "shop/api")  # and it is let go with the next one
+    assert [g.b for g in space.flows.going] == ["shop/api"]
+    for _ in range(flowing.AT_ONCE + 5):  # however many come, the newest is seen, and at once
+        space.clock.at += 0.1
+        space.send("shop/lead", "shop/api")
+        assert [g.start for g in space.flows.going] == [space.clock.at]
+
+
+def test_a_head_hears_of_what_it_speaks_and_gets(space):
+    space.send("shop/lead", "shop/api")
+    fly(space, 1.0)
+    (spoken,), (heard,) = (list(space.flows.news(k, space.clock.at)) for k in ("shop/lead", "shop/api"))
+    assert spoken.speaks and not heard.speaks and spoken.share > heard.share
+    assert not list(space.flows.news("shop/ui", space.clock.at))
+
+
+def test_the_still_picture_is_kept_and_only_the_messages_ground_is_drawn(space):
+    space.tie("shop/api", "shop/ui", "bus", 1.0)
+    space.grab()
+    space.send("shop/api", "shop/ui")
+    fly(space, 0.8)
+    space.grab()
+    was, asked = space.cache, []
+    space.update = lambda *rect: asked.append(rect)
+    fly(space, 0.1)
+    del space.update
+    assert space.cache is was and asked and all(len(r) == 1 and r[0].width() < space.width() / 2 for r in asked)
+
+
+def test_yours_flies_once_though_its_session_tells_of_it_too(space):
+    assert space.shoot_to_session("s2")
+    space.send(G.YOU, "shop/api", Spoken(G.YOU, "shop/api", "own"))
+    assert [(g.a, g.b, g.kind) for g in space.flows.going] == [(G.YOU, "shop/api", "own")]
+
+
+def test_yours_comes_from_the_foot_where_there_is_no_dot_for_you(space):
+    space.space.nodes.pop(G.YOU, None)
+    assert space.shoot_to_session("s2")
+    fly(space, 0.45)
+    (going,) = space.flows.going
+    x, y = going.nose
+    assert abs(x - space.width() / 2) < 60 and y > space.view_height() / 2

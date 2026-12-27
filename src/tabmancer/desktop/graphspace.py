@@ -2970,7 +2970,7 @@ class GraphSpace(Flights, QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        has_flights = bool(self.flights or self.smoke)
+        has_flights = bool(self.flights or self.smoke or (self.flows is not None and self.flows.going))
         if self.full:  # reshaping: all of it, each frame
             self.draw_under(p, now)
             self.draw_auras(p, now)
@@ -3980,9 +3980,9 @@ class TeamsSpace(QWidget):
                                rosters_of(snap))
         self.space.set_mail(waiting_mail(snap, members))
         sessions = {n.key: n.session for n in self.space.space.alive()}
-        for a, b in self.messages.new(snap, members):
-            self.space.send(a, b)
-            self.told.emit(sessions.get(a, ""), sessions.get(b, ""))
+        for said in self.messages.said(snap, members):
+            self.space.send(said.a, said.b, said)
+            self.told.emit(sessions.get(said.a, ""), sessions.get(said.b, ""))
         for said in self.answers.new(snap, members):
             self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)

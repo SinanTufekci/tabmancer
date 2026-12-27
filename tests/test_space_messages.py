@@ -240,3 +240,16 @@ def test_mail_an_earlier_session_had_does_not_wait_but_a_resumed_ones_and_the_bu
     assert waiting(lead, [typed(40, "go on from the note")], "a2") == {}  # after a handover or /clear
     teambus.send("shop", "lead", "api", "two")
     assert waiting(lead, [typed(61, "go on from the note")], "a3") == {"shop/api": 1}
+
+
+def test_each_new_message_says_what_it_is_and_how_long():
+    now = (T0 + timedelta(minutes=9)).timestamp()
+    seen, asked = SM.Messages(), msg("lead", "api", "Which port is free?")
+    assert seen.said(*world(shop=[asked]), now) == []  # said before the first look
+    told = [asked, msg("api", "lead", "8080, since this morning.", 1), msg("api", "lead", "All fixed and green.", 2), msg("lead", "all", "x " * 2000, 3)]
+    out = seen.said(*world(shop=told), now)
+    assert [(s.a, s.b, s.kind) for s in out] == [("shop/api", "shop/lead", "answer"), ("shop/api", "shop/lead", "done"), ("shop/lead", "shop/api", "all")]
+    assert out[0].weight == 0 and out[2].weight == 1 and (out[2].many, out[2].nth) == (1, 0)
+    seen.said(*world(shop=told, prompts={"blog-post-id": "go"}), now)
+    (mine,) = seen.said(*world(shop=told, prompts={"blog-post-id": "go on"}), now)
+    assert (mine.a, mine.b, mine.kind) == (SM.YOU, "blog/post", "own")

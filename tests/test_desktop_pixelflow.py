@@ -68,16 +68,13 @@ def test_a_moment_is_the_same_whenever_it_is_asked_for():
     assert f.frame(6.7) is f.frame(6.7)  # and is worked out once
 
 
-def test_the_box_holds_every_square():
+def test_the_boxes_hold_every_square():
     for f in every():
         for t in moments(f, 0.1):
             frame = f.frame(t)
-            if frame.box is None:
-                assert not squares(frame)
-                continue
-            left, top, right, bottom = frame.box
             for x, y, side, _ in squares(frame):
-                assert left < x - side / 2 and x + side / 2 < right and top < y - side / 2 and y + side / 2 < bottom
+                assert any(left < x - side / 2 and x + side / 2 < right and top < y - side / 2 and y + side / 2 < bottom
+                           for left, top, right, bottom in frame.boxes)
 
 
 def test_it_comes_into_the_listeners_colour_and_yours_stays_cream():
@@ -85,7 +82,7 @@ def test_it_comes_into_the_listeners_colour_and_yours_stays_cream():
         c = QColor(colour)
         return abs(ink.hslHueF() - c.hslHueF()) < 0.06
 
-    f = flow(letters=20)
+    f = flow(weight=0.05)
     first, last = f.frame(0.8), f.frame(f.end - 0.45)
     assert all(near(q.ink, ONE) for q in squares(first)) and all(near(q.ink, TWO) for q in squares(last))
     mine = flow(own=True)
@@ -95,8 +92,8 @@ def test_it_comes_into_the_listeners_colour_and_yours_stays_cream():
 
 
 def test_long_words_are_a_longer_body_and_a_report_has_several():
-    assert flow(letters=200).bodies[0].lasts > flow(letters=5).bodies[0].lasts
-    assert [len(flow("report", letters=n).bodies) for n in (10, 80, 400)] == [3, 4, 5]
+    assert flow(weight=1).bodies[0].lasts > flow(weight=0).bodies[0].lasts
+    assert [len(flow("report", weight=w).bodies) for w in (0, 0.5, 1)] == [3, 4, 5]
 
 
 def test_what_goes_round_a_head_leaves_its_eyes_free():
@@ -136,7 +133,7 @@ def test_it_goes_along_with_the_map_and_with_a_dragged_head():
     at = squares(f.frame(t))
     aside = squares(f.frame(t, (1.0, 30.0, -12.0)))
     assert [(round(b.x - a.x, 6), round(b.y - a.y, 6)) for a, b in zip(at, aside)] == [(30, -12)] * len(at)
-    larger = f.frame(t, (2.0, 0.0, 0.0)).box
+    larger = f.frame(t, (2.0, 0.0, 0.0)).boxes[0]
     assert larger[0] < 2 * nose[0] < larger[2] and larger[1] < 2 * nose[1] < larger[3]
     end = f.start + f.bodies[0].end - 0.4  # by its end it is all with the head it goes to
     x = [sum(q.x for q in s) / len(s) for s in (squares(f.frame(end)), squares(f.frame(end, pull=((0, 0), (50, 0)))))]

@@ -35,7 +35,8 @@ BROAD, BROAD_OWN = 7.0, 8.0  # pixels: half of a body where it is fullest
 CREAM = "#efe6d3"
 TONES = (0.58, 0.26, -0.02, -0.44)  # lit rim, light, plain, shade: over 0 to white, under 0 to the ground
 HUES = 24  # steps from the one's colour to the other's
-WORDS = 14, 130  # letters: a message this short is a short body, and so many more make a long one
+LETTERS = 60, 2400  # a message this short is a short body, and one this long the longest
+REPORT = 300, 1200  # words: the same of a report
 STILL = 1.6  # seconds a still body stands
 
 
@@ -357,37 +358,63 @@ class Square(NamedTuple):
 class Frame(NamedTuple):
     under: list[Square]  # drawn under the heads
     over: list[Square]  # and over them; never over names
-    box: tuple[float, float, float, float] | None  # left, top, right, bottom of it all
+    boxes: list[tuple[float, float, float, float]]  # left, top, right, bottom of each body
 
 
-NOTHING = Frame([], [], None)
+NOTHING = Frame([], [], [])
 AS_IT_WAS = (1.0, 0.0, 0.0)  # a view: how much larger, and how far aside
+
+
+NEXT = 0.38  # seconds between two bodies of a train
+
+
+def cars(weight: float) -> int:
+    return 5 if weight > 0.75 else 4 if weight > 0.4 else 3
+
+
+def weighs(letters: int, kind: str = "") -> float:
+    """How long its words are, 0 to 1: twice as many are always the same step."""
+    if kind == "report":
+        return clamp((letters / 6 - REPORT[0]) / (REPORT[1] - REPORT[0]))
+    return clamp(math.log(max(1, letters) / LETTERS[0]) / math.log(LETTERS[1] / LETTERS[0]))
+
+
+def passes(kind: str, weight: float) -> float:
+    """Seconds from the first of it out of its speaker to the last."""
+    how = KINDS.get(kind, KINDS["plain"])
+    return mix(*how.lasts, weight) + (NEXT * (cars(weight) - 1) if how.train else 0.0)
+
+
+def _box(squares: Sequence[Square]) -> list[tuple[float, float, float, float]]:
+    if not squares:
+        return []
+    xs, ys = [q[0] for q in squares], [q[1] for q in squares]
+    return [(min(xs) - CELL, min(ys) - CELL, max(xs) + CELL, max(ys) + CELL)]
 
 
 class Flow:
     """One message on its way. All places are the screen's as it was when this was made."""
 
     def __init__(self, kind: str, way: Sequence[Spot], rims: tuple[float, float], colours: tuple[str, str], start: float, *,
-                 letters: int = 60, own: bool = False, many: int = 1, seed: float = 0.5, still: bool = False) -> None:
-        """way: from the one's middle to the other's; rims: their heads' radii; colours: theirs; many: to how many this is
-        said at once, each with its own Flow and the same start and seed."""
+                 weight: float = 0.35, own: bool = False, many: int = 1, seed: float = 0.5, still: bool = False) -> None:
+        """way: from the one's middle to the other's; rims: their heads' radii; colours: theirs; weight: 0 short words to 1
+        long ones (weighs); many: to how many this is said at once, each with its own Flow and the same start and seed."""
         self.kind = "own" if own else kind if kind in KINDS else "plain"
         self.how = KINDS["plain" if still else self.kind]
         self.start, self.own, self.many, self.seed, self.still = start, own, many, seed, still
-        self.weight = clamp((letters - WORDS[0]) / WORDS[1])
+        self.weight = clamp(weight)
         self.line = Line(way)
         self.rims = rims
         self.inks = _inks(CREAM, CREAM) if own else _inks(*colours)
         self.bodies: list[Body] = []
         path = self._path()
         if self.how.train and not still:
-            count = 5 if self.weight > 0.75 else 4 if self.weight > 0.4 else 3
-            each = [(0.38 * i, 0.6) for i in range(count)]
+            each = [(NEXT * i, 0.6) for i in range(cars(self.weight))]
         else:
             each = [(0.0, max(1.0, 1.5 / math.sqrt(many)) if self.kind == "all" else 1.0)]
-        for i, (after, weight) in enumerate(each):
+        for i, (after, part) in enumerate(each):
             lasts, out = mix(*self.how.lasts, self.weight), self.how.breath + after
-            self.bodies.append(Body(i, out, lasts, weight, path, out + path.seconds + lasts))
+            self.bodies.append(Body(i, out, lasts, part, path, out + path.seconds + lasts))
         self.end = start + (STILL if still else self.bodies[-1].end)
         self._last: tuple[object, Frame] = (None, NOTHING)
 
@@ -456,14 +483,14 @@ class Flow:
 
     # --- what the heads want to know ---
 
-    def nose(self, now: float) -> Spot | None:
+    def nose(self, now: float, view: tuple[float, float, float] = AS_IT_WAS) -> Spot | None:
         """Where the first body's nose is, for the eyes that follow it; None before it leaves and once it is in."""
         b = self.bodies[0]
         t = now - self.start - b.out
         if self.still or not 0.0 <= t <= b.path.seconds:
             return None
         x, y = b.path.rows[int(t * HZ)][:2]
-        return x, y
+        return x * view[0] + view[1], y * view[0] + view[2]
 
     def told(self, now: float) -> float:
         """How much of it has left the speaker: 0 to 1."""
@@ -489,21 +516,21 @@ class Flow:
             return self._last[1]
         under: list[Square] = []
         over: list[Square] = []
+        boxes: list[tuple[float, float, float, float]] = []
         t = now - self.start
         if self.still:
             if 0.0 <= t < STILL:
                 b = self.bodies[0]  # as it is with its middle half way
                 half = b.path.out + (b.path.seconds - b.path.out - b.path.into) / 2
                 self._squares(b, b.out + half + b.lasts / 2, view, pull, under, over)
+                boxes = _box([*under, *over])
         else:
             for b in self.bodies:
                 if b.out < t < b.end:
+                    m, n = len(under), len(over)
                     self._squares(b, t, view, pull, under, over)
-        box = None
-        if under or over:
-            xs, ys = [q[0] for q in under] + [q[0] for q in over], [q[1] for q in under] + [q[1] for q in over]
-            box = min(xs) - CELL, min(ys) - CELL, max(xs) + CELL, max(ys) + CELL
-        self._last = key, Frame(under, over, box)
+                    boxes += _box(under[m:] + over[n:])
+        self._last = key, Frame(under, over, boxes)
         return self._last[1]
 
     def _squares(self, b: Body, now: float, view: tuple[float, float, float], pull: tuple[Spot, Spot],
@@ -595,11 +622,15 @@ class Flow:
             h = draws.get(key)
             if h is None:
                 h = draws[key] = chance(g * 7919 + j * 104729 + b.n * 31)
-            size = (deep if deep < 1 else 1.0) * smooth((here - h * 0.8) * 5)
+            size = deep if deep < 1 else 1.0
+            built = (here - h * 0.8) * 5
+            if built < 1:
+                size *= smooth(built)
             if size < 0.2:
                 continue
             py = oy + j * CELL
-            up = clamp((y - py) / w, -1.0, 1.0)
+            up = (y - py) / w
+            up = 1.0 if up > 1 else max(up, -1.0)
             lit, edge = up * 0.75 + band, deep < 1.4
             tone = 0 if edge and up > 0.35 else 1 if lit > 0.32 else 2 if lit > -0.42 and not (edge and up < -0.3) else 3
             (over if before_it else under).append(Square(ox + g * CELL, py, SIDE * (0.35 + 0.65 * size), inks[light, tone]))
@@ -631,7 +662,7 @@ class Flow:
                 (over if path.over[k] else under).append(Square(x, y, SIDE * min(1.1, size), ink))
 
 
-LAID = 0.9  # of a square: how far apart a body is laid down over the raster
+LAID = 1.3  # of a square: how far apart a body is laid down over the raster
 LEAST = 14  # and at so many places at least, as it stands
 
 # a body's outline from nose to tail, in hundredths

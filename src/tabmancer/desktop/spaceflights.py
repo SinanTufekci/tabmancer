@@ -41,9 +41,9 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 
-from . import faces, jobgear, look, poses, spacepixels
+from . import faces, flowing, jobgear, look, pixelflow, poses, spacepixels
 from .paint import clamp, ease_out, mixed, tinted
-from .spacemessages import pair
+from .spacemessages import Spoken, pair
 from .teamgraph import (
     GLOW_SECONDS,
     LIT_SECONDS,
@@ -402,8 +402,11 @@ class Flights:
     # you), its sender's dot, whom it is for in words, and where it and its receiver are on the screen (None: not seen).
     on_mail: Callable[[str, str, str, Callable[[], QPoint | None], Callable[[], QPoint | None]], None] | None = None
 
+    flows: flowing.Flows | None = None  # messages as bodies of squares, in place of the comets and of your pictures
+
     def clear_flights(self) -> None:
         """Nothing in the air: at the start, and when the motion setting goes to calm or none."""
+        self.flows = flowing.Flows(self) if flowing.wanted() else None  # type: ignore[arg-type]
         self.flights: list[Flight] = []
         self.user_shots: list[UserShot] = []  # yours, on their way or being taken in
         self.answered: dict[str, Answered] = {}  # the questions you answered whose bubbles still stand
@@ -416,8 +419,8 @@ class Flights:
         self.space_rings: list[SpaceRing] = []  # lifecycle halo rings (spawn, leave, needs ping, team join)
         self._last_flight_rects: list[QRect] = []  # previous frame's dirty rects to avoid particle smears
 
-    def send(self, a: str, b: str) -> None:
-        """A message from a to b, seen on its way; one from YOU is your shot."""
+    def send(self, a: str, b: str, said: Spoken | None = None) -> None:
+        """A message from a to b, seen on its way; one from YOU is your shot. said: what it is."""
         nodes, now = self.space.nodes, self.now()
         if a == b or b not in nodes or nodes[b].gone is not None or self.mode == "off":
             return
@@ -427,7 +430,7 @@ class Flights:
                 self._shots_owed[b] = owed[1:]
             if owed or now - self._last_user_shot.get(b, -math.inf) < 3.0:
                 return  # sent from here, flown then: this is its session telling of it
-            self._launch_user_shot(nodes[b], look.accent(), now)
+            self._launch_user_shot(nodes[b], look.accent(), now, said=said)
             return
         if a not in nodes or nodes[a].gone is not None:
             return
@@ -438,6 +441,9 @@ class Flights:
             link = self.space.links.get(pair(a, b))
         else:
             link = self.tie(a, b, "you" if YOU in (a, b) else "lead" if src.lead or dst.lead else "bus", 0.0)
+        if self.flows is not None:
+            self.flow(a, b, said, now)
+            return
         flying = [f for f in self.flights if not f.landed]
         if not self.lively() or (len(flying) >= IN_AIR and self.can_move()):
             if link is not None:
@@ -480,7 +486,16 @@ class Flights:
                                  width=1.1, alpha=140.0, key=a))
         self.wake(physics=False)
 
-    def tell_mail(self, a: str, b: str, flying: Flight | UserShot | None = None) -> None:
+    def flow(self, a: str, b: str, said: Spoken | None, now: float) -> None:
+        """A message as a body of squares: seen where the space is, else only told of."""
+        going = self.flows.send(a, b, said, now) if self.flows is not None and self.can_move() else None
+        if going is not None and not self.lively():
+            self.unlit.start(int(pixelflow.STILL * 1000) + 30)
+            self.redraw()
+        self.tell_mail(a, b, going)
+        self.wake(physics=False)
+
+    def tell_mail(self, a: str, b: str, flying: Flight | UserShot | flowing.Going | None = None) -> None:
         """A message leaving, for whoever listens (on_mail)."""
         nodes = self.space.nodes
         if self.on_mail is None or b not in nodes:
@@ -499,6 +514,8 @@ class Flights:
         def where() -> QPoint | None:
             if flying is None or flying.landed:
                 return None
+            if isinstance(flying, flowing.Going):
+                return self.mapToGlobal(QPointF(*flying.nose).toPoint()) if flying.nose and self.can_move() else None
             if isinstance(flying, Flight):
                 return on_screen(*on_way(flying.way, flying.head)[:2]) if len(flying.way) > 1 else there()
             made = self.squares_of(flying, self.now())
@@ -567,7 +584,8 @@ class Flights:
         self._launch_user_shot(target, colour or look.accent(), now)
         return True
 
-    def _launch_user_shot(self, target: Node, colour: str, now: float, kind: str = "") -> UserShot | None:
+    def _launch_user_shot(self, target: Node, colour: str, now: float, kind: str = "",
+                          said: Spoken | None = None) -> UserShot | None:
         """Yours to a dot (UserShot.kind): None when it is not seen on its way, and only its link lights (colour)."""
         you = self.space.nodes.get(YOU)
         if you is not None and you.gone is None:
@@ -576,6 +594,9 @@ class Flights:
         else:
             ox, oy = self.to_world(QPointF(self.width() / 2.0, max(24.0, self.view_height() - 28.0)))
             link = None
+        if self.flows is not None and not kind:
+            self.flow(YOU, target.key, said, now)
+            return None
         ours = [shot for shot in self.user_shots if shot.b == target.key]
         waiting = [shot for shot in ours if shot.start > now]
         if (not self.can_move() or len(waiting) >= YOURS_WAIT
@@ -882,6 +903,7 @@ class Flights:
         """A message on its way, yours too, a burst's sparks, a glowing link, or a ripple."""
         return (
             any(f.lands + self.flight_after(f) > now for f in self.flights)
+            or (self.flows is not None and self.flows.busy())
             or bool(self.user_shots)  # one frame more lets go those that were over while nobody looked
             or (self.lively() and bool(self.answered))
             or any(now - sp.born < sp.life for sp in self.smoke)
@@ -923,6 +945,8 @@ class Flights:
                 if shot.kind == "answer":
                     self.cache = None  # its bubble says the answer from here
         self.let_go(now)
+        if self.flows is not None:
+            self.flows.step(now)
         drag = math.exp(-dt * 2.1)
         for sp in self.smoke:
             sp.x += sp.vx * dt
@@ -1032,7 +1056,7 @@ class Flights:
                         pa, pb = self.to_screen(a.x, a.y), self.to_screen(b.x, b.y)
                         reach = 32.0 * s + 8.0
                         out.append(QRectF(pa, pb).normalized().adjusted(-reach, -reach, reach, reach).toAlignedRect())
-        return out
+        return out if self.flows is None else out + self.flows.rects()
 
     def draw_mail(self, p: QPainter) -> None:
         """Mail not read yet, in the world's coordinates: it stands still, so it is in the still picture."""
@@ -1094,6 +1118,8 @@ class Flights:
                 pen.setDashPattern([3.2, 3.8])
             p.setPen(pen)
             p.drawEllipse(spot, rad, rad)
+        if self.flows is not None:
+            self.flows.draw(p, now, over=False)
 
     def draw_flights(self, p: QPainter, now: float) -> None:
         self.world(p)
@@ -1140,6 +1166,8 @@ class Flights:
             rad = max(0.8, sp.r + sp.grow * age)
             spot = QPointF(sp.x, sp.y)
             _draw_star(p, spot, rad * 2.5, mixed(sp.colour, "#ffffff", 0.55).name(), 235 * vis, rot=age * 110.0)
+        if self.flows is not None:
+            self.flows.draw(p, now, over=True)
 
     def draw_yours(self, p: QPainter, now: float) -> None:
         """Your squares, over everything, in screen pixels."""
