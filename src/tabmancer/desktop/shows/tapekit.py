@@ -145,9 +145,19 @@ def hand(p: QPainter, x: float, y: float, text: str, s: float, c: Colour, u: flo
     return x + at[0] * s, y + at[1] * s
 
 
-def noted(p: QPainter, x: float, y: float, text: str, s: float, c: Colour, u: float = 1.0, most: float = 0.0) -> None:
-    """A name on the card: by hand, or in type where the hand cannot."""
-    if writable(text.upper()):
+def cut(text: str, wide: Callable[[str], float], most: float) -> str:
+    """As much of it as there is room for."""
+    if wide(text) <= most:
+        return text
+    return next((short for n in range(len(text) - 1, 0, -1) if wide(short := text[:n].rstrip(" -_.") + "..") <= most), text[:1])
+
+
+def noted(p: QPainter, x: float, y: float, text: str, s: float, c: Colour, u: float = 1.0, most: float = 0.0, least: float = 0.0) -> None:
+    """A name on the card: by hand, or in type where the hand cannot. It is written smaller down to `least`, then cut."""
+    by_hand = writable(text.upper())
+    if most and least:
+        text = cut(text, (lambda one: strokes(one.upper())[2] * least) if by_hand else (lambda one: said_wide(one, 7.4 * least)), most)
+    if by_hand:
         hand(p, x, y, text.upper(), s, c, u, most=most)
     elif u > 0:
         size = 7.4 * s

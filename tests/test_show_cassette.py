@@ -136,7 +136,7 @@ def test_names_are_only_there_when_they_are_wanted(monkeypatch):
     drawn(Cassette(hidden).post, POST, 0.3)
     drawn(Cassette(hidden).tall, TALL, 0.3)
     assert not seen
-    assert "LEAD + UI 38 MESSAGES" in says(open_) and "A1 API-SERVER + CLI-TOOL 1H 05M" in says(open_)
+    assert "LEAD + UI 38 MESSAGES" in says(open_) and "A1, A2 API-SERVER + CLI-TOOL 2H 05M" in says(open_)
     drawn(Cassette(open_).post, POST, 0.3)
     assert {"api-server", "lead"} <= set(seen)
 
@@ -169,7 +169,7 @@ def test_every_track_is_on_one_side_and_the_days_are_the_storys_own():
 
 
 def test_one_alone_sings_out_of_both_speakers():
-    song = next(song for song in Cassette(demo.week()).songs if song.words == "LONGEST TRACK")
+    song = next(song for song in Cassette(demo.week()).songs if song.words == "NON-STOP")
     assert len(song.who) == 2 and song.who[0] == song.who[1]
 
 
@@ -197,3 +197,35 @@ def test_the_pen_writes_from_the_first_stroke_to_the_last():
 def test_a_title_that_cannot_be_written_is_not_half_written():
     with pytest.raises(ValueError, match="no letters"):
         Cassette(replace(demo.week(), title="The 日本"))
+
+
+def test_red_on_the_card_is_the_longest_there_was():
+    cast = demo.huge().cast
+    last = replace(cast[-1], seconds=50 * 3600.0)
+    show = Cassette(replace(demo.huge(), cast=(*cast[:-1], last)))
+    assert len(cast) - 1 in show.sides[0] + show.sides[1] and all(len(side) <= 4 for side in show.sides)
+
+
+def test_one_who_never_paused_is_not_told_twice():
+    one = replace(demo.poor().cast[0], seconds=2400.0)
+    alone = replace(quiet(), cast=(one,), sessions=1, longest=2400.0, longest_by=0, at_once=1)
+    assert "side b" not in scenes(alone)
+    assert "NON-STOP 20 MIN" in says(replace(alone, longest=1200.0))
+
+
+def test_where_their_files_are_gone_the_days_are_the_tracks(monkeypatch):
+    seen = []
+    real = tapekit.hand
+    monkeypatch.setattr(tapekit, "hand", lambda p, x, y, text, *rest, **more: (seen.append(text), real(p, x, y, text, *rest, **more))[1])
+    gone = Cassette(replace(demo.week(), cast=(), crews=(), pair=None, longest_by=None))
+    assert covered(drawn(gone.post, POST, 0.4)) and gone.told == ("Fri to Mon", "Tue to Thu")
+    assert [one for one in seen if len(one) == 3] == ["FRI", "SAT", "SUN", "MON", "TUE", "WED", "THU"]
+
+
+def test_a_long_name_is_cut_before_it_is_too_small_to_read():
+    def wide(one: str) -> float:
+        return 10.0 * len(one)
+
+    assert tapekit.cut("short", wide, 60) == "short"
+    assert tapekit.cut("customer-portal-frontend", wide, 120) == "customer-p.."
+    assert tapekit.cut("customer-portal", wide, 110) == "customer.."

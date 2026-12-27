@@ -136,15 +136,19 @@ class Cassette:
 
     def _sides(self) -> tuple[tuple[tuple[int, ...], ...], tuple[str, ...]]:
         """The tracks of side A and of side B, in the cast, and which days each side is: the first half of the period and
-        the second. Where all of it was in one half, the tracks are only dealt out, and no days are said."""
+        the second. Where all of it was in one half, the tracks are only dealt out, and no days are said. Of too many
+        the longest are taken, so that the longest on the card is the longest there was."""
+        def longest(of, many: int) -> tuple[int, ...]:
+            return tuple(sorted(sorted(of, key=lambda k: -story.cast[k].seconds)[:many]))
+
         story, half = self.story, (len(self.story.steps) + 1) // 2
         early = [k for k, one in enumerate(story.cast) if sum(one.steps[:half]) >= sum(one.steps[half:]) and one.tokens]
         late = [k for k, one in enumerate(story.cast) if k not in early]
-        if early and late:
+        if early and late or not story.cast:
             names = [DAYS[step.first.weekday()][:3] for step in story.steps]
             told = ("Weeks 1, 2", "Weeks 3, 4") if self.month else (f"{names[0]} to {names[half - 1]}", f"{names[half]} to {names[-1]}")
-            return (tuple(early[:TRACKS]), tuple(late[:TRACKS])), told
-        whole = sorted(range(min(len(story.cast), 2 * TRACKS)), key=lambda k: story.cast[k].first)
+            return (longest(early, TRACKS), longest(late, TRACKS)), told
+        whole = sorted(longest(range(len(story.cast)), 2 * TRACKS), key=lambda k: story.cast[k].first)
         cut = max(1, (len(whole) + 1) // 2)
         return (tuple(whole[:cut]), tuple(whole[cut:])), ("", "")
 
@@ -154,11 +158,11 @@ class Cassette:
         return " + ".join(names) if names and all(names) and sum(map(len, names)) <= 40 else ""
 
     def _tracks(self, side: int, first: int, start: float) -> Song:
-        """Two tracks of a side, one to a speaker."""
+        """Two tracks of a side, one to a speaker, and how long they are together."""
         ones = self.sides[side][first:first + 2]
-        name, head = f"{'AB'[side]}{first + 1}", self.story.cast[ones[0]]
-        words = f"{name} {names}" if (names := self._named(ones)) else f"TRACK {name}"
-        return Song(start, words, length(head.seconds) if head.seconds >= 60 else "", (MINT, PINK)[side], self._in(ones))
+        name, long = ", ".join(f"{'AB'[side]}{first + 1 + k}" for k in range(len(ones))), sum(self.story.cast[k].seconds for k in ones)
+        words = f"{name} {names}" if (names := self._named(ones)) else f"TRACK{'S' * (len(ones) > 1)} {name}"
+        return Song(start, words, length(long) if long >= 60 else "", (MINT, PINK)[side], self._in(ones))
 
     def _in(self, ones: tuple[int, ...]) -> tuple[Who, ...]:
         """In the speakers: one alone sings in stereo."""
@@ -222,16 +226,18 @@ class Cassette:
         return tuple(scenes)
 
     def _hits(self) -> list[Song]:
-        """What side B plays: the two who talked most, or its own first two; then the longest of all."""
+        """What side B plays: the two who talked most, or its own first two; then who went on longest without a pause. One
+        track alone that never paused was all of side A already."""
         story, hits = self.story, []
         if story.pair and story.pair[2] > 1:
             a, b, many = story.pair
             hits.append(Song(0, self._named((a, b)) or "A DUET", f"{many:,} MESSAGES", PINK, (self.who[a], self.who[b]), True))
         elif self.sides[1]:
             hits.append(self._tracks(1, 0, 0))
-        if story.longest >= 60:
+        whole = len(story.cast) == 1 and not hits and length(story.longest) == length(story.cast[0].seconds)
+        if story.longest >= 60 and not whole:
             who = None if story.longest_by is None else self._in((story.longest_by,))
-            hits.append(Song(0, "LONGEST TRACK", length(story.longest), YELLOW, who))
+            hits.append(Song(0, "NON-STOP", length(story.longest), YELLOW, who))
         return hits
 
     def _scene(self, at: float) -> Scene:
@@ -572,30 +578,36 @@ class Cassette:
             with held(p):
                 p.setOpacity(p.opacity() * ease((u - 0.5) / 0.3))
                 say(p, w / 2, 141, story.why, 22, VIOLET, "c", most=570)
-        longest = max((story.cast[k].seconds for side in self.sides for k in side), default=0.0) or 1.0
+        best = max((k for side in self.sides for k in side), key=lambda k: story.cast[k].seconds, default=-1)  # one, of equal ones too
+        longest, half = story.cast[best].seconds or 1.0 if story.cast else 1.0, (len(story.steps) + 1) // 2
         for n, (side, days) in enumerate(zip(self.sides, self.told, strict=True)):
             x, first = (28.0, 0.4) if n == 0 else (326.0, 0.75)
             box(p, x, 156, 266, 42, PLUM if n else RED)
             pix(p, x + 14, 166, f"SIDE {'AB'[n]}", 3.2, CREAM)
             say(p, x + 254, 184, days, 19, CREAM, "r", most=130)
             for row in range(TRACKS):
-                y = 206 + 54 * row
+                y, day = 211 + 53 * row, row + n * half
+                if not story.cast and day >= (len(story.steps) if n else half):
+                    break
                 box(p, x + 56, y + 43, 210, 2, "#d9cbab")
                 v = u - first - 0.13 * row
+                if not story.cast:  # their files are gone: then the days are the tracks
+                    self._day(p, x, y, day, v)
+                    continue
                 if v <= 0 or row >= len(side):
                     continue
                 one = story.cast[side[row]]
                 glad = 1.0 if beat(now + 0.2 * row) > 0.45 else 0.0
-                face(p, x + 25, y + 22, 21 * over(part(v, 0, 0.25)), self.who[side[row]], now + row, glad=glad, turn=6 * math.sin(now * 6 + row))
+                face(p, x + 25, y + 22, 20 * over(part(v, 0, 0.25)), self.who[side[row]], now + row, glad=glad, turn=6 * math.sin(now * 6 + row))
                 time = length(one.seconds) if one.seconds >= 60 else ""
                 if name := story.called(one):
-                    kit.noted(p, x + 56, y + 13, name, 3.6, INK, v / 0.35, most=108)
+                    kit.noted(p, x + 56, y + 13, name, 3.6, INK, v / 0.35, most=112, least=2.1)
                 else:
                     far = 112 * math.sqrt(one.seconds / longest) * ease(v / 0.35)
                     for k in range(int(far / 8)):  # by hand: no two of its strokes as high
                         high = 7 + 5 * abs(math.sin(k * 1.9 + side[row]))
                         box(p, x + 58 + k * 8, y + 26 - high, 5, 2 * high, blend(one.tint, INK, 0.12))
-                kit.hand(p, x + 266, y + 15, time, 3.0, RED if one.seconds == longest else VIOLET, v / 0.35, "r")
+                kit.hand(p, x + 266, y + 15, time, 3.0, RED if side[row] == best else VIOLET, v / 0.35, "r")
         more = story.sessions - sum(map(len, self.sides))
         if more > 0 and u > 1.0 and story.cast:
             say(p, w - 28, 437, f"and {more:,} more", 19, VIOLET, "r")
@@ -604,8 +616,21 @@ class Cassette:
         for k, (big, small) in enumerate(facts):
             align = "lcr"[k] if len(facts) == 3 else "lr"[k]
             x = {"l": 28.0, "c": w / 2, "r": w - 28}[align]
-            pix(p, x, 463, big, 5.4, INK, align, most=182)
+            pix(p, x, 463, big, 5.4, INK, align, most=162 if align == "c" else 150)
             say(p, x, 530, small, 24, VIOLET, align)
+
+    def _day(self, p: QPainter, x: float, y: float, k: int, v: float) -> None:
+        """A day (of a month: a week) as a track: its name, a line, its tokens."""
+        if v <= 0 or not self.most:
+            return
+        step = self.story.steps[k]
+        kit.hand(p, x + 2, y + 15, (step.short if self.month else DAYS[step.first.weekday()][:3]).upper(), 3.0, INK, v / 0.35, most=62)
+        tint = step.parts[0][0] if step.parts else MINT
+        for j in range(int(90 * math.sqrt(step.tokens / self.most) * ease(v / 0.35) / 8)):
+            high = 7 + 5 * abs(math.sin(j * 1.9 + k))
+            box(p, x + 82 + j * 8, y + 26 - high, 5, 2 * high, blend(tint, INK, 0.12))
+        time = human(step.tokens) if step.tokens else "-"
+        pix(p, x + 266, y + 15, time, 3.0, RED if k == self.story.best else VIOLET, "r", most=88)
 
     # -- to share --------------------------------------------------------------------------------------------------------------
 
