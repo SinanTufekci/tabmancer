@@ -10,6 +10,8 @@ import pytest
 
 from tabmancer import launch, sessions
 
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # before any Qt: no test opens a window on your screen, the file run by itself or not
+
 try:  # the terminal dashboard (Textual): its own copies are guarded below, where it is installed
     from tabmancer import app as app_module
 except ImportError:
