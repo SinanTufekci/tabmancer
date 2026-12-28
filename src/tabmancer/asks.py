@@ -1,0 +1,179 @@
+"""What a session's reply wants of you, read from its words alone, in English and Turkish.
+
+wanted(): the last reply of a turn that asks you for something ("Shall I open a pull request?", "I need the API key to
+go on."), in its own words. A note is made of it, so a wrong one is worse than none: what is only polite ("Anything
+else?"), what the reply answers itself, code, tables and what somebody else said are none.
+
+left(): the lines a session wrote for you on purpose while it works on (TOLD is how it is told of them)."""
+
+from __future__ import annotations
+
+import itertools
+import re
+from dataclasses import dataclass
+
+from .messagekind import fold
+
+VERY_LONG = 20_000  # letters: of a longer reply only the start and the end are looked at
+FENCE = re.compile(r"\s*(?:```|~~~)")
+NO_PROSE = re.compile(r"\s*(?:\||#{1,6}\s|(?:[-*_]\s*){3,}$|:?-{2,}:?\s*\|)")  # a table's row, a heading, a rule
+ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)])\s+")
+MARKUP = re.compile(r"!?\[([^\[\]\n]{0,200})\]\([^)\s]{0,500}\)|(?<!\w)[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}(?!\w)|[`]+|\*\*")
+SENTENCE_END = re.compile(r"""(?<=[.!?…])(?:["”’')\]]{0,2})\s+(?=["“‘'(\[]?[^\Wa-z_])""")
+
+
+@dataclass
+class Part:
+    """A paragraph or an item of a list."""
+
+    words: str
+    listed: bool = False
+    quoted: bool = False  # behind a >
+
+    @property
+    def sentences(self) -> list[str]:
+        return [one for one in SENTENCE_END.split(" ".join(MARKUP.sub(lambda m: m[1] or "", self.words).split())) if one]
+
+
+def parts(reply: str) -> list[Part]:
+    """What a reply says: without its code, tables, headings and rules."""
+    if len(reply) > VERY_LONG:
+        reply = f"{reply[:VERY_LONG // 2]}\n\n{reply[-VERY_LONG // 2:]}"
+    out: list[Part] = []
+    fenced, going_on = False, False
+    for line in reply.splitlines():
+        if FENCE.match(line):
+            fenced, going_on = not fenced, False
+        elif fenced or not line.strip() or NO_PROSE.match(line):
+            going_on = False
+        elif item := ITEM.match(line):
+            out.append(Part(line[item.end():], listed=True))
+            going_on = True
+        elif going_on:
+            out[-1].words += f" {line.strip()}"
+        else:
+            out.append(Part(line.lstrip(" >"), quoted=line.lstrip().startswith(">")))
+            going_on = True
+    return out
+
+
+# --- what it asks ------------------------------------------------------------------------------------------
+
+QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|«[^»]*»|(?<!\w)'[^']*'(?!\w)")
+ENDS_ASKING = re.compile(r"\?[)\]\"'”’*]*$")
+# (the patterns look at folded words: small letters, none of Turkish's marks)
+POLITE = re.compile(  # said to be kind, or offered: nothing waits for it
+    r"\b(?:anything|something|what) else\b|\b(?:any|more|other|further) (?:other )?questions?\b|\bmake sense\b|\bsound good\b(?!.* or )"
+    r"|\b(?:want|like) (?:me to )?(?:(?:to )?(?:know|hear|see) more|(?:more|further) (?:detail|info)\w*)"
+    r"|\b(?:want|like) (?:me to |a |an |some )?(?:explain|elaborat\w+|go (?:deeper|into)|walk (?:you )?through|expand|clarif\w+|summari\w+|break (?:it|this) down|dig)"
+    r"|\bhow (?:can|may|else can) i help\b|\bcan i help\b|\bready (?:to (?:go|start|dive)|for more)\b"
+    r"|\bbaska (?:bir )?(?:sey|soru\w*|iste\w*|konu\w*|ne)\b|\byardimci ol(?:abil|ay|mami)\w*|\bnasil yardim"
+    r"|\b(?:daha )?(?:ayrintili|detayli|detaylandir\w*|ayrintilandir\w*) (?:bir )?(?:anlat|acikla|bilgi)\w*|\bdetaylandir\w+ mi\b"
+    r"|\b(?:anlatayim|aciklayayim|ozetleyeyim) mi\b|\bsorun var mi\b|\bsorulariniz? var mi\b|\banlasildi mi\b")
+TO_YOU = re.compile(  # a question for you to decide or answer, wherever in the reply it stands
+    r"^(?:\W|\w+[,:] |(?:so|and|or|now|then|also|one|two|quick|last|next|open|first|second) (?:question[:,]? |thing[:,]? )?)*"
+    r"(?:(?:shall|should|may|can|could) (?:i|we)\b|ok(?:ay)? (?:to|if|with)\b|is (?:it|this|that) (?:ok|okay|fine|alright|all right)\b"
+    r"|(?:do|would|did|are|have|can|could|will) you\b|want me to\b|which (?:one|of|\w+)\b.*\b(?:you|i|we)\b"
+    r"|(?:what|how|where|when) (?:\w+ ){0,3}(?:do|would|should|shall) (?:you|i|we)\b)"
+    r"|\b(?:or )?(?:shall|should) (?:i|we)\b|\b(?:do|would|did) you (?:want|like|prefer|mean|agree|approve)\b"
+    r"|\w[ae]?y?[aeiu][yl]?im mi\b|\b\w+[ae]l?[yl]?im mi\b|\b(?:mi|mu)s[iu]n(?:[iu]z)?\b|\b\w+s[iu]n(?:lar)? m[iu]\b"
+    r"|\bm[iu] \w+(?:s[iu]n|l[iu]m)\b|\w[dt][iu]n(?:[iu]z)? m[iu]\b"
+    r"|\bister m[iu]s\w+|\bistersin\w*|\bhangisi\w*|\bne dersin\w*|\btercih\w*|\bolur mu\b|\buygun mu\b|\bonay\w* (?:var mi|veriyor)")
+WHY = re.compile(r"^(?:\W|and |so |but |peki |ama )*(?:why|how come|what (?:happened|changed|was|is|are|does|did|went)|who|neden|niye|niçin|nicin|ne oldu|ne degisti|nedir|bu ne)\b")
+NEEDED = re.compile(  # no question, and yet it waits for you
+    r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run|test|publish|push|deploy|move)|before|from you|so (?:i|that i))\b"
+    r"|\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|from you)\b"
+    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|reply|word)\b"
+    r"|\bi(?:'ll| will| can)\b.*\b(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b"
+    r"|^(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b.*\bi(?:'ll| will| can)\b"
+    r"|\bplease (?:confirm|choose|pick|decide|approve|send|provide|paste|share|reply|answer|sign in|log in|tell me|let me know (?:which|whether|if you (?:want|prefer|agree)|how you|what you))\b"
+    r"|^(?:tell me|let me know) (?:which|whether|how you|what you (?:want|prefer|decide))\b"
+    r"|\bi (?:can't|cannot|can not) (?:go on|continue|proceed|finish|do (?:it|this|that)) (?:without|until|before)\b"
+    r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\bonay[iu]n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
+    r"|\b(?:kararini|cevabini|yanitini|onayini|secimini|donusunu) bekliyorum\b"
+    r"|\b(?:senden|sizden) (?:\w+ ){0,5}(?:gerekiyor|gerek|lazim|bekliyorum)\b|\bbana (?:\w+ ){0,6}(?:gerekiyor|gerek|lazim)\b"
+    r"|\blutfen (?:\w+ ){0,8}(?:sec|onayla|soyle|yaz|gonder|paylas|yapistir|bildir|ver|giris yap|cevapla|yanitla)(?:in|iniz|un|unuz|yin|yiniz)?\b")
+NOT_NEEDED = re.compile(
+    r"'n?[iu]n (?:\S+ )?(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]\b|\bwill be waiting\b|"
+    r"\b(?:no need|don't need|doesn't need|do not need|does not need|didn't need|needn't|no longer|nothing (?:is )?(?:needed|waiting|to do))\b"
+    r"|\bif you(?:'d| would)? (?:want|like|wish|prefer|need|ever)\b|\bfeel free\b|\bany(?:thing|time)\b"
+    r"|\bgerek (?:yok|kalmadi|kalmaz|olmadi)\b|\bgerekmiyor\b|\bgerekmez\b|\bbeklemi?yor (?:degil)\b|\bister(?:sen|seniz)\b|\bdilersen\w*\b|\bihtiyac\w* (?:yok|kalmadi)\b")
+
+
+def wanted(reply: str) -> str:
+    """What a finished reply asks you for, in its own words, one line for each ask; "" when it asks nothing, or it is not
+    sure. One that left you a note asks no more than that."""
+    if left(reply):
+        return ""
+    said = [part for part in parts(reply) if part.sentences]
+    out: list[str] = []
+    for n, part in enumerate(said):
+        if part.quoted:
+            continue
+        sentences = part.sentences
+        for k, sentence in enumerate(sentences):
+            plain = fold(QUOTED.sub("x", sentence))
+            if POLITE.search(plain):
+                continue
+            if ENDS_ASKING.search(QUOTED.sub("x", sentence).rstrip()):
+                last = k == len(sentences) - 1
+                if WHY.search(plain) and not (last and n == len(said) - 1):
+                    continue  # it goes on to say why
+                if TO_YOU.search(plain) or last and n == len(said) - 1:
+                    out.append(sentence)
+            elif NEEDED.search(plain) and not NOT_NEEDED.search(plain):
+                out.append(sentence)
+                if sentence.endswith(":") and k == len(sentences) - 1:  # what follows says what
+                    for one in itertools.takewhile(lambda one: one.listed, said[n + 1:]):
+                        out.append(one.sentences[0])
+    return "\n".join(dict.fromkeys(out))
+
+
+# --- what it leaves on purpose -----------------------------------------------------------------------------
+
+NEEDS, TELLS = "needs", "tells"
+TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
+    "The user may be in another tab and not see this one. When you need something from them while you work on, or they "
+    "should know something now, write it in your reply, on a line of its own that begins with [inbox needs] or "
+    "[inbox tells]: one or two plain sentences that make sense without this conversation. tabmancer puts them in an "
+    "inbox of theirs, and you go on working. Use it rarely: not for progress, and not for what a question tool or the end "
+    "of your turn asks anyway.")
+_LINE = re.compile(r"\s{0,8}(?:[-*+•]\s+)?[*_]{0,3}\[inbox (needs|tells)\][*_]{0,3}\s*:?\s*[*_]{0,3}(.*)", re.IGNORECASE)
+
+
+def left(reply: str) -> list[tuple[str, str]]:
+    """(kind, words) of each note in a reply: from its line to the end of the paragraph. None of what stands in code or
+    in a quote, which only speaks of them."""
+    if "[inbox " not in reply.lower():
+        return []
+    out: list[tuple[str, str]] = []
+    fenced, going_on = False, False
+    for line in reply.splitlines():
+        if FENCE.match(line):
+            fenced, going_on = not fenced, False
+        elif fenced or not line.strip():
+            going_on = False
+        elif found := _LINE.match(line):
+            out.append((found[1].lower(), found[2]))
+            going_on = True
+        elif going_on and not (ITEM.match(line) or NO_PROSE.match(line)):
+            out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
+        else:
+            going_on = False
+    said = ((kind, " ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) for kind, words in out)
+    return [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+
+
+Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON
+ROWS = 24  # of a session, the last ones
+
+
+def rows(key: str, at: float, reply: str) -> list[Row]:
+    """The notes left in a reply. key: the reply's own, no other in the world has it."""
+    return [[f"{key}#{n}", at, kind, words, True] for n, (kind, words) in enumerate(left(reply))]
+
+
+def last_row(key: str, at: float, reply: str) -> list[Row]:
+    """...and what the reply a turn ended with asks."""
+    words = wanted(reply)
+    return [[key, at, NEEDS, words, False]] if words else []

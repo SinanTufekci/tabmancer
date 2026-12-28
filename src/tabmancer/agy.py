@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import unquote, urlparse
 
-from . import agystatus, clis, teambus
+from . import agystatus, asks, clis, teambus
 from .config import read_json, write_json
 from .sessions import (
     ACTION_MOST,
@@ -240,7 +240,7 @@ class _Transcript:
         self.stop = 0  # bytes read, always at the end of a record
         self.tail = b""
         self.info: dict = {"started": None, "model": "", "context": 0, "first_prompt": "", "last_prompt": "",
-                           "last_reply": "", "tag": "", "committed": None, "picture": False, "asked_at": None}
+                           "last_reply": "", "tag": "", "committed": None, "picture": False, "asked_at": None, "left": []}
         self.tasks: dict[str, tuple[datetime | None, str]] = {}
         self.listens: dict[str, tuple[datetime | None, str]] = {}
         self.files: list[str] = []
@@ -252,6 +252,7 @@ class _Transcript:
         self.results = 0
         self.replied: datetime | None = None  # when that reply was written
         self.last_at: datetime | None = None  # when the last record was written
+        self.ends: tuple[str, float, str] | None = None  # the last reply: its time as written, and in seconds, its words
 
     def goes_on(self, file: BinaryIO, size: int) -> bool:
         """Whether this file is the one read before, with nothing taken away."""
@@ -303,7 +304,11 @@ class _Transcript:
             used = int(record.get("input_tokens") or 0) + int(record.get("cache_read_tokens") or 0)
             if used > 0:
                 info["context"] = used
-            info["last_reply"] = str(record.get("content") or "").strip() or info["last_reply"]
+            said = str(record.get("content") or "").strip()
+            info["last_reply"] = said or info["last_reply"]
+            self.ends = (str(record.get("created_at")), when.timestamp(), said) if said and when else None
+            if self.ends:
+                info["left"] = [*info["left"], *asks.rows(*self.ends)][-asks.ROWS:]
             calls = record.get("tool_calls") if isinstance(record.get("tool_calls"), list) else []
             self.last_had_tools = bool(calls)
             self.calls, self.results, self.replied = [call if isinstance(call, dict) else {} for call in calls], 0, when
@@ -366,6 +371,7 @@ class _Transcript:
                 or (self.last_type == "PLANNER_RESPONSE" and self.last_had_tools))
         return {**self.info, "files": self.files[-12:], "busy": busy, "size": size, "doing": self.doing(),
                 "ran": self.ran(), "asked": self.asked(), "since": self.since(), "closing": closing_words(self.info["last_reply"]),
+                "for_you": [*self.info["left"], *(asks.last_row(*self.ends) if self.ends and not busy and not self.asked() else ())],
                 "tasks": dict(self.tasks),  # task id -> (when it started, its command in a few words): no end yet
                 "listens": dict(self.listens),
                 "events": list(self.events)}
@@ -1292,6 +1298,8 @@ def _refresh_live_fields(session: Session) -> dict:
             closing = str(meta.get("closing") or "")
             if closing and closing != session.closing:
                 updates["closing"] = closing
+            if (for_you := _for_you(session.session_id, meta)) != session.for_you:
+                updates["for_you"] = for_you
             ran = list(meta.get("ran") or ())
             if ran and ran != session.ran:
                 updates["ran"] = ran
@@ -1575,6 +1583,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         **_of_prompt(meta),
         last_reply=_shorten(meta.get("last_reply") or "", 400),
         closing=str(meta.get("closing") or ""),
+        for_you=_for_you(sid, meta),
         ran=list(meta.get("ran") or ()),
         asked=str(meta.get("asked") or ""),
         since=meta.get("since"),
@@ -1595,6 +1604,11 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
     elif status.endswith("IDLE"):
         session.status = Status.DONE
     return with_live_state(session, opened=opened, processes=processes)
+
+
+def _for_you(sid: str, meta: dict) -> list[list]:
+    """Session.for_you: a reply's time is its own in its conversation only."""
+    return [[f"{sid}:{key}", *rest] for key, *rest in meta.get("for_you") or ()]
 
 
 def find(days: float = 14) -> list[Session]:

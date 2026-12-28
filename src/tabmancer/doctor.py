@@ -60,7 +60,7 @@ USES = {
         "--no-session-persistence": "summaries and plan limits", "--name": "teams",
         "--autocompact": "the context cap of new sessions and teams",
         "--strict-mcp-config": "summaries, the router and suggestions (no MCP servers started)",
-        "--append-system-prompt": "teams", "--settings": "teams", "--allowedTools": "a lead that picks its team",
+        "--append-system-prompt": "teams, notes in the inbox", "--settings": "teams", "--allowedTools": "a lead that picks its team",
         "agents": "which sessions are open", "attach": "background sessions", "stop": "background sessions",
         "rm": "background sessions",
     },

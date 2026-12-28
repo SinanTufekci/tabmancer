@@ -558,14 +558,16 @@ SCRIPT_BUILDERS = {"iterm": iterm_script, "apple-terminal": apple_terminal_scrip
 
 
 def _answerable(launch: Launch) -> Launch:
-    """The same, with the settings that let you answer its questions from tabmancer (asking); a team's member has them
-    in its own."""
-    from . import asking
+    """The same, with the settings that let you answer its questions from tabmancer (asking), and told how to leave you
+    a note (inbox.told_file); a team's member has both in its own."""
+    from . import asking, inbox
 
     if launch.cli != "claude" or launch.mode is Mode.ATTACH or launch.options[:1] == ("auth",) or "--settings" in launch.options:
         return launch
     try:
-        return replace(launch, options=(*launch.options, "--settings", str(asking.settings_file())))
+        told = () if any(o.startswith("--append-system-prompt") for o in launch.options) else (
+            "--append-system-prompt-file", str(inbox.told_file()))  # a file: many tabs share one command line
+        return replace(launch, options=(*launch.options, "--settings", str(asking.settings_file()), *told))
     except OSError:
         return launch  # it opens all the same, and is answered in its tab
 

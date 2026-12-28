@@ -22,14 +22,14 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import BinaryIO
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from . import __version__
+from . import __version__, asks
 from .config import config_dir, read_json, write_json
 from .teambus import _alive, _windows_process_start  # noqa: F401  (one definition: teambus is stdlib-only)
 
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 20  # bump when Session or the parser changes shape (20: your last prompt's picture, length and time; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 21  # bump when Session or the parser changes shape (21: what it asks of you, for the inbox; 20: your last prompt's picture, length and time; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -128,6 +128,8 @@ class Session:
     prompt_at: datetime | None = None  # when you gave it, where its record says so
     last_reply: str = ""
     closing: str = ""  # what that reply comes to in one sentence: the question it ends with, else its first (closing_words)
+    # For the inbox (asks.Row): the notes it left you in its replies, and last, once its turn is over, what that asks
+    for_you: list[list] = field(default_factory=list)
     git_branch: str = ""
     entrypoint: str = ""
     started: datetime | None = None
@@ -264,37 +266,13 @@ def command_beside(command: str, sentence: str) -> list[str]:
 
 CLOSING_MOST = 140  # letters kept of a reply's closing sentence
 NEAR_END = 4  # sentences: a question further back than this was not what the reply ends with
-VERY_LONG = 20_000  # letters: of a longer reply only the start and the end are looked at
-FENCE = re.compile(r"\s*(?:```|~~~)")
-NO_PROSE = re.compile(r"\s*(?:\||#{1,6}\s|(?:[-*_]\s*){3,}$|:?-{2,}:?\s*\|)")  # a table's row, a heading, a rule
-ITEM = re.compile(r"\s*(?:[-*+•]|\d{1,3}[.)])\s+")
-MARKUP = re.compile(r"!?\[([^\[\]\n]{0,200})\]\([^)\s]{0,500}\)|(?<!\w)[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}(?!\w)|[`]+|\*\*")
-SENTENCE_END = re.compile(r"""(?<=[.!?…])(?:["”’')\]]{0,2})\s+(?=["“‘'(\[]?[^\Wa-z_])""")
 
 
 def closing_words(reply: str) -> str:
     """A reply in one sentence: the last question among its last few sentences ("Shall I open a pull request?"),
     else its first sentence, with the next where that says little ("Done.", "What changed:"). Code, tables,
     headings and markdown's signs are left out; a list's lines only where they ask, or where there is nothing else."""
-    if len(reply) > VERY_LONG:
-        reply = f"{reply[:VERY_LONG // 2]}\n\n{reply[-VERY_LONG // 2:]}"
-    parts: list[tuple[bool, str]] = []  # (in a list, its words): a paragraph or an item each
-    fenced, going_on = False, False
-    for line in reply.splitlines():
-        if FENCE.match(line):
-            fenced, going_on = not fenced, False
-        elif fenced or not line.strip() or NO_PROSE.match(line):
-            going_on = False
-        elif item := ITEM.match(line):
-            parts.append((True, line[item.end():]))
-            going_on = True
-        elif going_on:
-            parts[-1] = (parts[-1][0], f"{parts[-1][1]} {line.strip()}")
-        else:
-            parts.append((False, line.lstrip(" >")))
-            going_on = True
-    said = [(listed, sentence) for listed, words in parts
-            for sentence in SENTENCE_END.split(" ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) if sentence]
+    said = [(part.listed, sentence) for part in asks.parts(reply) for sentence in part.sentences]
     asked = next((sentence for _, sentence in reversed(said[-NEAR_END:]) if sentence.rstrip(")]").endswith("?")), "")
     if asked:  # what it asks stands at its end: that is kept
         return asked if len(asked) <= CLOSING_MOST else "…" + asked[-(CLOSING_MOST - 1):].split(" ", 1)[-1]
@@ -849,6 +827,9 @@ class _Tail:
     cost_state: dict | None = None
     last_prompt_record: dict | None = None
     said: str = ""  # the last reply as it was written, till _finish_tail made its closing words of it
+    left: list[list] = field(default_factory=list)  # the notes it left you (asks.rows)
+    ends: list[list] = field(default_factory=list)  # what its last reply with words asks of you (asks.last_row), and
+    ends_in: str = ""  # which record that is
     files: dict[str, None] = field(default_factory=dict)
     # Commands started in the background and not reported done: tool call id -> (command, started at)
     shells: dict[str, tuple[str, datetime | None]] = field(default_factory=dict)
@@ -1168,7 +1149,9 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                 written = _text(content).strip()
                 reply = written.replace("**", "").replace("`", "")
                 if reply:
-                    tail.said = written
+                    tail.said, tail.ends_in = written, str(record.get("uuid") or "")
+                    if tail.ends_in and (at := _stamp(record)) and not record.get("isApiErrorMessage"):
+                        tail.left = [*tail.left, *asks.rows(tail.ends_in, at.timestamp(), written)][-asks.ROWS:]
                     session.last_reply = _shorten(reply, 500)
                 for block in content if isinstance(content, list) else []:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
@@ -1224,6 +1207,8 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
     session.calling = bool(tail.calls)
     session.asked = question_words([words for asked in tail.asking.values() for words in asked])
     if tail.said:
+        at = _stamp(tail.last_conversation or {})
+        tail.ends = asks.last_row(tail.ends_in, at.timestamp(), tail.said) if tail.ends_in and at else []
         session.closing, tail.said = closing_words(tail.said), ""
     session.files = _relative(list(reversed(tail.files)), session.cwd)[:8]
     last_conversation = tail.last_conversation or tail.last_local  # nothing but local commands: they are all there is
@@ -1235,6 +1220,8 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
         session.status = Status.DROPPED  # "Can't reach the API server", "Connection dropped" and the like
     session.exit = Exit.CLEAN if tail.last_cost > tail.last_activity else Exit.KILLED
     session.turn_over = session.status in (Status.DONE, Status.STOPPED)
+    ended = session.status is Status.DONE and (tail.last_conversation or {}).get("uuid") == tail.ends_in
+    session.for_you = [*tail.left, *(tail.ends if ended else ())]
     if session.turn_over:  # nothing is being done: a message sent an hour ago stood there as if it were
         session.last_action = ""
     session.fell_back = tail.fell_back

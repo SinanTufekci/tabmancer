@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import askhook, asking, launch, permits, teams
+from tabmancer import askhook, asking, inbox, launch, permits, teams
 from tabmancer.config import config_dir
 from tabmancer.launch import Launch, Mode
 from tabmancer.sessions import Session
@@ -436,7 +436,8 @@ def test_who_is_given_the_hook(monkeypatch):
     def given(**more) -> tuple[str, ...]:
         return launch._answerable(Launch(**{"title": "t", "cwd": "", "mode": Mode.RESUME, "session_id": SID} | more)).options
 
-    assert given() == ("--settings", str(asking.settings_file())) == given(mode=Mode.NEW, session_id="")
+    both = ("--settings", str(asking.settings_file()), "--append-system-prompt-file", str(inbox.told_file()))
+    assert given() == both == given(mode=Mode.NEW, session_id="")
     assert given(options=("--settings", "own.json")) == ("--settings", "own.json")
     assert given(mode=Mode.ATTACH) == given(cli="agy") == given(cli="codex") == ()
     assert given(options=("auth", "login")) == ("auth", "login")
