@@ -252,6 +252,7 @@ class UnifiedNewDialog(House):
     session_requested = Signal(object)  # SessionRequest
     team_made = Signal(object)          # teams.Team | teamforms.JoinTeam | teamforms.TellTeam
     heads_go = Signal(object, str)      # just before a new Team: its heads as they stand (crewcards.Head), their colour
+    accounts_wanted = Signal()          # the accounts window, over this one: accounts_changed() once it added a folder
     said = Signal(object)               # a Note for the dashboard to say, as the window closes
 
     def __init__(self, parent: QWidget, found: list[Project], ticked: set[str], taken: set[str],
@@ -347,13 +348,12 @@ class UnifiedNewDialog(House):
         self.cli_choice = Segments(on, self.session_form.cli, accent, {c: clis.label(c) for c in on}, kind=HEADS, high=28)
         self.cli_choice.changed.connect(self.cli_picked)
         self.card.put("cli", "Runs on", self.cli_choice)
-        self.card.keys = {"cli": "Ctrl+O"}
-        self.accounts = {str(one.dir): one for one in accounts.claude_folders()}  # the usual one first
-        usual = next(iter(self.accounts), "")
-        self.account = Segments(self.accounts or [""], usual, accent,
-                                {key: accountwords.pick_name(one) for key, one in self.accounts.items()})
+        self.accounts: dict[str, accounts.ClaudeProfile] = {}  # to pick from, the usual one first; none with one folder
+        self.account = Segments([""], "", accent)
         self.account.changed.connect(self.show_session_pick)
+        self.account.door_opened.connect(self.accounts_wanted)
         self.card.put("account", "Account", self.account)
+        self.read_accounts()
         specs = {spec.name: spec for spec in newforms.choices()}
         self.rows: dict[str, Segments] = {}
         for name, called in (("model", "Model"), ("agy-model", "Model"), ("codex-model", "Model"), ("effort", "Effort"),
@@ -835,7 +835,7 @@ class UnifiedNewDialog(House):
         cli = self.session_form.cli
         if self.cli_choice.value != cli and cli in self.cli_choice.words_:
             self.cli_choice.pick(cli)
-        whose = ("account",) if len(self.accounts) > 1 else ()
+        whose = ("account",) if self.accounts or self.account.door else ()
         self.card.show_rows({"claude": ("cli", *whose, "model", "effort", "cap", "advisor"), "agy": ("cli", "agy-model", "agy-effort"),
                              "codex": ("cli", "codex-model")}.get(cli, ("cli",)))
         if cli == "agy":
@@ -957,15 +957,32 @@ class UnifiedNewDialog(House):
             return picks.Pick(model)
         return newforms.pick_of(cli, self.session_values())
 
-    def account_picked(self) -> accounts.ClaudeProfile:
-        return self.accounts[self.account.value]
+    def read_accounts(self) -> None:
+        """The Claude accounts a session can open in, each a folder. More than one seen and one folder: the one signed
+        in now, and the way to where another is added."""
+        folders = accounts.claude_folders()
+        self.accounts = {str(one.dir): one for one in folders} if len(folders) > 1 else {}
+        now = "" if self.accounts else accountwords.without_folder()
+        self.account.door = accountwords.OTHER_DOOR if now else ""
+        self.card.keys = {"cli": "Ctrl+O"} | ({"account": "Space"} if now else {})
+        self.account.set_options(self.accounts or [""], self.account.value or next(iter(self.accounts), ""),
+                                 {key: accountwords.pick_name(one) for key, one in self.accounts.items()} or {"": now})
+
+    def accounts_changed(self) -> None:
+        self.read_accounts()
+        self.show_cli_rows()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.show_opens()  # signed in to one in its tab meanwhile
 
     def show_session_pick(self, *_value: str) -> None:
         """A word under each row on what is picked there, and what is left of its CLI's quota."""
         cli, rows = self.session_form.cli, self.rows
         blocked = self._agy_unavailable_reason()
         left, tone = (f"▲ {blocked}", look.AMBER) if blocked else quota_headroom(
-            cli, self.account_picked().name if cli == "claude" and len(self.accounts) > 1 else "")
+            cli, self.accounts[self.account.value].name if cli == "claude" and self.accounts else "")
         self.cli_choice.say_about("", left, tone or look.QUIET)
         if cli == "codex":
             model = rows["codex-model"].value
@@ -1223,8 +1240,10 @@ class UnifiedNewDialog(House):
                                                                    "there waits for it.")
         self.card.show_what(cli, names, prompt.splitlines()[0] if prompt else "", aside)
         on = ""
-        if cli == "claude" and len(self.accounts) > 1:
-            one = self.account_picked()
+        if cli == "claude" and self.account.door:
+            self.account.say_about("", accountwords.OTHER_WHY)
+        elif cli == "claude" and self.accounts:
+            one = self.accounts[self.account.value]
             word, means, beware = accountwords.pick_about(one, chosen)
             self.account.say_about(word, means, look.AMBER if beware else look.QUIET)
             on = "" if accounts.is_usual(one.dir) else f", on {accountwords.pick_name(one)}"

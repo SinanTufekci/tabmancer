@@ -164,7 +164,7 @@ def folder_line(folder: Path) -> str:
 
 def folder_words(name: str, account: Account | None) -> str:
     """Whose account a folder of its own has, or what to do for it to have one; then folder_line, for its sessions."""
-    start = "Its new sessions start with this, in a terminal:"
+    start = "Pick it for a new session under New, or start it in a terminal:"
     if account is not None:
         return f"{name} is signed in as {account.email}. {start}"
     return f"Nobody is signed in to {name} yet: press Sign in there. {start}"
@@ -172,7 +172,7 @@ def folder_words(name: str, account: Account | None) -> str:
 
 def usual_words(name: str) -> str:
     """Of the usual folder, given a name of its own here."""
-    return f"{name} is your usual folder: new sessions start on it, and its account is switched above."
+    return f"{name} is your usual folder: new sessions start on it unless you pick another, and its account is switched above."
 
 
 def folder_name(one: ClaudeProfile) -> str:
@@ -182,6 +182,19 @@ def folder_name(one: ClaudeProfile) -> str:
 def pick_name(one: ClaudeProfile) -> str:
     """An account where one is picked for new sessions: short, its email stands under it."""
     return one.name or "your usual"
+
+
+OTHER_DOOR = "Another account…"  # opens the accounts window from there
+OTHER_WHY = "Each account needs a folder of its own; add one here once"
+
+
+def without_folder() -> str:
+    """The account signed in now, as New session says it, when others were seen and none has a folder of its own yet:
+    there is nothing to pick, and OTHER_DOOR leads to where one is added. "": only one was ever seen."""
+    now = accounts.claude()
+    if now is None or len(listed(now, accounts.known())) < 2:
+        return ""
+    return accounts.words(replace(now, plan=""), 30)
 
 
 def pick_about(one: ClaudeProfile, folders: list[str]) -> tuple[str, str, bool]:

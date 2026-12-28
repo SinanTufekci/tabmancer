@@ -35,6 +35,7 @@ from .crewparts import (
 from .paint import mixed
 
 MORE = "more\n"  # the place that opens the list of all of them
+DOOR = "door\n"
 WORDS, HEADS, STEPS = "words", "heads", "steps"
 LEFT = 216  # the part of the card with the faces
 STEP, STEP_LEAST = 66, 52  # from row to row
@@ -44,6 +45,7 @@ class Segments(Painted):
     """One of a few, side by side: a click or left and right pick. about: a word under it on the one picked."""
 
     changed = Signal(str)
+    door_opened = Signal()
 
     def __init__(self, words: Iterable[str], value: str, accent: str, labels: Mapping[str, str] | None = None, *,
                  kind: str = WORDS, name: str = "", size: float = 9.6, high: int = 26,
@@ -58,6 +60,7 @@ class Segments(Painted):
         self.listed: PickList | None = None
         self.means: Mapping[str, str] = {}  # what each is, for the list
         self.about: tuple[str, str, str] = ("", "", look.QUIET)  # the one picked, what it means, in which colour
+        self.door = ""  # behind the words, one that picks nothing: a click or Space opens what it says
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.clicked.connect(self.pressed)
@@ -119,7 +122,8 @@ class Segments(Painted):
             return len(self.words_) * 148 - 6
         if self.kind == STEPS:
             return self.one_wide(self.words_[0]) + 14 + 22 * (len(self.words_) - 1) + 70
-        return sum(self.one_wide(word) for word in self.words_) + self.gap() * (len(self.words_) - 1)
+        there = [*self.words_, *([self.door] if self.door else [])]
+        return sum(self.one_wide(word) for word in there) + self.gap() * (len(there) - 1)
 
     def in_row(self) -> list[str]:
         """The words with room in the row: all of them, or the first ones, the one picked among them, and 'more'."""
@@ -142,6 +146,8 @@ class Segments(Painted):
         what, _, value = key.partition("=")
         if key == MORE:
             self.open_list()
+        elif key == DOOR:
+            self.door_opened.emit()
         elif what == "step":
             self.pick(self.words_[0] if value == self.value else value)
         else:
@@ -156,7 +162,9 @@ class Segments(Painted):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
-        if key == Qt.Key.Key_Left:
+        if self.door and key == Qt.Key.Key_Space:
+            self.door_opened.emit()
+        elif key == Qt.Key.Key_Left:
             self.step(-1)
         elif key in (Qt.Key.Key_Right, Qt.Key.Key_Space):
             self.step(1)
@@ -209,6 +217,10 @@ class Segments(Painted):
             r = QRectF(x, 0, width("more", self.size_, True) + 34, self.high)
             say(p, r.x() + 10, y, "more", self.segment(p, MORE, r, False), self.size_)
             chevron(p, r.right() - 12, y)
+            x = r.right() + self.gap()
+        if self.door:
+            r = QRectF(x, 0, self.one_wide(self.door), self.high)
+            say(p, r.center().x(), y, self.door, self.segment(p, DOOR, r, False), self.size_, centre=True)
 
     def draw_heads(self, p: QPainter, y: float) -> None:
         n = len(self.words_)
