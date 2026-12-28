@@ -461,8 +461,8 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         if first.options[:2] == ("auth", "login"):  # A: its command is long, and says nothing to who reads it
             tell("Nothing opens in the demo. For real, a new tab opens with Claude Code's own sign-in, and its page in the browser you picked.")
             return []
-        line = re.sub(r""" --[\w-]+[ =]('[^']*'|"[^"]*"|\S+)""",  # a file in the demo's own folder says nothing
-                      lambda option: "" if home.name in option[0] else option[0], shell_line(first))
+        line = re.sub(r""" --[\w-]+[ =]('[^']*'|"[^"]*"|\S+)""",  # a file in the demo's own folder says nothing, nor does an id
+                      lambda option: "" if home.name in option[0] or "--session-id" in option[0] else option[0], shell_line(first))
         if first.directory != first.cwd:  # its made-up folder is on no machine: the line went to your home
             line = line.replace(first.directory, first.cwd or "~", 1)  # where it would be, never your own
         line = line if len(line) <= 160 else line[:159] + "…"
@@ -578,10 +578,29 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
     ]
 
 
-def as_found() -> list[tuple[object, str, object]]:
-    """What else the demo itself puts in place, over stand_ins (which the tests of the real window use too): its tabs are
-    found, its projects are there to start in, and nothing opened is waited for."""
-    from . import actions, alerts, openings, workspaces
+def made_up(home: Path, live: list[dict], tell: Callable[[str], None], window: bool = False) -> list[tuple[object, str, object]]:
+    """All the demo puts in place: what keeps it off the world (stand_ins), and what makes it whole (as_found). In the
+    window (window) h only says what it would do; the terminal shows a whole handover, with a ready answer."""
+    from . import handoverwords
+
+    there = stand_ins(home, live, tell)
+    return [*there, *as_found(home, live, there), *([(handoverwords, "started_note", no_handover)] if window else [])]
+
+
+def no_handover(session, how: str):
+    """Said in place of "Closing it; ...": nothing comes after it (front.hand_over)."""
+    from . import actions
+    from .sessions import Exit
+
+    closes = "closes this one and " if session.exit is Exit.RUNNING else ""
+    return actions.Told(f"Nothing is handed over in the demo. For real, this {closes}opens a fresh session that starts from "
+                        f"the handover of {session.project}.", seconds=10)
+
+
+def as_found(home: Path, live: list[dict], there: list[tuple[object, str, object]]) -> list[tuple[object, str, object]]:
+    """What else the demo itself puts in place, over stand_ins (there), which the tests of the real window use too: its tabs
+    are found, its projects are there to start in, a team started comes up, and nothing opened is waited for."""
+    from . import actions, alerts, launch, openings, teambus, teams, workspaces
     from .sessions import folder_key
 
     folders = {folder_key(f"{ROOT}{os.sep}{name}") for name in ("shop", *(project for _, project, *_ in SESSIONS))}
@@ -595,7 +614,34 @@ def as_found() -> list[tuple[object, str, object]]:
         """A team changed: what its lead would hear, and nothing on the viewer's clipboard."""
         return actions.Told(f"{done} For real, {'the team' if team.lead is None else 'its lead'} is told so.", seconds=8)
 
+    said_to_open, read_presence = next(value for _, name, value in there if name == "open_tabs"), teambus.read_presence
+    up: dict[str, dict[str, dict]] = {}  # the members of other CLIs that came up, by team: their runner says they are there
+
+    def comes_up(launches: list, *window) -> list[str]:
+        """A team's fresh members show open and idle at the next reading: else they stood at "opening" for good."""
+        left, saved = said_to_open(launches, *window), teams.load()
+        for one in launches:
+            of, _, name = one.title.partition(": ")
+            team = saved.get(of) if one.mode is launch.Mode.NEW else None
+            member = next((m for m in team.members if m.name == name), None) if team is not None else None
+            if team is None or member is None:
+                continue
+            if member.cli != "claude":
+                up.setdefault(of, {})[name] = {"member": name, "runner_alive": True, "listening": False}
+                continue
+            sid, when = f"{team.session_name(member)}-{len(live)}", _ago(0)
+            records = [user("Your part is in your role.") | {"cwd": one.cwd, "timestamp": when},
+                       {"type": "custom-title", "customTitle": team.session_name(member)},
+                       reply("Ready. In the demo nobody works here.") | {"cwd": one.cwd, "timestamp": when}]
+            folder = home / "claude" / "projects" / of
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"{sid}.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+            live.append({"sessionId": sid, "kind": "interactive", "status": "idle", "statusUpdatedAt": int(time.time() * 1000)})
+        return left
+
     return [
+        *((module, name, comes_up) for module, name, _ in there if name == "open_tabs"),
+        (teambus, "read_presence", lambda team: read_presence(team) | up.get(team, {})),
         (actions, "go_to_tab", to_the_front),
         (actions, "tell_lead", tell_lead),
         # Nothing opened, so nothing is opening, nor did it fail to come up.
@@ -643,7 +689,7 @@ def run(days: float = 14) -> None:
     try:
         live = prepare(home)
         demo = picker(days)
-        for module, name, value in [*stand_ins(home, live, demo.told), *as_found()]:
+        for module, name, value in made_up(home, live, demo.told):
             setattr(module, name, value)
         demo.run()
     finally:

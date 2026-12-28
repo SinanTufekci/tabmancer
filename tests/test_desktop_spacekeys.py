@@ -497,7 +497,7 @@ def test_enter_in_the_box_sends_to_those_picked_and_opens_nothing(qapp, window, 
     QTest.keyClicks(hud.box, "commit")
     QTest.keyClick(hud.box, K.Key_Return)
     assert shots == sids and len(win.heard) == heard_before + 1
-    assert win.heard[-1] == f"In real mode this would send to {len(sids)} sessions." and not opened
+    assert win.heard[-1] == f"Nothing is sent in the demo. For real, this goes to {len(sids)} sessions." and not opened
     assert space.many == [] and not hud.isVisible() and not hud.box.text() and space.hasFocus()
 
 

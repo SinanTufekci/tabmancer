@@ -365,7 +365,7 @@ def made_up_world(demo: bool, tell: Callable[[str], None] | None = None) -> Gene
             if entry.get("kind") == "background":
                 entry["id"] = entry["sessionId"]  # its job, to attach to: without one Enter found it open already
         told: list[str] = []
-        for module, name, value in [*made_up.stand_ins(home, live, tell or told.append), *made_up.as_found()]:
+        for module, name, value in made_up.made_up(home, live, tell or told.append, window=True):
             kept.append((module, name, getattr(module, name)))
             setattr(module, name, value)
         yield

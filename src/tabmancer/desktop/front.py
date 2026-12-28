@@ -61,7 +61,7 @@ from .. import (
 )
 from .. import viewmodel as VM
 from ..launch import Launch
-from ..sessions import Exit, Session, Status
+from ..sessions import Session, Status
 from ..store import DashSnapshot
 from ..wrapstory import Story
 from . import bitpet, bitsays, look, opening
@@ -352,14 +352,11 @@ class WindowFront(QObject):
         session closed on the way); back on the window's thread by a Signal, Engine.handover_ready opens
         the fresh one. Not told how (H on a member, teamkeys.Surface.hand_over): asked first, as h asks
         (Engine.handover: its checks, the dialog, a busy one queued till it finishes), which then comes
-        back here with the way picked. In the demo: what it would do."""
+        back here with the way picked. In the demo nothing more: what it would do is said (demo.no_handover)."""
         if isinstance(how, AskHow):
             self.window().engine.handover(session)
             return
         if self.window().demo:
-            closes = "closes this one and " if session.exit is Exit.RUNNING else ""
-            self.say_note(actions.Note(f"Nothing is handed over in the demo. For real, this {closes}opens a fresh session "
-                                       f"that starts from the handover of {session.project}.", seconds=10))
             return
         self.start(self.write, session, how, handing=session.project)
 
