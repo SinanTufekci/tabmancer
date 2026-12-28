@@ -106,6 +106,37 @@ def test_allowed_with_the_mouse_and_told_once_the_session_has_it(card, hooks):
     assert not card.isVisible() and card.told == [("shop", "s", True, "")]
 
 
+def marked(text) -> list[str]:
+    """The rows as they are painted: a side's sign, its words, and ↵ with its colour where a line end is drawn."""
+    image, out = text.viewport().grab().toImage(), []
+    for k, row in enumerate(text.rows):
+        words = "".join(run for run, _ in row.runs)
+        x = text.left + (text.metrics.horizontalAdvance(permitcard.AS_IT_IS + words) if words else 0.0)
+        y = text.pad + (k + 0.5) * text.step + 1
+        ground = image.pixelColor(image.width() - 4, round(y))
+        seen = [image.pixelColor(round(x + dx), round(y - 2)) for dx in (12, 13, 14)]
+        ink = max(seen, key=lambda c: abs(c.red() - ground.red()) + abs(c.green() - ground.green()) + abs(c.blue() - ground.blue()))
+        kind = "" if ink == ground else "red" if ink.red() > ink.green() + 40 else "green" if ink.green() > ink.red() + 40 else "grey"
+        out.append(row.side + words + (f"↵{kind}" if kind else ""))
+    return out
+
+
+@pytest.mark.parametrize("tool, given, rows", [
+    ("Edit", ("pears", "cherries"), ["-pears", "+cherries"]),
+    ("Edit", ("pears", "cherries\n"), ["-pears", "+cherries↵grey", "+"]),
+    ("Edit", ("pears\n", "cherries"), ["-pears↵grey", "-", "+cherries"]),
+    ("Edit", ("pears\n", "cherries\n"), ["-pears↵grey", "+cherries↵grey", " "]),
+    ("Edit", ("pears", "pears\nplums"), [" pears↵green", "+plums"]),
+    ("Edit", ("pears\nplums", "pears"), [" pears↵red", "-plums"]),
+    ("Write", "pears\nplums", ["+pears↵grey", "+plums"]),
+    ("Write", "pears\nplums\n", ["+pears↵grey", "+plums↵grey", "+"]),
+    ("Bash", "pears\nplums", ["pears↵grey", "plums"])])
+def test_a_line_end_is_drawn_only_where_the_text_has_one(card, hooks, tool, given, rows):
+    asked = {"Edit": lambda: {"file_path": "C:/demo/a.txt", "old_string": given[0], "new_string": given[1]},
+             "Write": lambda: {"file_path": "C:/demo/a.txt", "content": given}, "Bash": lambda: {"command": given}}[tool]()
+    assert marked(shown(card, hooks.asks("s", tool, **asked)).text) == rows
+
+
 def test_no_key_allows(card, hooks, qapp):
     permit = hooks.asks("s", command=LONG)
     shown(card, permit)

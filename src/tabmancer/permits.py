@@ -219,6 +219,7 @@ Runs = tuple[tuple[str, bool], ...]  # (text, mark): mark, the text stands for s
 class Line:
     side: str  # "" a command's; of a file: "-" gone, "+" new, " " as it was
     runs: Runs
+    ends: str = ""  # whose text has a line end behind it: "-" only the old, "+" only the new, " " all that have the line
 
 
 @dataclass(frozen=True)
@@ -244,7 +245,7 @@ def written(permit: Permit) -> Written:
     tool, given, cwd = permit.tool, permit.input, permit.cwd
     note, also = runs(str(given.get("description") or "").strip()), []
     if tool in SHELLS:
-        lines = tuple(Line("", runs(line)) for line in str(given.get("command") or "").split("\n"))
+        lines = _lines("", str(given.get("command") or ""))
         if given.get("run_in_background"):
             also.append("It runs on in the background.")
         whole = len(lines) == 1 and not also and not any(mark for _, mark in (*lines[0].runs, *note))
@@ -260,7 +261,7 @@ def written(permit: Permit) -> Written:
         mode = str(given.get("edit_mode") or "replace")
         verb = "write a file" if tool == "Write" else "change a notebook"
         text = str(given.get("content" if tool == "Write" else "new_source") or "")
-        lines = tuple(Line("+", runs(line)) for line in text.split("\n"))
+        lines = _lines("+", text)
         full = os.path.join(cwd, where)
         if tool == "Write" and not full.startswith(("\\\\", "//")) and os.path.exists(full):
             also.append("The file is there already: all of it is replaced.")
@@ -279,15 +280,22 @@ def _bare(said: object) -> str:
     return "".join(text for text, _ in runs(str(said)))
 
 
+def _lines(side: str, text: str) -> tuple[Line, ...]:
+    """A text by itself: every line but its last has a line end behind it."""
+    *ended, last = text.split("\n")
+    return (*(Line(side, runs(line), " ") for line in ended), Line(side, runs(last)))
+
+
 def _changes(old: str, new: str) -> tuple[Line, ...]:
     gone, come = old.split("\n"), new.split("\n")
+    olds, news = _lines("-", old), _lines("+", new)
     out: list[Line] = []
     for what, a, b, c, d in difflib.SequenceMatcher(None, gone, come, autojunk=False).get_opcodes():
         if what == "equal":
-            out += (Line(" ", runs(line)) for line in gone[a:b])
+            for was, now in zip(olds[a:b], news[c:d], strict=True):  # the last line of one may go on in the other
+                out.append(Line(" ", was.runs, was.ends if was.ends == now.ends else "-" if was.ends else "+"))
         else:
-            out += (Line("-", runs(line)) for line in gone[a:b])
-            out += (Line("+", runs(line)) for line in come[c:d])
+            out += (*olds[a:b], *news[c:d])
     return tuple(out)
 
 
