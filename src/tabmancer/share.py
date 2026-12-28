@@ -80,6 +80,11 @@ def taken(place: Place, path: Path, words: str, copied: bool) -> str:
     return f"{place.label} is open with the words. Add the card to the post: it is saved as {path}."
 
 
+def film_refusal() -> str:
+    """Why no film is made of your week here; "" when one is. The demo says so (demo.stand_ins)."""
+    return ""
+
+
 def open_page(address: str) -> None:
     webbrowser.open(address)
 

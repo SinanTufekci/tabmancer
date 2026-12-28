@@ -47,14 +47,14 @@ def projects(sessions: list[Session]) -> list[Project]:
     for workspace in workspaces.load().values():
         for entry in workspace.entries:
             found.setdefault(folder_key(entry.cwd), Project(entry.cwd))
-    alive = [p for p in found.values() if Path(p.cwd).is_dir()]
+    alive = [p for p in found.values() if workspaces.is_folder(p.cwd)]
     return sorted(alive, key=lambda p: (p.last is None, -(p.last.timestamp() if p.last else 0), p.name.casefold()))
 
 
 def match(name: str, known: list[Project]) -> Project | None:
     """A folder path, or the name of a recent project (its most recent folder of that name)."""
     path = Path(os.path.expanduser(name))
-    if path.is_dir():
+    if workspaces.is_folder(path):
         return Project(str(path.resolve()))
     return next((p for p in known if p.name.casefold() == name.casefold()), None)
 
@@ -542,7 +542,7 @@ class NewForm:
         A folder typed in the box is ticked (the next Enter starts); with nothing ticked, the
         highlighted folder is ticked and started; with nothing to tick, a note."""
         path = Path(os.path.expanduser(typed.strip())) if typed and typed.strip() else None
-        if path is not None and path.is_dir():
+        if path is not None and workspaces.is_folder(path):
             key = folder_key(str(path))
             if key not in self.ticked:
                 return Enter(TICK, key)
@@ -630,7 +630,7 @@ def find(typed: str, projects: list[Project]) -> list[Project]:
     hits = [p for p in projects if matches(needle, p)]
     hits.sort(key=lambda p: not all(w in _seps(p.name).casefold() for w in words))  # stable: newest first still
     path = Path(needle)
-    if path.is_dir():
+    if workspaces.is_folder(path):
         key = folder_key(str(path))
         same = next((p for p in projects if folder_key(p.cwd) == key), None) or Project(str(path.resolve()))
         hits = [same, *(p for p in hits if folder_key(p.cwd) != key)]

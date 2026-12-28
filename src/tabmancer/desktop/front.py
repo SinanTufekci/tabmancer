@@ -61,7 +61,7 @@ from .. import (
 )
 from .. import viewmodel as VM
 from ..launch import Launch
-from ..sessions import Session, Status
+from ..sessions import Exit, Session, Status
 from ..store import DashSnapshot
 from ..wrapstory import Story
 from . import bitpet, bitsays, look, opening
@@ -249,6 +249,8 @@ class WindowFront(QObject):
 
     def note_of(self, note: actions.Note, kind: str = "", spoken: Spoken | None = None) -> None:
         """A note in Bit's bubble. kind: what of its speech it is (bitsays); spoken: the sessions it is about."""
+        if self.window().demo and note.words.startswith("Opened "):  # nothing did: the demo's tell said what would have
+            return
         self.window().say_note(note.words, float(note.seconds or 4), note.severity, kind, spoken)
         self.heard.emit(note.words, float(note.seconds or 4), note.severity)
 
@@ -350,9 +352,14 @@ class WindowFront(QObject):
         session closed on the way); back on the window's thread by a Signal, Engine.handover_ready opens
         the fresh one. Not told how (H on a member, teamkeys.Surface.hand_over): asked first, as h asks
         (Engine.handover: its checks, the dialog, a busy one queued till it finishes), which then comes
-        back here with the way picked."""
+        back here with the way picked. In the demo: what it would do."""
         if isinstance(how, AskHow):
             self.window().engine.handover(session)
+            return
+        if self.window().demo:
+            closes = "closes this one and " if session.exit is Exit.RUNNING else ""
+            self.say_note(actions.Note(f"Nothing is handed over in the demo. For real, this {closes}opens a fresh session "
+                                       f"that starts from the handover of {session.project}.", seconds=10))
             return
         self.start(self.write, session, how, handing=session.project)
 
@@ -406,6 +413,10 @@ class WindowFront(QObject):
         """The whole team handed over on a thread of its own (actions.write_team_handover: its members'
         tabs closed, its lead resumed once to write the handover and the line-up, minutes); back by a
         Signal, Engine.team_handover_ready shows them (ask_team_start)."""
+        if self.window().demo:
+            self.say_note(actions.Note(f"Nothing is handed over in the demo. For real, the lead of {team.name} writes where the "
+                                       "team stands, and a fresh team goes on from there.", seconds=10))
+            return
         self.start(self.write_team, team, members, handing=f"team {team.name}")
 
     def write_team(self, team: teams.Team, members: dict[str, Session | None]) -> None:
@@ -475,6 +486,8 @@ class WindowFront(QObject):
         self.window().opener.go_to(session)
 
     def put_on_clipboard(self, text: str) -> None:
+        if self.window().demo:  # what you copied yourself stays
+            return
         QApplication.clipboard().setText(text)
 
     def close_tabs(self, members: dict[str, Session]) -> None:
@@ -645,6 +658,9 @@ class WindowFront(QObject):
         """A member's message, once it waits for you: typed into its tab on a thread of its own
         (alerts.type_note; Engine.typed says how it went), where the window types in (types_in); else on the
         clipboard with its tab in front."""
+        if self.window().demo:
+            self.say_note(actions.Note(f"Nothing is typed in the demo. For real, this goes into the tab of {who}.", seconds=8))
+            return
         if self.types_in([session], message):
             self.start(self.type_note_now, session, who, message)
             return

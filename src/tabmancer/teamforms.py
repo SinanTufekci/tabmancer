@@ -13,7 +13,7 @@ import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import improve, picks, teams
+from . import improve, picks, teams, workspaces
 from .actions import Note
 from .config import UI_TRIES, Busy
 from .newforms import CAP_SHORT
@@ -450,12 +450,12 @@ class TeamForm:
         return [problem for problem, wrong in (
             ("a name", not name),
             (f"another name: {name} exists already", name in self.taken),
-            ("a project folder that exists", not folder or not Path(folder).is_dir()),
+            ("a project folder that exists", not folder or not workspaces.is_folder(folder)),
             ("the goal", not goal),
             ("a member besides the lead", not deciding and not peers and not any(not m.lead for m in members)),
             ("two members at least, as peers (or a lead line)", peers and len(members) < 2),
             ("for worktrees, the top folder of a git repository", self.worktrees and folder
-             and Path(folder).is_dir() and not self.is_repository(folder)),
+             and workspaces.is_folder(folder) and not self.is_repository(folder)),
             # A fresh member would start in the old one's worktree, on its branch, with its work in it.
             (f"another name: an earlier team {name} left its worktrees in this project", self.worktrees and name
              and folder and any(Path(folder, *teams.WORKTREES, f"{name}-{m.name}").exists() for m in members)),
@@ -537,7 +537,7 @@ class TeamForm:
         """Claude reads the goal and the project's top level and suggests the team's size, and why, with
         a line-up (suggested then puts it in). One call on your plan; it is yours to change after."""
         _, folder, goal, _ = fields.read()
-        if not goal or not folder or not Path(folder).is_dir():
+        if not goal or not folder or not workspaces.is_folder(folder):
             return SuggestAsk(Note("Write the goal and the project folder first: the line-up is suggested for them.",
                                    "warning", 5))
         here = self.teams_here(folder)

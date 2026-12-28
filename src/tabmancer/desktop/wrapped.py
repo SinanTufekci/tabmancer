@@ -565,6 +565,9 @@ class WrappedDialog(QDialog):
         """Made while you go on watching: a second film waits for the first."""
         if self.story is None or self.filming is not None:
             return
+        if refused := share.film_refusal():
+            self.say(Note(refused, seconds=8))
+            return
         try:
             show = self.made(self.show_key)(replace(self.story, names=self.names))
         except Exception as error:  # noqa: BLE001

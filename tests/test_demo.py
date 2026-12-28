@@ -13,7 +13,8 @@ CORE_STAND_INS = {
     "sessions._agents_json", "focus.focus_tab", "focus.close_tab", "toast.show", "typein.write_keys",
     "rename.rename", "handover.write_itself", "summarize.ask", "usage.read_usage", "usage.read_codex", "bgjobs._run",
     "report.save", "stats.write_files", "shutdowns.recent_shutdowns", "gitstate.read", "agy.home", "share.open_page",
-    "share.reveal", "browsers.places", "actions.close_tabs",
+    "share.reveal", "browsers.places", "actions.close_tabs", "agy._captured", "updates.check_now",
+    "card.downloads", "claudeupdate.installed", "teams.project_files", "teams.repository_root",
 }
 
 
@@ -108,3 +109,44 @@ def test_the_demos_sessions_left_you_notes_and_reading_them_adds_none(tmp_path, 
     named = {session.session_id: session.title for session in dash.sessions.values()}
     assert inbox.notes() == notes and all(note.who == (named[note.session_id] if not note.team else note.who) for note in notes)
     assert {(note.team, note.who) for note in notes if note.team} == {("shop", "tests"), ("shop", "lead")}
+
+
+def test_improve_and_route_have_a_ready_answer_and_say_so(tmp_path, monkeypatch):
+    from tabmancer import improve, unirouter
+
+    told = []
+    for module, name, value in [*demo.stand_ins(tmp_path, [], told.append), *demo.as_found()]:
+        monkeypatch.setattr(module, name, value)
+    monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: pytest.fail(f"started {args}"))
+    goal = improve.improve_goal("Add a dark theme\nand a switch for it", "")
+    assert goal.startswith("Add a dark theme\nand a switch for it\n") and "test" in goal
+    assert len(improve.improve_message("fix the login page now\nwrite the guide anew", []).splitlines()) == 2  # a session each
+    shop = f"{demo.ROOT}{os.sep}shop"
+    assert unirouter.suggest_plan(goal, [shop], working=[], taken=set(), refresh_agy=True).kind != "new_team"  # still one matter
+    team = unirouter.suggest_plan("Add a checkout with card payment", [shop], working=[], taken=set(), refresh_agy=True)
+    assert team.team_name == "checkout-flow" and told == [demo.NO_MODEL] * 4
+
+
+def test_the_demos_projects_can_be_picked_and_none_of_yours(tmp_path, monkeypatch):
+    from tabmancer import newforms, sessions
+
+    live = demo.prepare(tmp_path / "home")
+    for module, name, value in [*demo.stand_ins(tmp_path, live, print), *demo.as_found()]:
+        monkeypatch.setattr(module, name, value)
+    names = {project.name for project in newforms.projects(sessions.find_sessions())}
+    assert names >= {"shop", "api-server", "pcb-router", "cli-tool"}
+    assert newforms.match(str(tmp_path), []) is None
+
+
+def test_what_would_open_names_no_folder_of_yours(tmp_path):
+    from pathlib import Path
+
+    from tabmancer import launch
+
+    told = []
+    open_tabs = next(value for module, name, value in demo.stand_ins(tmp_path, [], told.append) if (module, name) == (launch, "open_tabs"))
+    one = launch.Launch(title="shop-api", cwd=f"{demo.ROOT}{os.sep}shop", mode=launch.Mode.NEW, session_id="", options=(
+        "--settings", str(tmp_path / "config" / "shop.json"), "--append-system-prompt-file", str(tmp_path / "roles" / "api.md")))
+    assert open_tabs([one]) == [] and open_tabs([one], "a window") == []
+    assert "claude" in told[0] and "shop" in told[0]
+    assert tmp_path.name not in told[0] and str(Path.home()) not in told[0]
