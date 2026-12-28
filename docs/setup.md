@@ -38,7 +38,10 @@ for who has no Python or would rather not type. It carries [uv](https://docs.ast
   notes on GitHub, and it is built there from this repository (`packaging/windows`).
 - Windows' Settings > Apps takes it away again. Your sessions, teams and tabmancer's settings (`%APPDATA%\tabmancer`)
   stay; what tabmancer added to Codex or Antigravity goes, unless another tabmancer is there to use it.
-- `tabmancer-setup.exe /S` installs without a window. Installed with uv or pipx already? You do not need it.
+- Installed with uv or pipx already? You do not need it, but you can move over. It asks: take the old one's place (your
+  settings, teams and sessions stay, shortcuts and hooks follow, and the old one goes last, once the new one starts), or go
+  beside it. One installed from its source is never taken away.
+- `tabmancer-setup.exe /S` installs without a window, beside an old one; `/S /MOVE` takes its place.
 
 ### One line on macOS and Linux
 

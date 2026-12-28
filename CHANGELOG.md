@@ -6,6 +6,10 @@
   menu and takes it away again with `--remove` ([the line](README.md#try-it)).
 - **`tabmancer shortcut` puts tabmancer into the applications menu on Linux and macOS**, with Bit's head; `tabmancer shortcut off`
   takes it away, on Windows too. Started from there or at login, it finds the programs your terminal finds.
+- **The Windows setup can take the place of a tabmancer that uv or pipx installed.** It asks first. Your settings, teams and
+  sessions stay, your shortcuts and hooks open the new one, and the old one goes last, once the new one starts; if anything
+  fails, it stays. Codex then asks once more about tabmancer's two hooks. `tabmancer doctor` says when there are two, which one
+  the command starts and how to take the other away.
 - **Allow or refuse a permission from the List and from Space.** Off until you switch it on in `Settings > Allow or refuse from here`,
   which tells its risk first. The row of a Claude Code session that needs your OK shows the command with `Allow once` and `Refuse`;
   what is too long to read there opens with `Look`. One request at a time, and only the mouse allows.
