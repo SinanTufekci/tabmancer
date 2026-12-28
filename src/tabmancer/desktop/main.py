@@ -89,6 +89,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from .. import (
     __version__,
@@ -711,6 +712,7 @@ class MainWindow(QMainWindow):
         self.signin.read.connect(self.accounts_read)
         self.signin.said.connect(self.say_note)
         self.reading_accounts = False  # A pressed, its accounts not read yet
+        self.accounts_over: unifiednew.UnifiedNewDialog | None = None  # the New window they were asked from
         self.for_pick = False  # a button, or a menu's row, of the picked one is being done (as_picked)
         self.popup: actmenu.Menu | None = None  # a card's or a row's menu, while it is shown
         self.leaving = False  # closing anyway: the handovers queued here dropped (CloseDialog), or the app quit
@@ -3048,6 +3050,7 @@ class MainWindow(QMainWindow):
             tint=self.teams.space.next_tint(), worn=self.worn_tints(),
         )
         asked.said.connect(self.tell_note)
+        asked.accounts_wanted.connect(partial(self.accounts_from_new, asked))
         asked.session_requested.connect(self.start_unified_sessions)
         asked.heads_go.connect(lambda heads, tint: self.keep_heads(heads, tint, asked.picked_tint))  # just before team_made
         asked.team_made.connect(self.team_made)
@@ -3542,19 +3545,28 @@ class MainWindow(QMainWindow):
             self.reading_accounts = True
             self.signin.fetch()
 
+    def accounts_from_new(self, asked: unifiednew.UnifiedNewDialog) -> None:
+        """The same over the New window, which stays: a folder added there is one to pick in it at once."""
+        self.accounts_over = asked
+        self.accounts_key()
+
     def accounts_read(self, shown: Seen | None) -> None:
         """The accounts read: the dialog, saying how many sessions are stopped at a usage limit only once c,
         which continues them, is done here too. None: they could not be read (said in red): no dialog, and A
         reads them again."""
         self.reading_accounts = False
+        over, self.accounts_over = self.accounts_over, None
         if shown is None:
             return
         snap = self.snap
         stopped = sum(1 for s in snap.sessions.values() if VM.at_limit(s)) if snap is not None and "c" in HERE else 0
-        asked = AccountsDialog(self, shown, stopped, self.accent)
+        new = over if over is not None and isValid(over) and over.isVisible() else None
+        asked = AccountsDialog(new or self, shown, stopped, self.accent)
         asked.chosen.connect(self.signin.sign_in)
         asked.folder_chosen.connect(self.signin.sign_in)
         asked.profiles_changed.connect(self.profiles_changed)
+        if new is not None:
+            asked.profiles_changed.connect(new.accounts_changed)
         asked.open()
 
     def profiles_changed(self) -> None:

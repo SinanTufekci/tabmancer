@@ -32,7 +32,7 @@ from test_desktop_handover import until
 from tabmancer import accounts, accountwords, browsers, claudeupdate, config, demo, launch, shutdowns, usage
 from tabmancer import viewmodel as VM
 from tabmancer.config import config_dir
-from tabmancer.desktop import frame, look, signin
+from tabmancer.desktop import crewsession, frame, look, signin, unifiednew
 from tabmancer.desktop.house import Cell
 from tabmancer.desktop.signin import Accounts, AccountsDialog
 
@@ -400,3 +400,41 @@ def test_with_no_browser_but_the_systems_own_way_there_is_no_place_to_pick(qapp)
     assert chosen == [("b@example.com", browsers.DEFAULT, [])]
     holder.deleteLater()
     qapp.processEvents()
+
+
+def test_new_session_leads_to_where_another_account_is_added_and_stays(qapp, window, world, tmp_path):
+    shown = window()
+    shown.new_sessions_key()
+    (new,) = [d for d in shown.findChildren(unifiednew.UnifiedNewDialog) if d.isVisible()]
+    row = new.account
+    assert new.card.shown_rows()[:2] == ["cli", "account"] and row.shown("") == "you@example.com"
+    assert row.about[1] == accountwords.OTHER_WHY and row.door == accountwords.OTHER_DOOR
+    new.prompt.setPlainText("Add a gift card field")
+    row.setFocus()
+    QTest.keyClick(row, Qt.Key.Key_Right)  # an arrow opens nothing
+    qapp.processEvents()
+    assert not shown.reading_accounts
+    row.grab()
+    QTest.mouseClick(row, Qt.MouseButton.LeftButton, pos=row.spots[crewsession.DOOR].center().toPoint())
+    until(qapp, lambda: new.findChildren(AccountsDialog))
+    (asked,) = new.findChildren(AccountsDialog)
+    asked.save_profiles([accounts.ClaudeProfile("Work", tmp_path / "work")])
+    asked.reject()
+    qapp.processEvents()
+    assert new.isVisible() and new.prompt.toPlainText() == "Add a gift card field"
+    assert row.door == "" and [row.shown(word) for word in row.words_] == ["your usual", "Work"]
+    assert row.about[0] == "you@example.com"  # the usual one stays picked
+    row.setFocus()
+    QTest.keyClick(row, Qt.Key.Key_Right)
+    assert "Nobody is signed in there yet" in row.about[0]
+    new.reject()
+    press_a(qapp, shown).reject()  # A alone is the dashboard's, as ever
+
+
+def test_with_one_account_ever_seen_new_session_says_nothing_of_it(qapp, window, world, monkeypatch):
+    monkeypatch.setattr(accounts, "known", lambda: [(accounts.claude(), "")])
+    shown = window()
+    shown.new_sessions_key()
+    (new,) = [d for d in shown.findChildren(unifiednew.UnifiedNewDialog) if d.isVisible()]
+    assert "account" not in new.card.shown_rows()
+    new.reject()
