@@ -96,6 +96,7 @@ def test_something_told_is_no_answer_to_what_it_asks():
     ("I need the contract text for the start page.", "I need the content text for the start page."),
     ("Which internal address should the mail server use?", "Which international address should the mail server use?"),
     ("Shall the price be shown with tax?", "Shall the price be shown without tax?"),
+    ("The key for the shop is missing. Where is the test one?", "The key for the shop is missing. Where is the live one?"),
 ])
 def test_two_needs_a_word_apart_are_two(first, then):
     """The first would be put away unread for the second, left later in the same turn."""
