@@ -244,9 +244,10 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
     sessions, here = list(sessions), str(folder())
     fresh = [s for s in sessions if any((here, row[0]) not in _done for row in s.for_you)]
     try:
-        asked = [note for note in _look() if not note.left]
+        kept = _look()
     except FileNotFoundError:
-        asked = []
+        kept = []
+    asked = [note for note in kept if not note.left]
     waiting = {note.session_id: note for note in asked if not note.away}
     for session in sessions if waiting else ():
         note = waiting.get(session.session_id)
@@ -263,10 +264,14 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
             if at >= since and (left or ends_for_you and session.exit.value == "running"):
                 before = [] if left else [note for note in asked if note.session_id == session.session_id]
                 written = session.prompt_at.timestamp() if session.prompt_at else 0.0  # the same words after it: asked anew
-                if not any(note.words == clip(plain(words)) and note.at >= written for note in before):
-                    leave(words, kind, session_id=session.session_id, who=who, team=team, cli=session.cli, cwd=session.cwd,
+                # left while it worked, and said once more at the end of the same turn
+                told = not left and any(note.left and note.kind == NEEDS and note.session_id == session.session_id and
+                                        written <= note.at <= at and asks.same_matter(note.words, words) for note in kept)
+                if not told and not any(note.words == clip(plain(words)) and note.at >= written for note in before):
+                    note = leave(words, kind, session_id=session.session_id, who=who, team=team, cli=session.cli, cwd=session.cwd,
                           left=left, key=key, at=at)
-                    _mark([note for note in before if not note.away], "read", "away")
+                    kept.append(note)
+                    _mark([one for one in before if not one.away], "read", "away")
             _done.add((here, key))
 
 
