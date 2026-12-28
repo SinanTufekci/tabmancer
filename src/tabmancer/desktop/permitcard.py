@@ -41,7 +41,7 @@ class Row:
     number: int  # of its line, 0 where it goes on from the row above
     side: str
     runs: tuple[tuple[str, bool], ...]  # (text, whether it is a mark)
-    ends: bool  # its line ends here
+    ends: str  # whose line end stands behind it (Line.ends), "" without one, or where its line goes on
 
 
 class CommandText(QAbstractScrollArea):
@@ -93,15 +93,15 @@ class CommandText(QAbstractScrollArea):
             row: list[tuple[str, bool]] = []
             used, first = 0.0, True
 
-            def end(last: bool, number: int = number, side: str = line.side) -> None:
+            def end(ends: str = "", number: int = number, side: str = line.side) -> None:
                 nonlocal row, used, first
-                out.append(Row(number if first else 0, side, tuple(row), last))
+                out.append(Row(number if first else 0, side, tuple(row), ends))
                 row, used, first = [], 0.0, False
 
             for text, mark in line.runs:
                 if mark:
                     if used and used + self.plate(text) + 2 > room:
-                        end(False)
+                        end()
                     row.append((text, True))
                     used += self.plate(text) + 2
                     continue
@@ -117,8 +117,8 @@ class CommandText(QAbstractScrollArea):
                         used += self.metrics.horizontalAdvance(AS_IT_IS + text[:fits])
                         text = text[fits:]
                     if text:
-                        end(False)
-            end(True)
+                        end()
+            end(line.ends)
         return out
 
     def fits(self, text: str, room: float) -> int:
@@ -166,10 +166,10 @@ class CommandText(QAbstractScrollArea):
             y = top + k * self.step
             if y > whole.bottom():
                 break
-            self.draw_row(p, self.rows[k], QRectF(0, y, whole.width(), self.step), last=k == len(self.rows) - 1)
+            self.draw_row(p, self.rows[k], QRectF(0, y, whole.width(), self.step))
         p.end()
 
-    def draw_row(self, p: QPainter, row: Row, box: QRectF, last: bool) -> None:
+    def draw_row(self, p: QPainter, row: Row, box: QRectF) -> None:
         if row.side in UNDER:
             p.fillRect(box, QColor(UNDER[row.side]))
         base = box.center().y() + (self.metrics.ascent() - self.metrics.descent()) / 2
@@ -193,9 +193,9 @@ class CommandText(QAbstractScrollArea):
             p.setPen(QColor(INK.get(row.side, self.ink if row.side != " " else look.MUTED)))
             p.drawText(QPointF(x, base), AS_IT_IS + text)
             x += self.metrics.horizontalAdvance(AS_IT_IS + text)
-        if row.ends and self.several and not last:  # where a line ends: the next one is a command of its own
+        if row.ends:  # what comes behind it is a line of its own; red or green, where only the old or the new text has it
             y = box.center().y() + 1
-            p.setPen(QPen(QColor(look.DIM), 1.1))
+            p.setPen(QPen(QColor(SIDES.get(row.ends, look.DIM)), 1.1))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawPolyline(QPolygonF([QPointF(x + 13, y - 4), QPointF(x + 13, y), QPointF(x + 5, y)]))
             p.drawPolyline(QPolygonF([QPointF(x + 8, y - 3), QPointF(x + 5, y), QPointF(x + 8, y + 3)]))

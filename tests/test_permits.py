@@ -204,6 +204,19 @@ def test_a_change_written_out():
     assert written("Edit", file_path="a.py", old_string="a", new_string="b").also == ()
 
 
+@pytest.mark.parametrize("old, new, lines", [
+    ("pears", "cherries", ["-pears", "+cherries"]),
+    ("pears", "cherries\n", ["-pears", "+cherries|", "+"]),
+    ("pears\n", "cherries", ["-pears|", "-", "+cherries"]),
+    ("pears\n", "cherries\n", ["-pears|", "+cherries|", " "]),
+    ("a\nb", "a\nc", [" a|", "-b", "+c"]),
+    ("def f():", "def f():\n    pass", [" def f():|+", "+    pass"]),  # as it was, but only the new text goes on behind it
+    ("a\nb", "a", [" a|-", "-b"])])
+def test_each_side_of_a_change_has_its_own_line_ends(old, new, lines):
+    change = written("Edit", file_path="a.py", old_string=old, new_string=new)
+    assert [line.side + shown(line.runs) + (f"|{line.ends}".rstrip() if line.ends else "") for line in change.lines] == lines
+
+
 def test_a_file_written_out(tmp_path):
     (tmp_path / "there.txt").write_text("x", encoding="utf-8")
     new, old = (written("Write", cwd=str(tmp_path), file_path=name, content="a\nb") for name in ("new.txt", "there.txt"))
