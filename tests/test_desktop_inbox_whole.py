@@ -176,7 +176,7 @@ def test_a_note_all_its_way_in_the_moving_window(qapp, win, monkeypatch):
     assert (slip.who, slip.why_not, slip.tab, space.notes[0].session) == ("lead", "", "Its tab", "fresh-lead")
 
 
-def test_twelve_at_once_are_not_twelve_flights_and_none_is_flown_later(qapp, win):
+def test_of_twelve_at_once_three_fly_and_none_is_flown_later(qapp, win):
     space = win.teams.space
     space.set_motion("full")
     names, before = [m.name for m in win.snap.team_states["shop"].team.members], len(win.inbox.box.notes)
@@ -191,7 +191,7 @@ def test_twelve_at_once_are_not_twelve_flights_and_none_is_flown_later(qapp, win
         most = max(most, sum(g.flow is not None and g.flow.start <= now for g in space.flows.going))
         qapp.processEvents()
         time.sleep(0.005)
-    assert most < 12, "all of them move at once"
+    assert most <= 3, f"{most} move at once"
     read(qapp, win)
     assert not [g for g in space.flows.going if g.b == YOU]
 

@@ -227,37 +227,6 @@ def same_matter(one: str, other: str) -> bool:
 _COMMON = {word[:4] for word in re.findall(r"\w+", (
     "that this with from have what which when would should could your before until then they them there these need needs want "
     "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
-_SMALL = set(re.findall(r"\w+", (  # the few words that change no sense: any other that differs makes it another need
-    "a an the s is are of what which do does have has please bir ve da de ne nedir hangi hangisi lazim gerek gerekli gerekiyor lutfen")))
-_ENDINGS = set(re.findall(r"\w+", "s es i u a e yi yu ya ye ni nu na ne si su da de ta te"))
-
-
-def _same_word(one: str, other: str) -> bool:
-    """The same word whole, or a longer one with a plain ending (yanit, yaniti; service, services)."""
-    short, long = sorted((one, other), key=len)
-    return short == long or len(short) > 4 and long.startswith(short) and long[len(short):] in _ENDINGS
-
-
-def said_again(old: str, new: str) -> bool:
-    """Whether a note only says an earlier one of its session once more in other words, so surely that it may take its
-    place: what each says first is all in the other, in the same order, and most of whatever else the old one says is in
-    the new one. One word that is another (the header for the footer, plan 2 for plan 1) makes it another matter."""
-    def about(words: str) -> list[list[str]]:
-        found = ([word for word in re.findall(r"\w+", fold(one)) if word not in _SMALL] for one in SENTENCE_END.split(words))
-        return [one for one in found if one]
-
-    def places(words: list[str], among: list[str]) -> list[int]:
-        return [next((n for n, other in enumerate(among) if _same_word(word, other)), -1) for word in words]
-
-    of_old, of_new = about(old), about(new)
-    if not of_old or not of_new or len(of_old[0]) < 3:
-        return False
-    all_old, all_new = ([word for one in words for word in one] for words in (of_old, of_new))
-    there, back = places(of_old[0], all_new), places(of_new[0], all_old)
-    return (min(*there, *back) >= 0 and there == sorted(there) and back == sorted(back)
-            and all(2 * sum(n >= 0 for n in places(one, all_new)) > len(one) for one in of_old[1:]))
-
-
 Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON
 ROWS = 24  # of a session, the last ones
 
