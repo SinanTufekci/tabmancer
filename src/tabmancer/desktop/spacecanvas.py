@@ -1625,6 +1625,7 @@ class SpaceCanvas(QWidget):
         self.inbox_hud.hide()  # till the notes are read
         self.slides = {self.left_hud: Slide(self.left_hud, -1), self.activity_hud: Slide(self.activity_hud, 1),
                        self.inbox_hud: Slide(self.inbox_hud, 1), self.right_hud: Slide(self.right_hud, 1)}
+        self.card_room: tuple[int, ...] = ()
         self._folds: dict[QWidget, bool] = {}  # a panel folded to its button, or not, when it was placed last
 
         self.left_hud.layout_changed.connect(self.layout_huds)
@@ -1752,6 +1753,13 @@ class SpaceCanvas(QWidget):
         self._glide_up_next()
         self.slides[self.right_hud].leave()
 
+    def set_card_room(self, *room: int) -> None:
+        """How high the card is that stands on the bar at the right, the best first and what it can do with; none: no card.
+        The inbox leaves it that, down to its own line."""
+        if room != self.card_room:
+            self.card_room = room
+            self.layout_huds()
+
     def _glide_up_next(self) -> None:
         """The panels laid out anew; Up next, wider or narrower now, glides from where its left edge was."""
         slide = self.slides[self.activity_hud]
@@ -1850,13 +1858,17 @@ class SpaceCanvas(QWidget):
             if has_inbox:
                 wide, y = rw or min(ACTIVITY_WIDTH, max(244, int(w * 0.24))), act_rect.bottom() + 1 + 8
                 if not self.preview_open:
-                    cramped = h - y - 76 < LEAST_INBOX
+                    least_room = min(LINE_TALL, h - y - 76)
+                    room_here = next((left for n in self.card_room if (left := h - 73 - n - y) >= least_room), h - y - 76)
+                    cramped = room_here < LEAST_INBOX
                     if cramped != notes.cramped:
                         notes.cramped = cramped
                         notes.stand(cramped, False)
                     if notes.collapsed and up.folded:  # both are buttons, and leave the space alone
                         wide = INBOX_BUTTON
-                    in_box = QRect(w - wide - MARGIN, y, wide, notes.tall(max(LINE_TALL, h - y - 76), wide))
+                    if notes.insists:  # opened by hand: over a card's scene, too
+                        room_here = h - y - 76
+                    in_box = QRect(w - wide - MARGIN, y, wide, notes.tall(max(LINE_TALL, room_here), wide))
                 elif up.folded and notes.folded:  # one line for the two of them
                     in_box = QRect(w - rw - MARGIN, right_from, rw - aw - 8, LINE_TALL)
                 else:
