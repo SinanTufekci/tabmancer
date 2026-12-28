@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
@@ -684,6 +685,26 @@ def window_or_install(parser: argparse.ArgumentParser | None = None, demo: bool 
     return 1 if view else 0
 
 
+LIBRARIES_URL = "https://github.com/SinanTufekci/tabmancer/blob/main/docs/setup.md#libraries-the-window-needs-on-linux"
+
+
+def window_code() -> Callable[..., int] | None:
+    """What opens the window. None, with a word instead of a traceback, on a Linux without one of the libraries Qt takes from
+    the system."""
+    try:
+        from .desktop.main import run
+    except ImportError as error:
+        lacks = re.match(r"(lib[\w.+-]+): cannot open shared object file", str(error))
+        if lacks is None:
+            raise
+        print(f"The window needs a library this system does not have yet: {lacks[1]}. What brings it and the others:\n"
+              f"  {LIBRARIES_URL}", file=sys.stderr)
+        if has_textual():
+            print(f"Until then, the dashboard in the terminal: {PROG} {shortcuts.TERMINAL}", file=sys.stderr)
+        return None
+    return run
+
+
 def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 14,
                    include_all: bool = False, tabs_window: str = "", view: str = "") -> int:
     """`tabmancer desktop`: the dashboard in a Qt window, from the desktop extra, listing the sessions
@@ -708,9 +729,10 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
         from . import launch, loginshell
 
         asked = None if _stay else loginshell.ask()  # it answers while Qt is imported; on its own, it has a terminal's
-        from .desktop.main import run as run_dashboard
-
+        run_dashboard = window_code()
         loginshell.take(asked)
+        if run_dashboard is None:
+            return 1
         with launch.gui_tabs(tabs_window or shortcuts.DASHBOARD_WINDOW, chosen=bool(tabs_window)):
             return run_dashboard(demo=demo, days=days, include_all=include_all, **({"view": view} if view else {}))
     if not monitor:  # a team named, not --monitor
@@ -728,9 +750,10 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
     from . import launch, loginshell
 
     asked = None if _stay else loginshell.ask()
-    from .desktop.main import run as run_dashboard
-
+    run_dashboard = window_code()
     loginshell.take(asked)
+    if run_dashboard is None:
+        return 1
     with launch.gui_tabs(tabs_window or shortcuts.DASHBOARD_WINDOW, chosen=bool(tabs_window)):
         return run_dashboard(demo=demo, days=days, include_all=include_all, **({"view": view} if view else {}))
 

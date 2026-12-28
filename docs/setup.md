@@ -57,9 +57,21 @@ It needs no administrator and asks nothing. The script is
 - has uv install tabmancer with both dashboards, about 130 MB, on a Python 3.13 (uv brings one where there is none);
 - puts tabmancer into your menu, on macOS into `Applications` in your home folder, and its command on your PATH.
 
+Run again, it brings the newest version. A tabmancer from pipx or from a folder of its source is left as it is.
+
+### Libraries the window needs on Linux
+
 On a Linux with few packages the window can lack some of the system's libraries. The script then names them and the line
-that brings them; it never uses `sudo` itself. Run again, it brings the newest version. A tabmancer from pipx or from a
-folder of its source is left as it is.
+that brings them; it never uses `sudo` itself. On Debian and Ubuntu it is this one:
+
+```sh
+sudo apt-get install libegl1 libgl1 libopengl0 libfontconfig1 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 \
+  libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xkb1
+```
+
+Until they are there, `tabmancer --terminal` opens the dashboard in the terminal.
+
+### Taking it away
 
 To take tabmancer away: `curl -LsSf https://github.com/SinanTufekci/tabmancer/releases/latest/download/install.sh | sh -s -- --remove`. Your sessions, teams and tabmancer's settings stay, and so does uv.
 
