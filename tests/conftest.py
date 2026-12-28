@@ -209,6 +209,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(launch, "has_terminal", lambda: False)
     monkeypatch.setattr(launch, "detach_window", no_detach)
     monkeypatch.setattr(launch, "run_in_background", no_background)
+    from tabmancer import loginshell
+
+    monkeypatch.setattr(loginshell, "ask", lambda: None)  # nor your login shell asked for its PATH (test_appmenu does)
     monkeypatch.setattr(actions, "run_in_background", no_background)
     if app_module is not None:  # the terminal dashboard's own copies (imported by name)
         monkeypatch.setattr(app_module, "open_tabs", lambda launches: [])

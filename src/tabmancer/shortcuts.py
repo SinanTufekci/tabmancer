@@ -1,13 +1,14 @@
-"""Shortcuts: the desktop one to the dashboard's window, one per workspace (Windows), and start at login: a
-Startup folder shortcut on Windows, a LaunchAgent on macOS, an XDG autostart entry on Linux. A Windows shortcut
-shows Bit's head (bithead's .ico, in the config folder); the window's also carries the window's taskbar ID, so
-pinned, it and the open window are one taskbar button."""
+"""Shortcuts: the desktop one to the dashboard's window, one per workspace (Windows; macOS' and Linux' entry in the
+applications menu is appmenu's), and start at login: a Startup folder shortcut on Windows, a LaunchAgent on macOS,
+an XDG autostart entry on Linux. A Windows shortcut shows Bit's head (bithead's .ico, in the config folder); the
+window's also carries the window's taskbar ID, so pinned, it and the open window are one taskbar button."""
 
 from __future__ import annotations
 
 import ctypes
 import os
 import plistlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -84,7 +85,7 @@ def window_argv() -> list[str]:
     """The dashboard's window with no console behind it, as the desktop shortcut starts it: the
     tabmancer-desktop gui-script launcher, else pythonw -m tabmancer desktop (python.exe where there is
     no pythonw; the interpreter itself off Windows, where nothing opens a console)."""
-    launcher = shutil.which(f"{PROG}-desktop")
+    launcher = _launcher(f"{PROG}-desktop")
     if launcher:
         return [launcher]
     python = Path(sys.executable)
@@ -92,6 +93,16 @@ def window_argv() -> list[str]:
         quiet = python.with_name("pythonw.exe")
         python = quiet if quiet.exists() else python.with_name("python.exe")
     return [str(python), "-m", PROG, "desktop"]
+
+
+def _launcher(name: str) -> str | None:
+    """One of tabmancer's own programs by its whole path; off Windows the one beside this Python too, where PATH has
+    none (tabmancer called by its path, its folder not in PATH yet)."""
+    found = shutil.which(name)
+    beside = Path(sys.executable).with_name(name)
+    if found is None and sys.platform != "win32" and beside.is_file():
+        return str(beside)
+    return found
 
 
 def _terminal_window(command: list[str]) -> list[str]:
@@ -130,7 +141,7 @@ def enable_startup(argv: list[str]) -> Path:
                                          "ProcessType": "Interactive"}))
     else:
         path.write_text("[Desktop Entry]\nType=Application\n"
-                        f"Name={STARTUP_NAME}\nComment={about}\nExec={desktop_exec(argv)}\n"
+                        f"Name={STARTUP_NAME}\nComment={about}\nExec={desktop_value(argv)}\n"
                         "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n", encoding="utf-8")
     return path
 
@@ -146,6 +157,11 @@ def desktop_exec(argv: list[str]) -> str:
             arg = '"' + "".join("\\" + char if char in '"`$\\' else char for char in arg) + '"'
         out.append(arg)
     return " ".join(out)
+
+
+def desktop_value(argv: list[str]) -> str:
+    """desktop_exec as it stands in the file, where a string's own \\ is doubled once more."""
+    return desktop_exec(argv).replace("\\", "\\\\")
 
 
 def _powershell(script: str, **values: str) -> str:
@@ -196,6 +212,20 @@ def window_shortcut(folder: Path | None = None) -> Path:
     desktop, where it was found already."""
     path = write_shortcut(folder or special_folder("Desktop"), PICKER_TITLE, window_argv(), ABOUT)
     set_link_app_id(path, bithead.APP_ID)
+    return path
+
+
+def drop_shortcut(folder: Path, name: str) -> Path | None:
+    """The shortcut of this name gone from the folder, if it starts tabmancer; None when there is none. Raises OSError
+    for one that starts something else, or cannot be read."""
+    path = folder / f"{name}.lnk"
+    if not path.is_file():
+        return None
+    target, args = read_shortcut(path) or ("", "")
+    program = target.replace("\\", "/").rpartition("/")[2].lower()
+    if program not in (f"{PROG}.exe", f"{PROG}-desktop.exe") and not re.search(rf"\b{PROG}\.exe\b|-m {PROG}\b", args, re.IGNORECASE):
+        raise OSError(f"{path} is not one that tabmancer made: it is left there")
+    path.unlink()
     return path
 
 
@@ -318,7 +348,7 @@ def startup_shortcut() -> Path:
 def login_argv() -> list[str] | None:
     """A windowless command for login: the gui-script launcher, or pythonw as a fallback (the
     interpreter itself off Windows, where nothing opens a console)."""
-    launcher = shutil.which(f"{PROG}-startup")
+    launcher = _launcher(f"{PROG}-startup")
     if launcher:
         return [launcher]
     if sys.platform != "win32":

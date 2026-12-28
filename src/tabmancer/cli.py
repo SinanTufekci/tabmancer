@@ -132,9 +132,11 @@ def main(argv: list[str] | None = None) -> None:
     opening.add_argument("name", help="workspace name")
     listed = sub.add_parser("workspaces", help="list saved workspaces")
     listed.add_argument("--delete", metavar="NAME", help="delete a workspace")
-    shortcut = sub.add_parser("shortcut", help="create a desktop shortcut (Windows)")
+    shortcut = sub.add_parser("shortcut", help="create a desktop shortcut (Windows), or put tabmancer into the "
+                                               "applications menu (macOS, Linux)")
+    shortcut.add_argument("action", nargs="?", choices=["off"], help="off: take away what it made")
     shortcut.add_argument("--workspace", metavar="NAME",
-                          help="open this workspace directly instead of the picker")
+                          help="open this workspace directly instead of the picker (Windows)")
     startup = sub.add_parser("startup", help="open the dashboard at login when sessions were left open")
     startup.add_argument("action", choices=["on", "off", "status"])
     teaming = sub.add_parser("team", help="manage a team: add/start members, send/listen/who on the cross-CLI bus, "
@@ -240,7 +242,7 @@ def main(argv: list[str] | None = None) -> None:
     elif args.command == "continue-prompt":
         manage_continue_prompt(args.text, args.reset)
     elif args.command == "shortcut":
-        create_shortcut(args.workspace)
+        (drop_shortcut if args.action == "off" else create_shortcut)(args.workspace)
     elif args.command == "startup":
         manage_startup(args.action)
     elif args.command == "notifications":
@@ -703,9 +705,12 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
         started = on_its_own()  # before Qt is imported: the command that starts it on its own needs none
         if started is not None:
             return started
-        from . import launch
+        from . import launch, loginshell
+
+        asked = None if _stay else loginshell.ask()  # it answers while Qt is imported; on its own, it has a terminal's
         from .desktop.main import run as run_dashboard
 
+        loginshell.take(asked)
         with launch.gui_tabs(tabs_window or shortcuts.DASHBOARD_WINDOW, chosen=bool(tabs_window)):
             return run_dashboard(demo=demo, days=days, include_all=include_all, **({"view": view} if view else {}))
     if not monitor:  # a team named, not --monitor
@@ -720,9 +725,12 @@ def desktop_window(monitor: bool, name: str, demo: bool = False, days: float = 1
     started = on_its_own()
     if started is not None:
         return started
-    from . import launch
+    from . import launch, loginshell
+
+    asked = None if _stay else loginshell.ask()
     from .desktop.main import run as run_dashboard
 
+    loginshell.take(asked)
     with launch.gui_tabs(tabs_window or shortcuts.DASHBOARD_WINDOW, chosen=bool(tabs_window)):
         return run_dashboard(demo=demo, days=days, include_all=include_all, **({"view": view} if view else {}))
 
@@ -1251,9 +1259,13 @@ def create_shortcut(workspace_name: str | None = None) -> None:
     """The desktop shortcut: the dashboard's window, with no console (shortcuts.window_shortcut: Bit's head, one
     taskbar button with the window); without Qt the terminal dashboard (the terminal extra); with neither, the
     extras to add (exit 1). A workspace's opens its sessions in a terminal tab."""
-    _windows_only("Creating shortcuts")
+    if workspace_name:
+        _windows_only("A workspace's shortcut")
     from . import desktop, extras
 
+    if sys.platform != "win32":
+        put_in_menu()
+        return
     name, argv = shortcuts.PICKER_TITLE, None  # None: the window's (shortcuts.window_shortcut)
     if workspace_name:
         workspace = _get_workspace(workspace_name)  # names are kept plain, see clean_name
@@ -1269,6 +1281,37 @@ def create_shortcut(workspace_name: str | None = None) -> None:
     except OSError as error:
         sys.exit(f"Could not create the shortcut: {error}")
     print(f"Created {path}")
+
+
+def put_in_menu() -> None:
+    """`tabmancer shortcut` on macOS and Linux: the window among the applications (appmenu)."""
+    from . import appmenu, desktop, extras
+
+    if not desktop.available():
+        sys.exit(f"The menu's tabmancer is the window, which needs Qt, from the desktop extra: {extras.install(extras.DESKTOP)}")
+    try:
+        path = appmenu.put()
+    except OSError as error:
+        sys.exit(f"Could not put tabmancer into the menu: {error}")
+    where = "among your applications, and in Spotlight," if sys.platform == "darwin" else "in your applications menu"
+    print(f"Created {path}\ntabmancer is {where} now; `{PROG} shortcut off` takes it away.")
+
+
+def drop_shortcut(workspace_name: str | None = None) -> None:
+    """`tabmancer shortcut off`: what `tabmancer shortcut` made, gone; nothing else of that name."""
+    from . import appmenu
+
+    if workspace_name:
+        _windows_only("A workspace's shortcut")
+    try:
+        if sys.platform == "win32":
+            name = f"{workspaces.clean_name(workspace_name)} (Claude)" if workspace_name else shortcuts.PICKER_TITLE
+            path = shortcuts.drop_shortcut(shortcuts.special_folder("Desktop"), name)
+        else:
+            path = appmenu.take_away()
+    except OSError as error:
+        sys.exit(f"Nothing was removed: {error}")
+    print(f"Removed {path}" if path else "There is no shortcut of tabmancer's: nothing to remove.")
 
 
 def manage_startup(action: str) -> None:
@@ -1300,8 +1343,9 @@ def startup_main() -> None:
     were open at the last shutdown, otherwise exits without showing anything. The window
     runs here, windowless already; without Qt, the terminal dashboard (the terminal extra) in a
     terminal window (--terminal); with neither, nothing (`tabmancer startup on` said so)."""
-    from . import desktop
+    from . import desktop, loginshell
 
+    loginshell.take(loginshell.ask())  # first: it may say where the sessions are
     try:
         sessions = find_sessions(quick=True)
         if not open_at_shutdown(sessions, recent_shutdowns()):
