@@ -191,7 +191,7 @@ from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
 from .hourfeed import HourFeed
-from .inboxdesk import InboxDesk
+from .inboxdesk import InboxDesk, whose
 from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
@@ -207,6 +207,7 @@ from .spacearrange import NAMES as WHOLE_NAMES
 from .spacearrange import Ahead
 from .spacebubble import AnswerCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
+from .spacemessages import notes_to_you
 from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
 from .stats import StatsDialog
 from .summaries import Summarizer
@@ -911,6 +912,8 @@ class MainWindow(QMainWindow):
         self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, self.types_now, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
+        self.inbox.changed.connect(self.notes_to_space)
+        self.teams.space.inbox_wanted.connect(self.open_inbox)
         self.inbox.said.connect(self.say_note)
         self.canvas.inbox_hud.notes.freed.connect(self.keys_back)
         self.inbox.sent.connect(self.teams.space.shoot_to_session)
@@ -3650,6 +3653,15 @@ class MainWindow(QMainWindow):
     def keys_back(self) -> None:
         """The line they were in has gone: to what is in sight."""
         (self.shown_now() if self.canvas.mode == "list" else self.teams.space).setFocus()
+
+    def notes_to_space(self) -> None:
+        """What waits for you in the inbox, beside your ring in the space: each with the session it is of today."""
+        if (snap := self.snap) is not None:
+            self.teams.space.set_notes(notes_to_you(
+                (note, session.session_id if (session := whose(note, snap).session) is not None else "") for note in self.inbox.box.notes))
+
+    def open_inbox(self) -> None:
+        self.inbox.show("")
 
     def tell_sign(self) -> None:
         """How many need you, whatever the list shows, in the inbox too: on the taskbar's button and in the tray."""

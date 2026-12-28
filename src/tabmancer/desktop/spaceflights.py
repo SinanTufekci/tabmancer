@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
@@ -43,7 +43,7 @@ from . import (
 )
 from .paint import clamp, ease_out, mixed, tinted
 from .pixelflow import weighs
-from .spacemessages import Spoken, pair, yours
+from .spacemessages import Note, Spoken, Unread, pair, yours
 from .teamgraph import GLOW_SECONDS, YOU
 
 if TYPE_CHECKING:
@@ -276,6 +276,8 @@ class Flights:
     def flow(self, a: str, b: str, said: Spoken | None, now: float) -> None:
         """A message as a body of squares: seen where the space is, else only told of."""
         going = self.flows.send(a, b, said, now) if self.can_move() else None
+        if going is not None and a == YOU:
+            self.scenes.answers(going)
         if going is not None and not self.lively():
             self.put_out()
         self.tell_mail(a, b, going)
@@ -346,6 +348,38 @@ class Flights:
                 self._emit_burst_particles(x, y, now, (colour, "#ffffff"), embers=5, speed=(12.0, 26.0),
                                            ember_life=(0.28, 0.46))
                 self.wake(physics=False)
+
+    notes: tuple[Note, ...] = ()  # those left for you that you have not dealt with, the oldest first
+    notes_met: set[str] | None = None  # those that were here before; None: none was read yet
+
+    def set_notes(self, notes: Iterable[Note]) -> None:
+        """The notes that wait for you. A new one sets out with the reading it came with (notes_leave), so that its session
+        has its dot; one you have dealt with goes at once."""
+        self.notes = tuple(notes)
+        if self.notes_met is not None:
+            self.scenes.know_yours(self.notes_unread(self.notes_met))
+            self.set_mail({key: many for key, many in self.mail.items() if key != YOU} | self.notes_count())
+
+    def notes_count(self) -> dict[str, int]:
+        return {YOU: len(self.notes)} if self.notes else {}
+
+    def notes_unread(self, only: set[str] | None = None) -> list[Unread]:
+        """They as the mail beside your ring; only: of these."""
+        keys = {n.session: n.key for n in self.space.alive() if n.session}
+        return [Unread((note.id, "", 0.0), keys.get(note.session, ""), weighs(note.letters), note.at, note.needs)
+                for note in self.notes if only is None or note.id in only]
+
+    def notes_new(self) -> list[Spoken]:
+        """Those that came with this reading, as messages: what needs something goes as a question, what tells as plain words."""
+        met, keys = self.notes_met, {n.session: n.key for n in self.space.alive() if n.session}
+        return [] if met is None else [
+            Spoken(keys[note.session], YOU, "question" if note.needs else "plain", weighs(note.letters), note=True)
+            for note in self.notes if note.id not in met and note.session in keys]
+
+    def notes_leave(self, new: Iterable[Spoken]) -> None:
+        for said in new:
+            self.send(said.a, YOU, said)
+        self.notes_met = (self.notes_met or set()) | {note.id for note in self.notes}
 
     def mail_spot(self, n: Node) -> Point:
         """Over its dot to the left, clear of what it wears: its open light is on the right."""

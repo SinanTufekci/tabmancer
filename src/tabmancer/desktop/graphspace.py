@@ -642,6 +642,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     many_changed = Signal(object)  # the sessions picked together (Shift+click), in the order picked
     undo_asked = Signal()  # Ctrl+Z
     message_asked = Signal()  # Ctrl+Enter: words to those picked together
+    inbox_wanted = Signal()  # a click on your ring, or on what waits beside it
     answer_asked = Signal(str, str)  # a click on a question's bubble: its dot's team and session, to answer it
     link_menu_asked = Signal(str, str, QPoint)  # a right-click on a link tied by hand: its two sessions, where
     talk_picked = Signal(object)  # a click on a link: whose talk (pairs of dots' keys)
@@ -1964,7 +1965,17 @@ class GraphSpace(Flights, Arranged, QWidget):
             d = math.hypot(spot.x() - point.x(), spot.y() - point.y())
             if d <= max(9.0, (n.radius + 5) * self.cam.s) and d < near:
                 best, near = n.key, d
+        if best is None and self.notes and (box := self.scenes.yours()) is not None and box.contains(point.toPoint()):
+            return YOU  # what waits for you stands beside it
         return best
+
+    def notes_words(self) -> str:
+        """What a hand on your ring is told."""
+        many, need = len(self.notes), sum(note.needs for note in self.notes)
+        said = "1 note for you" if many == 1 else f"{many} notes for you"
+        if need:
+            said += f", {need} {'needs' if need == 1 else 'need'} something"
+        return f"{said}\nClick to read {'it' if many == 1 else 'them'}"
 
     def team_at(self, point: QPointF) -> str | None:
         return next((team for team, rect in self.labels.items() if rect.contains(point)), None)
@@ -3509,9 +3520,9 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.redraw()
         on_link = self.talk_at(point) if key is None and team is None and tied is None else ()
         self.hover_talk(on_link or (self.just_talked(key) if asker is None else ()), point, bool(on_link))  # a bubble has its own tip
-        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied or on_link
+        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and (key != YOU or self.notes)) or team or tied or on_link
                        else Qt.CursorShape.ArrowCursor)
-        tip = (LINK_TIP if tied else "") if asker is None else look.tip(
+        tip = (LINK_TIP if tied else look.tip(self.notes_words()) if key == YOU and self.notes else "") if asker is None else look.tip(
             f"It wants your OK for:\n{clip(self.words_of(asker), 300)}\nClick to read it, and to allow or refuse it" if self.wants_ok(asker)
             else f"{question(asker.asks) or 'It asks you something'}\nClick to answer")
         if self.toolTip() != tip:
@@ -3549,7 +3560,10 @@ class GraphSpace(Flights, Arranged, QWidget):
             for k in down:
                 self.space.nodes[k].fx = self.space.nodes[k].fy = None
             if not brought:
-                if n is not None and n.key != YOU:
+                if n is not None and n.key == YOU:
+                    if self.notes:
+                        self.inbox_wanted.emit()
+                elif n is not None:
                     self.clicked(n)
                 elif n is None and self.carrying is not None:
                     self.focus(self.carrying)
@@ -4359,15 +4373,20 @@ class TeamsSpace(QWidget):
                                rosters_of(snap))
         self.space.set_talk(partial(between, snap, members))
         unread = waiting_letters(snap, members)
-        self.space.set_mail({key: len(letters) for key, letters in unread.items()})
+        self.space.set_mail({key: len(letters) for key, letters in unread.items()} | self.space.notes_count())
+        notes = self.space.notes_new()
+        if self.space.notes:
+            unread[YOU] = self.space.notes_unread()
         self.space.scenes.know(self.known(snap, members, unread))
         nodes, listed = self.space.space.nodes, {m.key for m in members}
         leaving = [Member(n.team, n.name, n.lead, session=n.session, project=n.project, live=False) for n in nodes.values()
                    if n.gone is not None and n.key != YOU and n.key not in listed]  # a last word, and closed: seen while its head shrinks
         sessions = {n.key: n.session for n in nodes.values()}
         for said in self.messages.said(snap, members + leaving):
-            self.space.send(said.a, said.b, said)
+            if said.b != YOU or all(said.a != note.a for note in notes):  # else its note says it
+                self.space.send(said.a, said.b, said)
             self.told.emit(sessions.get(said.a, ""), sessions.get(said.b, ""))
+        self.space.notes_leave(notes)
         for said in self.answers.new(snap, members):
             self.space.answer(said.key, said.kind, said.words)
         self.none.setVisible(not snap.view.teams)

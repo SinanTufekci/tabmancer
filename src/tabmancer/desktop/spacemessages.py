@@ -11,12 +11,12 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, NamedTuple
 
-from .. import messagekind
+from .. import inbox, messagekind
 from ..store import DashSnapshot
 from .pixelflow import weighs
 from .teamgraph import YOU, node_of
@@ -63,6 +63,7 @@ class Spoken(NamedTuple):
     kept: bool = False  # done, and in git
     fits: bool = False  # the answer to a question that was asked
     own: str = ""  # yours, on an occasion of its own (pixelown): "thanks", "many", "picture", "wake", "long", "morning", "answer", "ok"
+    note: bool = False  # it is one left for you: it stays beside your ring
 
 
 LONG = 600  # letters: more than these are a long word of yours
@@ -101,6 +102,25 @@ class Unread(NamedTuple):
     sender: str
     weight: float
     at: float
+    needs: bool = False  # of a note to you: it wants something
+
+
+class Note(NamedTuple):
+    """One a session left for you (inbox.Note) that you have not dealt with yet."""
+
+    id: str  # another one when it has newer words
+    session: str  # whose it is today
+    needs: bool  # it wants something of you; else it only tells
+    letters: int
+    at: float
+
+
+def notes_to_you(notes: Iterable[tuple[inbox.Note, str]]) -> list[Note]:
+    """What waits for you of the inbox, the oldest first: what needs something till it is put away, what only tells till you
+    have read it. Each comes with the session it is of today."""
+    waits = [(note, session) for note, session in notes if not note.away and (note.kind == inbox.NEEDS or not note.read)]
+    return [Note(note.mark, session, note.kind == inbox.NEEDS, len(note.words), note.at)
+            for note, session in sorted(waits, key=lambda one: one[0].at)]
 
 
 class Names:

@@ -1,6 +1,7 @@
 """Small scenes of squares at the heads and between them, each for something tabmancer really knows:
 
 - what a busy one has not read yet stands in a stack beside it, and it swallows it when it has time;
+- so do the notes left for you beside your ring, till you have dealt with them: one goes back with your answer;
 - one that has slept for long is tickled awake by the squares of its message;
 - a question nobody answers has a snail on its way to who asked, the further the longer it takes;
 - a message to one at its limit is the sand of a glass: it runs down till the limit lifts;
@@ -27,7 +28,7 @@ from . import jobgear, look
 from .faces import wearing
 from .flowing import specials_on
 from .pixelflow import ARRIVALS, KINDS, LEAVES, SIDE, Compass, Door, Flow, Line, Now, paint
-from .pixelpictures import CELL, Square, cell_at, chance, clamp, full_at, stamp, tone
+from .pixelpictures import CELL, Square, cell_at, chance, clamp, full_at, stamp, tone, whole
 from .pixelspecials import SPECIALS, Snail
 from .reacts import Held, between, mix, ring, rise, smooth, wag
 from .teamgraph import YOU
@@ -98,15 +99,21 @@ def _stack_spot(r: float, level: float, scale: float = 1.0, cell: float = CELL) 
     return -(r + 13.5 * scale), r - scale - 1.5 * cell - level * (3 * cell + scale)
 
 
+def _note_spot(r: float, level: float, scale: float = 1.0, cell: float = CELL) -> tuple[float, float]:
+    """Beside your ring: farther apart than on a head's stack, there is an edge round some."""
+    return -(r + 15 * scale), r - scale - 1.5 * cell - level * (3 * cell + 4 * scale)
+
+
 def _glass_spot(r: float, scale: float = 1.0) -> tuple[float, float]:
     return -(r + 21 * scale), r - 1.5 * scale
 
 
-def _door_name(level: int) -> str:
-    return f"on the stack {level}"
+def _door_name(level: int, yours: bool = False) -> str:
+    return f"{'beside you' if yours else 'on the stack'} {level}"
 
 
 ARRIVALS.update({_door_name(k): _perch(0.62, lambda r, k=k: _stack_spot(r, k), lambda r: (-0.5 * r, -4.6 * r)) for k in range(MOST)})
+ARRIVALS.update({_door_name(k, True): _perch(0.62, lambda r, k=k: _note_spot(r, k), lambda r: (-0.6 * r, -3.6 * r)) for k in range(MOST)})
 ARRIVALS["over a sleeper"] = _perch(0.5, lambda r: (0, -2.7 * r), lambda r: (0, -2.6 * r))
 ARRIVALS["into the glass"] = _perch(0.6, lambda r: (_glass_spot(r)[0], r - 34), lambda r: (-10, -3 * r), over=False)
 ARRIVALS["on the hat"] = _perch(0.46, lambda r: (0, -1.5 * r), lambda r: (0, -4.2 * r))
@@ -125,6 +132,8 @@ def _over_the_bridge(gap: float) -> list[tuple[float, float, float]]:
 
 
 WAITS = [_plain(arrive=_door_name(k), lasts=(0.3, 0.3), part=0.7) for k in range(MOST)]
+TELLS = [_plain(arrive=_door_name(k, True), lasts=(0.3, 0.3), part=0.7) for k in range(MOST)]  # to you: it goes as plain words do,
+NEEDS = [replace(KINDS["question"], like="question", arrive=_door_name(k, True), lasts=(0.3, 0.3), part=0.8) for k in range(MOST)]  # or as a question
 WAKES = _plain(arrive="over a sleeper", lasts=(0.34, 0.34), part=0.8)
 RUNS_DOWN = _plain(arrive="into the glass", lasts=(0.3, 0.3), part=0.8)
 BRIDGE = replace(KINDS["plain"], like="plain", breath=0.95, lasts=(0.34, 0.34), part=0.85, speed=105, points=_over_the_bridge, quicker=False)
@@ -257,9 +266,17 @@ class Block:
     read: bool = False  # before it was seen to come
     beside: bool = True  # its message ends here and not in the head
     gone: float = math.inf  # it is swallowed from then
+    called: bool = False  # its message knows its place
+    ride: Going | None = None  # it goes with this one of yours
+
+    @property
+    def leaves(self) -> bool:
+        return self.gone < math.inf or self.ride is not None
 
 
 class Stack(Act):
+    spot = staticmethod(_stack_spot)
+
     def __init__(self, key: str) -> None:
         self.key, self.keys = key, (key,)
         self.blocks: list[Block] = []  # from below
@@ -271,7 +288,7 @@ class Stack(Act):
             self.blocks = [b for b in self.blocks if b.gone == math.inf and b.into is not None]
         kept, left = {u.id for u in unread}, max((b.gone + GULP for b in self.blocks if b.gone < math.inf), default=0.0)
         for b in list(self.blocks):
-            if b.unread.id in kept or b.gone < math.inf:
+            if b.unread.id in kept or b.leaves:
                 continue
             if quiet or (b.into is not None and b.into > now and not b.beside):
                 self.blocks.remove(b)  # it went into the head and was read there
@@ -296,19 +313,23 @@ class Stack(Act):
     def level(self, sender: str) -> int:
         """Which place the next message of this one is to have."""
         for k, b in enumerate(self.lying()):
-            if b.into is None and b.unread.sender == sender:
+            if b.into is None and b.unread.sender == sender and not b.called:
                 return k
         return -1
 
+    def brings(self, g: Going, b: Block) -> bool:
+        """Whether this message on its way may be that one."""
+        return g.b == self.key and g.a == b.unread.sender
+
     def lying(self) -> list[Block]:
-        return [b for b in self.blocks if b.gone == math.inf]
+        return [b for b in self.blocks if not b.leaves]
 
     def claim(self, going: Sequence[Going], taken: set[Going], now: float) -> None:
         """Each new one lies there once its message is: that comes to the stack, or, to one that was at rest, went in."""
         for b in list(self.blocks):
             if b.into is not None:
                 continue
-            g = next((g for g in going if g.b == self.key and g.a == b.unread.sender and g not in taken), None)
+            g = next((g for g in going if self.brings(g, b) and g not in taken), None)
             if g is not None:
                 taken.add(g)
                 if g.flow is None:
@@ -330,10 +351,23 @@ class Stack(Act):
             self.end = now
 
     def moves(self, now: float) -> bool:
-        return any(b.into is None or now < b.on + GLANCE + 0.2 or b.gone < math.inf for b in self.blocks)
+        return any(b.into is None or now < b.on + GLANCE + 0.2 or b.leaves for b in self.blocks)
 
     def heads(self, now: float) -> Iterable[str]:
         return (self.key,) if any((b.into or math.inf) < now < b.on + GLANCE + 0.2 or b.gone - 0.6 < now for b in self.blocks) else ()
+
+    def takes(self, b: Block) -> float:
+        """Seconds one that goes is seen."""
+        return GOES
+
+    def goes(self, b: Block, x: float, y: float, at: Spot, now: float, stage: Stage) -> tuple[float, float, float]:
+        """Where one that goes is, from the head's middle, and how far it is gone."""
+        u = (now - b.gone) / GOES
+        return mix(x, -2, smooth(u)), mix(y, 2, smooth(u)) - 30 * u * (1 - u), u
+
+    def edge(self, b: Block) -> QColor | None:
+        """What is round it."""
+        return None
 
     def show(self, now: float, stage: Stage) -> Shown:
         at, out, s = stage.spot(self.key), Shown(), stage.scale
@@ -342,7 +376,7 @@ class Stack(Act):
         came = max((b.on for b in self.blocks if b.on < now), default=-math.inf)
         lean, hidden, cell = 1.1 * wag(now - came, 1.7, 2.2), 0, cell_at(stage.ratio, s)
         for i, b in enumerate(self.blocks):
-            if b.into is None or now < b.into or now > b.gone + GOES:
+            if b.into is None or now < b.into or now > b.gone + self.takes(b):
                 continue
             level, fall = float(i), 0.0
             for under in self.blocks[:i]:  # the lowest was there first and goes first: the others drop
@@ -352,13 +386,16 @@ class Stack(Act):
             if level > MOST - 0.5:
                 hidden += 1
                 continue
-            x, y = _stack_spot(at.r, level, s, cell)
+            x, y = self.spot(at.r, level, s, cell)
             on, soft, u = clamp((now - b.into) / max(0.05, b.on - b.into)), _land(now - b.on) * 1.6 + fall * 1.6, 0.0
             if now > b.gone:
-                u = (now - b.gone) / GOES
-                x, y = mix(x, -2, smooth(u)), mix(y, 2, smooth(u)) - 30 * u * (1 - u)
+                x, y, u = self.goes(b, x, y, at, now, stage)
             rows = _block(b.unread.weight)
             wide = len(rows[0])
+            if (edge := self.edge(b)) is not None and on >= 1 and not u:
+                side = cell + 2 * max(1, whole(EDGE * s * stage.ratio)) / stage.ratio  # the same on all sides of it
+                out.under += [Square(at.x + x + lean * i + (c - (wide - 1) / 2) * cell, at.y + y + soft + (j - 1) * cell,
+                                     side, edge) for j in range(3) for c in range(wide) if j != 1 or c in (0, wide - 1)]
             for j, row in enumerate(rows):
                 for c, mark in enumerate(row):
                     seen = smooth((on * 1.35 - chance(c * 31 + j * 977) * 0.9 - (2 - j) * 0.05) / 0.3) * (1 - 0.45 * u) if on < 1 or u else 1.0
@@ -366,7 +403,7 @@ class Stack(Act):
                         out.under.append(_square(at.x + x + lean * i + (c - (wide - 1) / 2) * cell, at.y + y + soft + (j - 1) * cell,
                                                  tone(b.ink, int(mark)), seen, s, stage.ratio))
         if hidden:  # there are more
-            x, y = _stack_spot(at.r, MOST, s, cell)
+            x, y = self.spot(at.r, MOST, s, cell)
             out.under += [_square(at.x + x + k * 2 * cell, at.y + y + 1.5 * cell, tone(look.MUTED, 3), 1, s, stage.ratio) for k in (-1, 0, 1)]
         return out
 
@@ -395,6 +432,74 @@ class Stack(Act):
         q.hop(done, 0.42, 0.3)
         q.toss(done - 0.12, 0.45, 0.36)
         q.be("glad", between(-0.05, 0.1, 1.5, 1.9, done))
+
+
+# --- the notes left for you: a stack beside your ring ------------------------------------------------------------------
+
+EDGE = 1.4  # pixels of red round one that needs something
+
+
+class Notes(Stack):
+    """Yours stay till you have dealt with them. One you answered goes back with your message, the others go into your ring."""
+
+    spot = staticmethod(_note_spot)
+    RED = QColor(look.RED)
+
+    def tell(self, unread: Sequence[Unread], colour, now: float, quiet: bool) -> None:
+        super().tell(unread, colour, now, quiet)
+        self.end = math.inf if self.blocks else now
+
+    def swallow(self, b: Block, now: float) -> None:
+        super().swallow(b, now)
+        self.end = math.inf
+
+    def brings(self, g: Going, b: Block) -> bool:
+        return g.special == "waits" and super().brings(g, b)
+
+    def call(self, sender: str) -> int:
+        """The place of this one's next note, for its message; -1: none is free that is seen."""
+        k = self.level(sender)
+        if k >= 0:
+            self.lying()[k].called = True
+        return k if k < MOST else -1
+
+    def answer(self, going: Going, now: float) -> None:
+        """A message of yours to one whose note you have just put away takes it along."""
+        for b in self.blocks:
+            if b.unread.sender == going.b and b.ride is None and now < b.gone < math.inf:
+                b.ride, b.gone = going, math.inf
+
+    def claim(self, going: Sequence[Going], taken: set[Going], now: float) -> None:
+        for b in self.blocks:
+            if b.ride is None or b.gone < math.inf:
+                continue
+            if (flow := b.ride.flow) is not None:
+                b.gone = flow.start + flow.bodies[0].out + self.behind(flow) - 0.3
+            elif b.ride not in going:  # it was not seen on its way
+                b.ride, b.gone = None, now
+        self.blocks = [b for b in self.blocks if now < b.gone + self.takes(b) + 0.8]  # they come and go all day: none is kept
+        super().claim(going, taken, now)
+
+    @staticmethod
+    def behind(flow: Flow) -> float:
+        """So long after your message's nose, just after its tail."""
+        return flow.bodies[0].lasts + 0.06
+
+    def takes(self, b: Block) -> float:
+        return GOES if b.ride is None or b.ride.flow is None else 0.3 + b.ride.flow.bodies[0].path.seconds
+
+    def goes(self, b: Block, x: float, y: float, at: Spot, now: float, stage: Stage) -> tuple[float, float, float]:
+        if b.ride is None or b.ride.flow is None:
+            return super().goes(b, x, y, at, now, stage)
+        t, seconds = now - b.gone - 0.3, b.ride.flow.bodies[0].path.seconds
+        to, k = stage.space.flows.along(b.ride, max(0.0, t)), smooth((now - b.gone) / 0.5)
+        return mix(x, to[0] - at.x, k), mix(y, to[1] - at.y, k), clamp((t - seconds + 0.25) / 0.25)
+
+    def edge(self, b: Block) -> QColor | None:
+        return self.RED if b.unread.needs else None
+
+    def heads(self, now: float) -> Iterable[str]:
+        return ()  # your ring has no face
 
 
 # --- 2. long asleep: tickled awake ---------------------------------------------------------------------------------------
@@ -911,11 +1016,32 @@ class Scenes:
             sand = key in self.glasses  # that is where they are
             unread = [] if sand else known.unread.get(key, [])
             if unread or key in self.stacks:
-                self.stacks.setdefault(key, Stack(key)).tell(unread, self.stage.colour, now, quiet or sand)
+                self.stacks.setdefault(key, Notes(key) if key == YOU else Stack(key)).tell(unread, self.stage.colour, now, quiet or sand)
+        self.settle(was, now)
+
+    def settle(self, was: dict[Act, Shown], now: float) -> None:
         self.stacks = {key: stack for key, stack in self.stacks.items() if stack.blocks}
         self.kept = {}
         self.tidy(was, now)
         self.wants(now)
+
+    def know_yours(self, unread: Sequence[Unread]) -> None:
+        """The notes that wait for you, between two readings: you have just dealt with one, or it is back."""
+        if not (self.told and self.on) or not (unread or YOU in self.stacks):
+            return
+        now, was = self.space.now(), {act: kept[1] for act, kept in self.kept.items()}
+        self.stacks.setdefault(YOU, Notes(YOU)).tell(unread, self.stage.colour, now, not self.space.lively() or not self.space.can_move())
+        self.settle(was, now)
+
+    def answers(self, going: Going) -> None:
+        """A message of yours sets out."""
+        if isinstance(notes := self.stacks.get(YOU), Notes):
+            notes.answer(going, self.space.now())
+
+    def yours(self) -> QRect | None:
+        """Where on the screen the notes stand that wait for you."""
+        notes = self.stacks.get(YOU)
+        return self.shown(notes, self.space.now()).box() if notes is not None else None
 
     def tidy(self, was: dict[Act, Shown], now: float) -> None:
         """What stood and is gone or another now is drawn anew: no frame does it."""
@@ -960,6 +1086,8 @@ class Scenes:
     def pick(self, a: str, b: str, said: Spoken, now: float) -> Way | None:
         """The special way of a message, if a scene goes with it."""
         nodes = self.space.space.nodes
+        if b == YOU and said.note and self.on and isinstance(notes := self.stacks.get(YOU), Notes) and (level := notes.call(a)) >= 0:
+            return "waits", (NEEDS if said.kind == "question" else TELLS)[level]
         if YOU in (a, b) or a not in nodes or b not in nodes or not self.on:
             return None
         one, n = nodes[a], nodes[b]
