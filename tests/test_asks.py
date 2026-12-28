@@ -37,6 +37,10 @@ from tabmancer import asks
     (("**Açık kalanlar**\n- Servisin gerçek adresi ve ofisin şehri bende yok. Çalıştırmadan önce `CITY` değerini ayarlamanız gerekiyor.\n"
      "- Kod JSON bekliyor.\n\n**Önerilen adım:** Testi bir kez daha çalıştırın."),
      "Servisin gerçek adresi ve ofisin şehri bende yok.\nÇalıştırmadan önce CITY değerini ayarlamanız gerekiyor."),
+    ("Oturum kapanmış; imza için girişiniz gerekiyor.", "Oturum kapanmış; imza için girişiniz gerekiyor."),
+    ("Silmek için iznin gerekiyor.", "Silmek için iznin gerekiyor."), ("Yayın için imzanız lazım.", "Yayın için imzanız lazım."),
+    ("The release needs your signature.", "The release needs your signature."), ("Your sign-in is needed for the upload.", "Your sign-in is needed for the upload."),
+    ("The push needs your permission.", "The push needs your permission."),
     ("Beş sorunun cevabını bekliyorum.", "Beş sorunun cevabını bekliyorum."),
     ("Geçen sefer sormuştum: kabloyu taktın mı?", "Geçen sefer sormuştum: kabloyu taktın mı?"),
 ])
@@ -61,6 +65,7 @@ def test_what_waits_for_you(reply, words):
     "The key is missing from the old file, so I read the new one.", "To do that you need to set the flag; I left it off.",
     "Her açılışta saati düzeltmen gerekiyor.", "Onlara göndereceksen önce paylaşıma açman gerekiyor.",
     "Virgül eksik kalırsa geri dönmen gerekiyor.", "Eskiden elle yüklemeniz gerekiyordu.", "Yükleme yetkisi bende yok, kural böyle.",
+    "Your approval is not needed.", "Your password is no longer required.", "İzniniz gerekmiyor.", "Girişiniz gerekiyordu, artık açık.",
     "I need one more look at the tests before I'm done.",
     "You don't need to do anything.", "No need for your approval, it is a small one.", "If you want, I can add a test.",
     "Lead'in yanıtını bekliyorum.", "Bu teknik bir karar, sizin onayınızı gerektirmiyor.", "Onayına gerek yok, küçük bir iş.",
