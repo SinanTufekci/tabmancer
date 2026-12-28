@@ -194,14 +194,53 @@ def test_it_waits_for_a_running_one(places, new, monkeypatch):
     assert code == winsetup.RUNS and "some.dll" in said and whole(places, env)
 
 
-@pytest.mark.parametrize("stuck", ["tabmancer", f"tabmancer-startup{EXE}"])
+@pytest.fixture
+def links(places, monkeypatch):
+    """pipx where Windows lets it make links: its launchers point into the environment. Where this account may make none, a
+    launcher is no more to be seen without its environment either."""
+    env = by_pipx(places)
+    at = [places / "bin" / f"{name}{EXE}" for name in NAMES]
+    try:
+        for one in at:
+            one.unlink()
+            one.symlink_to(env / BIN / one.name)
+    except OSError:
+        for one in at:
+            launcher(one, env)
+        real = Path.exists
+        monkeypatch.setattr(Path, "exists", lambda self, **k: real(self, **k) and (self.parent != places / "bin" or real(env)))
+    return env, at
+
+
+def test_launchers_that_are_links_go_too(places, new, links):
+    """GitHub's Windows, 2026-12-28: the environment gone, its three launchers left, pointing at nothing."""
+    env, _at = links
+    assert len(installs.read(env).commands) == 3
+    assert move(new, env)[0] == winsetup.MOVED
+    assert not env.exists() and list((places / "bin").iterdir()) == []
+
+
+@pytest.mark.parametrize("env_first", [True, False])
+def test_links_go_aside_and_come_back_in_any_order(places, new, links, env_first):
+    env, at = links
+    going = winsetup._Aside([env, *at] if env_first else [*at, env])
+    assert going.go() == "" and len(going.gone) == 4
+    assert not any(os.path.lexists(one) for one in (env, *at))
+    going.back()
+    assert len(installs.read(env).commands) == 3 and not list(places.rglob("*old-*"))
+    assert going.go() == "" and going.delete() == []
+    assert not env.exists() and list((places / "bin").iterdir()) == []
+
+
+@pytest.mark.parametrize("stuck", ["the environment", "a launcher"])
 @pytest.mark.parametrize("nth", [1, 2])
 def test_what_windows_does_not_let_go_leaves_all_of_it(places, new, monkeypatch, stuck, nth):
     """The first time, before anything is changed, or the second, when what pointed there points to the new one."""
     env, real, asked = by_uv(places), Path.rename, []
+    held = env if stuck == "the environment" else places / "bin" / f"tabmancer-startup{EXE}"
 
     def rename(self, to):
-        if self.name == stuck and ".old-" not in self.name:
+        if self == held:
             asked.append(self)
             if nth == 1 or len(asked) > 1:
                 raise PermissionError(13, "in use")
@@ -209,7 +248,7 @@ def test_what_windows_does_not_let_go_leaves_all_of_it(places, new, monkeypatch,
 
     monkeypatch.setattr(Path, "rename", rename)
     code, said = move(new, env)
-    assert code == winsetup.STAYS and str(env if stuck == "tabmancer" else places / "bin" / stuck) in said
+    assert code == winsetup.STAYS and f"let go of {held}." in said
     assert whole(places, env) and installs.read(env).commands
     assert not list(places.rglob("*old-*"))
 
