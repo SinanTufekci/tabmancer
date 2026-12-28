@@ -23,6 +23,7 @@ update by hand this once, as 0.4.0 says below.
   once at most. The List's Preview is the same panel, so it holds still too.
 - Bit no longer warns of a full context in a session's first hour, or in the first after you opened it again: what it read to
   begin with is no reason to hand it over. A team's member goes by its team and name in that warning, not by its project.
+- A small window that opens has the keys in its field each time. Now and then a label got them, and the first words you typed were lost.
 - A Linux that lacks one of the libraries Qt needs says which one, and where to read on, instead of a traceback.
 - **A link in Space says what was last said on it.** The pointer on it brings a small note: who to whom, when, and the message's
   gist; a click opens all that the two said to each other in the side panel. With the pointer elsewhere the space stays as it is.

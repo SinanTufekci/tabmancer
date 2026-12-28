@@ -1,7 +1,7 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
 ## 0.6.1
-- Space is calmer: a message leaves small squares that crumble, no line stays. Point at a session or a team's name to see who talked with whom.
+- Space is calmer: messages leave squares that crumble, no line stays. Point at a session or a team's name to see who talked with whom.
 - Point at a line in Space to read the last message on it; a click opens all of them. Enter twice opens a closed team there.
 - Allow or refuse a permission from the List and from Space, once you switch it on in Settings > Allow or refuse from here.
 - The panel at the right holds still while its session works, and Bit no longer warns of a full context right after you open one.

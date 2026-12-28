@@ -835,6 +835,15 @@ class House(QDialog):
         longest.show_most(longest.most)
         return True
 
+    def setVisible(self, shown: bool) -> None:
+        """Shown, the keys go where the form said. Qt gives them back to the widget that had them when it was hidden, and
+        knows it by its address alone: once that one is gone, a new label at the same address took them from the form."""
+        meant = self.focusWidget() if shown else None
+        super().setVisible(shown)
+        has = self.focusWidget()
+        if meant is not None and has is not meant and (has is None or has.focusPolicy() == Qt.FocusPolicy.NoFocus):
+            meant.setFocus()
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         window = self.parentWidget().window() if self.parentWidget() is not None else None

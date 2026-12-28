@@ -2,23 +2,28 @@
 
 from __future__ import annotations
 
+import threading
 import time
 
 from tabmancer import app as app_module
 from tabmancer import handover, handoverwords, teams
 from tabmancer.sessions import Exit, Session, Status
 
-WRITE = 1.0
+WRITE = 1.0  # how long the writing goes on after the last q
+AFTER = 2.0  # what follows the write has this long, then the dashboard is stopped
 
 
 def run(fake_home, monkeypatch, start, presses: int) -> list[str]:
     """The dashboard, headless: start(app) once it is up, then q pressed `presses` times; what happened, in
-    order. It is stopped a while after the write if it has not quit by then."""
+    order. The writing ends only after the presses, however slow the machine is; the dashboard is stopped a while after
+    it if it has not quit by then."""
     done: list[str] = []
+    pressed = threading.Event()
     monkeypatch.setattr(app_module, "open_tabs", lambda launches, *a: done.append(f"opened {launches[0].title}") or [])
     monkeypatch.setattr(app_module.SessionPicker, "notify", lambda self, message, **kw: done.append(f"said {message}"))
 
     def written(*args):
+        assert pressed.wait(30)
         time.sleep(WRITE)
         done.append("written")
         return "## the handover"
@@ -37,11 +42,17 @@ def run(fake_home, monkeypatch, start, presses: int) -> list[str]:
             start(self)
             for at in range(presses):
                 self.set_timer(0.2 + 0.2 * at, self.press_q)
-            self.set_timer(WRITE + 2, self.stop)
+            self.set_timer(0.2, self.until_written)
 
         async def press_q(self) -> None:
             done.append("q")
+            if done.count("q") == presses:
+                pressed.set()  # before it: the last q itself waits for the writing
             await self.run_action("quit")
+
+        def until_written(self) -> None:
+            written = "written" in done
+            self.set_timer(AFTER if written else 0.2, self.stop if written else self.until_written)
 
         def stop(self) -> None:
             done.append(f"not quit: {type(self.screen).__name__} on top")

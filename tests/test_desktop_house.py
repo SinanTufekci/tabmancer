@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QWidget
 
 from tabmancer.desktop import house, look, teamgraph
 from tabmancer.desktop.house import Card, Cell, Col, Face, Field, House, Line, Pick, Rows, entry
@@ -345,3 +345,21 @@ def test_a_key_held_down_on_a_row_is_one_press(window) -> None:
         for held in (False, True, True):
             QApplication.sendEvent(rows, QKeyEvent(QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier, "", held))
     assert said == ["chosen k0", "ticked k0"]
+
+
+def test_a_label_that_takes_the_keys_while_the_form_opens_gives_them_back(window):
+    """As Qt gives them to one that happens to lie where a widget with the keys lay before."""
+    class Taking(QLabel):
+        def showEvent(self, event) -> None:
+            super().showEvent(event)
+            self.setFocus()
+
+    form = house.House(window, "A form", "with a field")
+    field = QLineEdit()
+    form.body.addWidget(field)
+    form.body.addWidget(Taking("only words"))
+    field.setFocus()
+    form.open()
+    QApplication.processEvents()
+    assert form.focusWidget() is field
+    form.close()
