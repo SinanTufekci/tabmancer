@@ -1,13 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- **Allow or refuse a permission from the List and from Space.** Off until you switch it on in `Settings > Allow or refuse from here`,
+  which tells its risk first. The row of a Claude Code session that needs your OK shows the command with `Allow once` and `Refuse`;
+  what is too long to read there opens with `Look`. One request at a time, and only the mouse allows.
+- **A link in Space says what was last said on it.** The pointer on it brings a small note: who to whom, when, and the message's
+  gist; a click opens all that the two said to each other in the side panel. With the pointer elsewhere the space stays as it is.
+- **`Enter` twice opens a closed team in Space too**, as in the Table and on the Board: the first press says how many sessions, and
+  what it costs where their cache is gone. The rest of a team partly open takes two presses there as well.
+
 ## 0.6.0
 
 **From 0.3.5 or older, update by hand this once**, as 0.4.0 says below: do not press its "Update now". From 0.4.0 or 0.5.0 its own
 button is fine; it asks for `Restart now` one last time.
 
-- **Allow or refuse a permission from the List and from Space.** Off until you switch it on in `Settings > Allow or refuse from here`,
-  which tells its risk first. The row of a Claude Code session that needs your OK shows the command with `Allow once` and `Refuse`;
-  what is too long to read there opens with `Look`. One request at a time, and only the mouse allows.
 - **A setup for Windows: `tabmancer-setup.exe`.** No terminal, no Python and no administrator needed. It puts tabmancer into a folder
   of its own, into the Start menu and on your PATH, and Windows' Settings > Apps takes it away again. It is not signed yet, so Windows may say
   "unknown publisher".
