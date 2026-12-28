@@ -14,7 +14,19 @@ import subprocess
 import sys
 from datetime import datetime, timedelta
 
-from . import __version__, accounts, claudeupdate, clis, extras, sixel, summarize, tokens, updates, workspaces
+from . import (
+    __version__,
+    accounts,
+    claudeupdate,
+    clis,
+    extras,
+    installs,
+    sixel,
+    summarize,
+    tokens,
+    updates,
+    workspaces,
+)
 from .bitart import way_of
 from .config import config_dir, read_json
 from .launch import clean_env, terminal_kind
@@ -109,6 +121,8 @@ def missing_from_cli(claude: str) -> list[str] | None:
 
 def checks() -> list[Result]:
     found: list[Result] = [update_check()]
+    if several := installs_check():
+        found.append(several)
     claude = shutil.which("claude")
     if claude:
         found.append(version_check(_claude_version(claude) or claude))
@@ -272,6 +286,24 @@ def update_check() -> Result:
     if found and updates.newer(found):
         return "warn", f"tabmancer {__version__}; {found} is out. To upgrade: {command}"
     return "ok", f"tabmancer {__version__}" + (", the latest." if found else " (PyPI did not answer).")
+
+
+def installs_check() -> Result | None:
+    """Two tabmancers on this computer, or more: which one the command `tabmancer` starts, and how to take the others
+    away. None for one."""
+    here = installs.found()
+    if len(here) < 2:
+        return None
+    first = next(iter(installs.on_path()), None)
+    lines = []
+    for one in here:
+        starts = first is not None and any(installs.same(first, own) for own in one.commands)
+        lines.append(f"\n    {installs.CAME[one.how]}{', from its source' if one.source else ''} ({one.env})"
+                     f"{', the one `tabmancer` starts' if starts else ''}. To take it away: {one.take_away()}")
+    movable = any(one.how in ("uv", "pipx") and not one.source for one in here)
+    ways = ("\n    To keep the setup's: start tabmancer-setup.exe again and let it take the other's place. It also sets right "
+            "what points to the old one: shortcuts, hooks.") if movable and any(one.how == "setup" for one in here) else ""
+    return "warn", f"{len(here)} tabmancers are on this computer, with the same settings and teams.{''.join(lines)}{ways}"
 
 
 def claude_update_check() -> Result:

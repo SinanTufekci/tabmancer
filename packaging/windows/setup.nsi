@@ -5,13 +5,22 @@
 ; cache. So the window's own update works as in any uv install, and nothing of a uv or a Python you have is touched.
 ; No administrator: it is yours alone. The PATH and the Start menu are winsetup.py's: a string here ends at 1024 letters.
 ;
-; Silent: tabmancer-setup.exe /S [/D=C:\a\folder]. For a try (tests): TABMANCER_SETUP_KEY, a registry key under
-; HKEY_CURRENT_USER to use instead of your own, TABMANCER_SHORTCUT_DIR for the shortcuts, TABMANCER_SETUP_FROM, what uv is
-; asked for instead of the version on PyPI.
+; A tabmancer uv or pipx installed is found first (LookForOld), and a page asks: take its place, or go beside it. It is taken
+; away last of all, by winsetup.moved, once this one is there and starts. One that runs from its source is never touched.
+;
+; Silent: tabmancer-setup.exe /S [/MOVE] [/D=C:\a\folder]. /MOVE takes the place of the old one; without it /S goes beside.
+; It ends with 0 (done), 1 (nothing done: the old one runs from its source), 3 (nothing done: tabmancer is running), 4 (could
+; not be fetched), 5 (does not start), 6 (done, but the old one is still there).
+; For a try (tests): TABMANCER_SETUP_KEY, a registry key under HKEY_CURRENT_USER to use instead of your own (no old one is
+; looked for then), TABMANCER_SHORTCUT_DIR for the shortcuts, TABMANCER_SETUP_FROM, what uv is asked for instead of the
+; version on PyPI.
 
 Unicode true
 !include MUI2.nsh
+!include nsDialogs.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
+!include StrFunc.nsh
 !include WinVer.nsh
 !include x64.nsh
 
@@ -52,9 +61,11 @@ VIAddVersionKey LegalCopyright "Apache-2.0"
 !define MUI_WELCOMEPAGE_TITLE "tabmancer ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "All your coding agents in one window.$\r$\n$\r$\nThis puts tabmancer on this computer, for you alone. It fetches about 130 MB: tabmancer, a Python of its own and the window's parts (Qt).$\r$\n$\r$\nYour sessions stay where they are. You need Claude Code, Codex or Antigravity for there to be any."
 !insertmacro MUI_PAGE_WELCOME
+Page custom AskOld AskedOld
 !insertmacro MUI_PAGE_INSTFILES
+Var Said  ; the last page's words
 !define MUI_FINISHPAGE_TITLE "tabmancer is here"
-!define MUI_FINISHPAGE_TEXT "It is in the Start menu. It says when a newer version is out, and one press updates it."
+!define MUI_FINISHPAGE_TEXT "$Said"
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open tabmancer"
 !define MUI_FINISHPAGE_RUN_FUNCTION OpenIt
@@ -67,6 +78,13 @@ VIAddVersionKey LegalCopyright "Apache-2.0"
 
 Var Key   ; where it writes in the registry: your own, or a try's
 Var From  ; what uv installs
+Var Uv    ; the environment of a tabmancer uv installed, "" for none
+Var Pipx  ; the same of pipx's
+Var Dev   ; one that runs from its source: left alone, whoever installed it
+Var Move  ; 1: this one takes the place of $Uv and $Pipx
+Var ToMove
+Var ToStay
+${Using:StrFunc} StrLoc
 
 !macro SayIn NAME VALUE
   System::Call 'kernel32::SetEnvironmentVariable(t "${NAME}", t "${VALUE}")i.r0'
@@ -93,15 +111,29 @@ Var From  ; what uv installs
 !macroend
 
 ; Whatever runs from here (the window, a session's `team listen`) runs one of these two, and Windows opens a program that runs
-; for nobody to write in. (Renaming its folder says nothing: Windows allows that.)
+; for nobody to write in. (Renaming its folder says nothing: Windows allows that.) The same goes for one whose place this
+; one takes.
 !macro WaitTillClosed UN
 Function ${UN}WaitTillClosed
   again:
   StrCpy $1 ""
-  ${ForEach} $2 1 2 + 1
-    StrCpy $3 "$INSTDIR\tools\tabmancer\Scripts\python.exe"
-    ${If} $2 == 2
-      StrCpy $3 "$INSTDIR\tools\tabmancer\Scripts\pythonw.exe"
+  ${ForEach} $2 1 6 + 1
+    StrCpy $3 "$INSTDIR\tools\tabmancer"
+    ${If} $2 > 2
+      StrCpy $3 $Uv
+    ${EndIf}
+    ${If} $2 > 4
+      StrCpy $3 $Pipx
+    ${EndIf}
+    IntOp $4 $2 % 2
+    ${If} $4 == 1
+      StrCpy $3 "$3\Scripts\python.exe"
+    ${Else}
+      StrCpy $3 "$3\Scripts\pythonw.exe"
+    ${EndIf}
+    ${If} $2 > 2
+    ${AndIf} $Move != 1
+      ${Break}
     ${EndIf}
     ${If} ${FileExists} "$3"
       ClearErrors
@@ -123,6 +155,62 @@ FunctionEnd
 !insertmacro WaitTillClosed ""
 !insertmacro WaitTillClosed "un."
 
+; $3: what uv or pipx noted of a tabmancer. $4: 1 when it runs from a folder of its source, or that cannot be told.
+Function RunsFromSource
+  StrCpy $4 ""
+  ClearErrors
+  FileOpen $5 "$3" r
+  ${If} ${Errors}
+    StrCpy $4 1
+    Return
+  ${EndIf}
+  ${Do}
+    ClearErrors
+    FileRead $5 $6
+    ${If} ${Errors}
+      ${Break}
+    ${EndIf}
+    ${StrLoc} $7 "$6" "editable" ">"
+    ${If} $7 != ""
+      StrCpy $4 1
+      ${Break}
+    ${EndIf}
+  ${Loop}
+  FileClose $5
+FunctionEnd
+
+!macro OldIn INTO FOLDER NOTE
+  ${If} ${INTO} == ""
+  ${AndIf} "${FOLDER}" != "$INSTDIR\tools\tabmancer"
+  ${AndIf} ${FileExists} "${FOLDER}\${NOTE}"
+    StrCpy $3 "${FOLDER}\${NOTE}"
+    Call RunsFromSource
+    ${If} $4 == 1
+      StrCpy $Dev "${FOLDER}"
+    ${Else}
+      StrCpy ${INTO} "${FOLDER}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; The places installs.environments looks in too.
+Function LookForOld
+  ReadEnvStr $0 UV_TOOL_DIR
+  ${If} $0 != ""
+    !insertmacro OldIn $Uv "$0\tabmancer" uv-receipt.toml
+  ${EndIf}
+  !insertmacro OldIn $Uv "$APPDATA\uv\tools\tabmancer" uv-receipt.toml
+  !insertmacro OldIn $Uv "$APPDATA\uv\data\tools\tabmancer" uv-receipt.toml
+  ReadEnvStr $0 PIPX_HOME
+  ${If} $0 != ""
+    !insertmacro OldIn $Pipx "$0\venvs\tabmancer" pipx_metadata.json
+  ${EndIf}
+  !insertmacro OldIn $Pipx "$PROFILE\.local\pipx\venvs\tabmancer" pipx_metadata.json
+  !insertmacro OldIn $Pipx "$PROFILE\pipx\venvs\tabmancer" pipx_metadata.json
+  !insertmacro OldIn $Pipx "$LOCALAPPDATA\pipx\pipx\venvs\tabmancer" pipx_metadata.json
+  !insertmacro OldIn $Pipx "$LOCALAPPDATA\pipx\venvs\tabmancer" pipx_metadata.json
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${AtLeastWin10}
   ${OrIfNot} ${RunningX64}
@@ -135,13 +223,25 @@ Function .onInit
   ${If} $From == ""
     StrCpy $From "tabmancer[desktop,terminal]>=${VERSION}"
   ${EndIf}
-  ${If} ${FileExists} "$APPDATA\uv\tools\tabmancer\uv-receipt.toml"
-    MessageBox MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION "tabmancer is on this computer already, installed from a terminal. It updates itself, so you do not need this setup.$\r$\n$\r$\nPut a second one beside it anyway?" /SD IDYES IDYES beside
-    SetErrorLevel 1
-    Quit
-    beside:
+  StrCpy $Said "It is in the Start menu. It says when a newer version is out, and one press updates it."
+  ${If} $Key == "${UNINSTALL}"
+    Call LookForOld
+  ${EndIf}
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} "$0" "/MOVE" $1
+  ${IfNot} ${Errors}
+    ${If} "$Uv$Pipx" != ""
+      StrCpy $Move 1
+    ${ElseIf} $Dev != ""
+    ${AndIf} ${Silent}
+      SetErrorLevel 1
+      Quit
+    ${EndIf}
   ${EndIf}
 FunctionEnd
+
+!include "${__FILEDIR__}\old.nsh"
 
 Section "tabmancer"
   Call WaitTillClosed
@@ -206,6 +306,28 @@ Section "tabmancer"
   WriteRegDWORD HKCU "$Key" "NoModify" 1
   WriteRegDWORD HKCU "$Key" "NoRepair" 1
   WriteRegDWORD HKCU "$Key" "EstimatedSize" 350000
+
+  ${If} $Move == 1
+    DetailPrint "Taking the place of the old one..."
+    again:
+    nsExec::ExecToLog '"${PYTHON}" -m tabmancer.winsetup moved "$Uv" "$Pipx"'
+    Pop $0
+    ${If} $0 == 3
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "The new tabmancer is here, but the old one is running again.$\r$\n$\r$\nQuit it (right-click Bit by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
+    ${EndIf}
+    ${If} $0 == 0
+    ${OrIf} $0 == 10
+      StrCpy $Said "It took the place of the old one. Your settings, your teams and your sessions are as they were, and your shortcuts open this one.$\r$\n$\r$\nIn a new terminal, the command tabmancer is this one too."
+      ${If} $0 == 10
+        StrCpy $Said "$Said$\r$\n$\r$\nCodex asks once more about tabmancer's two hooks: type /hooks in it and say yes."
+      ${EndIf}
+    ${Else}
+      SetDetailsView show
+      StrCpy $Said "It is in the Start menu. The old one is still there as well: start this setup again to try once more."
+      MessageBox MB_OK|MB_ICONEXCLAMATION "The new tabmancer is here, but the old one could not be taken away, so you have both. Both work.$\r$\n$\r$\nThe list behind this says why. Start this setup again to try once more." /SD IDOK
+      SetErrorLevel 6
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 ; Windows' own look for a tick box has no say in the colour of its words: black on this ground.

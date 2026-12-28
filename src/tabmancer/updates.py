@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from importlib import metadata
 from pathlib import Path
 
-from . import __version__, winsetup
+from . import __version__, installs, winsetup
 from .config import merge_json, read_json, write_json
 
 PYPI = "https://pypi.org/pypi/tabmancer/json"
@@ -176,7 +176,6 @@ class Upgraded:
     command: str = ""  # and what to run by hand then
 
 
-LAUNCHER = re.compile(r'name = "(tabmancer[\w-]*)", install-path = "([^"]+)"')  # in uv's receipt of a tool
 ASIDE = ".old-"  # a launcher in use, moved out of uv's way: gone at the next upgrade
 WINDOWS = os.name == "nt"
 UPGRADE_SECONDS = 900  # Qt is an 80 MB download
@@ -192,7 +191,7 @@ def launchers() -> list[tuple[Path, Path]]:
         receipt = (Path(sys.prefix) / "uv-receipt.toml").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return []
-    return [(Path(sys.prefix) / "Scripts" / f"{name}.exe", Path(at)) for name, at in LAUNCHER.findall(receipt)
+    return [(Path(sys.prefix) / "Scripts" / f"{name}.exe", Path(at)) for name, at in installs.LAUNCHER.findall(receipt)
             if Path(at).name.lower() == f"{name}.exe"]
 
 
