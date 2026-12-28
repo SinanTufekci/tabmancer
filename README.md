@@ -14,7 +14,7 @@
 **Many Claude Code sessions in many terminals: one screen for all of them, and none lost.**
 tabmancer is a dashboard for your coding-agent sessions, in a desktop window of its own (or in
 the terminal). See every session from every project, which ones are working, which one waits for
-you and how full each one's context is, and go to any of them with one key. Close them when you have
+you and how full each one's context is, and go to the one you want with one key. Close them when you have
 to, even halfway through a task: they come back where they left off, each in its own tab and
 folder, and the ones cut off mid-reply carry on by themselves. Claude Code first, Codex and
 Antigravity if you use them.
@@ -30,8 +30,8 @@ Antigravity if you use them.
 
 ## Try it
 
-It needs Claude Code's `claude` on your PATH. Everything stays on your machine: no account, no server, no telemetry
-([what it reads and keeps](#privacy)).
+It needs Claude Code's `claude` on your PATH. No account, no server of its own, no telemetry: what tabmancer knows of you stays
+on your machine ([what it reads and keeps](#privacy)).
 
 **Look first, with made-up sessions.** With [uv](https://docs.astral.sh/uv/) one line shows it, and nothing of yours is read or
 changed (the first time it fetches the window, so give it a moment):
@@ -40,7 +40,7 @@ changed (the first time it fetches the window, so give it a moment):
 uvx --from "tabmancer[desktop]" tabmancer --demo
 ```
 
-Every key works in the demo, but nothing opens and no model is asked. No uv? Install tabmancer below, then `tabmancer --demo`.
+Every key works in the demo, but nothing opens and no model is asked. No uv? Install tabmancer below, then `tabmancer --demo` in a new terminal.
 
 **Windows:** get [tabmancer-setup.exe](https://github.com/SinanTufekci/tabmancer/releases/latest/download/tabmancer-setup.exe)
 and open it: no terminal, no Python and no administrator needed. It is not signed yet, so Windows may say
@@ -205,8 +205,8 @@ Built and used every day on Windows 11 with Windows Terminal: tabs, going to a s
 start at login, desktop notifications and a desktop shortcut. The window's tabs open in a
 Windows Terminal window of their own: a team's members in their team's, any other session in its
 project's (`--tabs-window` puts them all in one). On Linux, tabs open in tmux (tried for real, with the terminal
-dashboard), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and Terminal.app,
-not tried by hand yet. The tests, the window's among them, run on Windows, Linux
+dashboard), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and Terminal.app.
+Of these only tmux has been tried by hand. The tests, the window's among them, run on Windows, Linux
 and macOS at every change. The window, started outside a terminal, opens its
 tabs in Terminal.app on macOS and in GNOME Terminal on Linux, not tried yet either. Where no
 terminal opens tabs, the window puts the commands to run on your clipboard and the terminal
@@ -219,16 +219,16 @@ Claude Code's formats are its own and can change between releases: after an upda
 
 ## Privacy
 
-**Everything stays on your machine: no account, no server of its own, no telemetry.** tabmancer reads the files your agents
-already keep. A model is called only when you ask for one, through your own CLI and plan. Once a day it asks PyPI which version
-is the latest (`tabmancer updates off` stops that). Nothing else is sent anywhere.
+**No account, no server of its own, no telemetry.** tabmancer reads the files your agents already keep, and what it knows of you
+stays on your machine; a model reads something only when you ask for it, through your own CLI and plan. Once a day it asks PyPI
+which version is the latest (`tabmancer updates off` stops that). By itself it sends nothing else.
 
 In detail:
 
 - **What it reads.** The transcripts (`~/.claude`, `~/.codex`, `~/.gemini`), and from the `claude` CLI which sessions are open and
   how full your plan limits are (`/usage`, a local command). Which account you are signed in with (its email and plan), from
   `~/.claude.json` and Codex's `auth.json`, to show it in the top bar. Claude Code's own `stats-cache.json`, for the days before
-  tabmancer. To open an account's sign-in page in the right browser profile it reads your browsers' list of profiles (each one's
+  its own summary begins. To open an account's sign-in page in the right browser profile it reads your browsers' list of profiles (each one's
   name and the Google account it syncs with), never their cookies or passwords.
 - **What it keeps, in its own folder.** The Claude accounts it has seen (`accounts.json`: each one's email, plan, account and
   organisation ids, the organisation's name and type, and the browser profile you picked), to offer them when you switch (`A`).
