@@ -15,9 +15,9 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from tabmancer import config, inbox
+from tabmancer import inbox
 from tabmancer.desktop import inboxnotes, look
-from tabmancer.desktop.inboxnotes import Inbox, MadeUp, Notes, Order, Slip
+from tabmancer.desktop.inboxnotes import Inbox, Notes, Order, Slip
 from tabmancer.desktop.panelparts import Face
 from tabmancer.inbox import Note
 
@@ -99,26 +99,40 @@ def test_reading_putting_away_and_bringing_back_are_kept(qapp):
     assert told == [[(False, False)], [(True, False)], [(True, True)], [(True, False)]]
 
 
-def test_what_could_not_be_kept_is_said_and_the_note_stays(qapp):
-    class Full(MadeUp):
-        def put_away(self, ids, /) -> bool:
-            return False
-
-    box, said = Inbox(Full([note("api")])), []
+def test_what_could_not_be_kept_is_said_and_the_note_stays(qapp, monkeypatch):
+    kept = inbox.leave("I need the key.", session_id="s1", who="api")
+    box, said = Inbox(), []
     box.failed.connect(said.append)
     box.look_again()
-    assert not box.put_away("note-api")
+    monkeypatch.setattr(inbox, "put_away", lambda _ids: False)
+    assert not box.put_away(kept.id)
     assert len(said) == 1 and "could not be put away" in said[0]
     assert not box.notes[0].away
 
 
-def test_the_demo_s_notes_are_no_files(qapp):
-    box = Inbox(MadeUp([note("api"), note("ui", 1)]))
+def test_only_what_comes_after_the_first_look_is_new(qapp):
+    inbox.leave("From before.", session_id="s1", who="api")
+    box, came = Inbox(), []
+    box.came.connect(lambda notes: came.append([one.words for one in notes]))
     box.look_again()
-    assert [one.who for one in box.notes] == ["ui", "api"]
-    assert box.read("note-ui") and box.put_away("note-api")
-    assert [(one.who, one.read, one.away) for one in box.notes] == [("ui", True, False), ("api", True, True)]
-    assert not (config.config_dir() / inbox.FOLDER).exists()
+    box.look_again()
+    assert came == []
+    kept = inbox.leave("I need the key.", session_id="s2", who="ui")
+    box.look_again()
+    box.put_away(kept.id)
+    box.bring_back(kept.id)
+    box.look_again()
+    assert came == [["I need the key."]]  # nor when it is brought back
+
+
+def test_newer_words_of_a_shared_note_are_new(qapp):
+    box, came = Inbox(), []
+    box.came.connect(lambda notes: came.extend(one.words for one in notes))
+    box.look_again()
+    for k in range(inbox.AN_HOUR + 3):
+        inbox.leave(f"Word {k}.", session_id="s1", who="api")
+        box.look_again()
+    assert came == [f"Word {k}." for k in range(inbox.AN_HOUR + 3)]
 
 
 # --- the list ----------------------------------------------------------------------------------------------

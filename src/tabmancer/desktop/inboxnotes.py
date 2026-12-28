@@ -1,5 +1,5 @@
 """The inbox in the window, all of it that does not depend on where it stands: a note's row, the note opened with its
-answer box, the list of them, and what you do with them (over inbox.py, or made-up ones in the demo).
+answer box, the list of them, and what you do with them (over inbox.py).
 
 A note's words are plain text: nothing in them is run, opened or fetched. Nothing here sends an answer: Notes.answered
 says one is wanted, and whoever sends it says sent() or refused() back; till then the words stay in the box."""
@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
-from typing import Protocol
+from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QTextOption
@@ -82,56 +81,29 @@ def where_from(slip: Slip, now: float) -> str:
 # --- What you do with them ---------------------------------------------------------------------------------
 
 
-class Keeps(Protocol):
-    """Where notes are kept: the module inbox, or MadeUp."""
-
-    def notes(self) -> list[Note]: ...
-    def mark_read(self, ids: Iterable[str], /) -> bool: ...
-    def put_away(self, ids: Iterable[str], /) -> bool: ...
-    def bring_back(self, ids: Iterable[str], /) -> bool: ...
-
-
-class MadeUp:
-    """Notes of the demo: in memory, never a file."""
-
-    def __init__(self, notes: Iterable[Note]) -> None:
-        self.kept = {note.id: note for note in notes}
-
-    def notes(self) -> list[Note]:
-        return sorted(self.kept.values(), key=lambda note: (note.at, note.id), reverse=True)
-
-    def _mark(self, ids: Iterable[str], **how: bool) -> bool:
-        for one in ids:
-            if one in self.kept:
-                self.kept[one] = replace(self.kept[one], **how)
-        return True
-
-    def mark_read(self, ids: Iterable[str], /) -> bool:
-        return self._mark(ids, read=True)
-
-    def put_away(self, ids: Iterable[str], /) -> bool:
-        return self._mark(ids, read=True, away=True)
-
-    def bring_back(self, ids: Iterable[str], /) -> bool:
-        return self._mark(ids, away=False)
-
-
 class Inbox(QObject):
     """The notes as they are now, and what you do with them. look_again() at each reading of the sessions."""
 
     changed = Signal()
+    came = Signal(list)  # the notes among them that are new, or have newer words, since the first look
     failed = Signal(str)  # what could not be kept, for the line that says such things
 
-    def __init__(self, keeps: Keeps = inbox, parent: QObject | None = None) -> None:
+    def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
-        self.keeps = keeps
         self.notes: list[Note] = []
+        self.known: dict[str, int] | None = None  # a note's id -> how many it stood for when it was last seen
 
     def look_again(self) -> None:
-        notes = self.keeps.notes()
-        if notes != self.notes:
-            self.notes = notes
-            self.changed.emit()
+        notes = inbox.notes()
+        before, self.known = self.known, {note.id: note.more for note in notes}
+        if notes == self.notes and before is not None:
+            return
+        self.notes = notes
+        self.changed.emit()
+        if before is not None:
+            new = [note for note in there(notes) if not note.read and before.get(note.id, -1) < note.more]
+            if new:
+                self.came.emit(new)
 
     def _do(self, act: Callable[[Iterable[str]], bool], ids: Iterable[str], what: str) -> bool:
         done = act(list(ids))
@@ -142,13 +114,13 @@ class Inbox(QObject):
 
     def read(self, *ids: str) -> bool:
         fresh = {note.id for note in self.notes if not note.read}
-        return self._do(self.keeps.mark_read, wanted, "marked as read") if (wanted := [i for i in ids if i in fresh]) else True
+        return self._do(inbox.mark_read, wanted, "marked as read") if (wanted := [i for i in ids if i in fresh]) else True
 
     def put_away(self, *ids: str) -> bool:
-        return self._do(self.keeps.put_away, ids, "put away")
+        return self._do(inbox.put_away, ids, "put away")
 
     def bring_back(self, *ids: str) -> bool:
-        return self._do(self.keeps.bring_back, ids, "brought back")
+        return self._do(inbox.bring_back, ids, "brought back")
 
 
 class Order:
