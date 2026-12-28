@@ -120,6 +120,7 @@ class Team:
     cap: str = ""  # its members' context cap (--autocompact, see picks); empty: none, as in teams made before caps
     quiet_workers: bool = True  # non-lead members keep their own chat to one short line unless the user writes directly
     bus: bool = False  # it had a member of another CLI, who left: the rest were started on the bus and stay on it
+    first: str = ""  # handed over: when its first generation was made (created: when this one was); empty: it is the first
 
     @property
     def uses_bus(self) -> bool:
@@ -578,7 +579,8 @@ def _teams(data: object) -> dict[str, Team]:
             teams[item["name"]] = Team(item["name"], item["cwd"], item.get("goal", ""), members,
                                        item.get("created", ""), int(item.get("decide") or 0),
                                        bool(item.get("background")), bool(item.get("worktrees")),
-                                       _cap(item.get("cap")), quiet_workers=quiet, bus=item.get("bus") is True)
+                                       _cap(item.get("cap")), quiet_workers=quiet, bus=item.get("bus") is True,
+                                       first=str(item.get("first") or ""))
         except (KeyError, TypeError):
             continue
     return teams
@@ -596,6 +598,8 @@ def _team_dict(team: Team) -> dict:
             member.pop("session_id", None)
     if not team.bus:
         del raw["bus"]
+    if not team.first:
+        del raw["first"]
     return raw
 
 
@@ -1662,6 +1666,13 @@ def since_made(team: Team, session: Session) -> bool:
     if made is None or began is None:
         return True
     return (began if began.tzinfo else began.astimezone()) >= made - SKEW
+
+
+def its_own(team: Team, at: float) -> bool:
+    """Whether what a member of a team of this name did then (epoch seconds) was this team's, or one's that it took over
+    from: not a team's that had the name before and is gone."""
+    made = _made(team.first or team.created)
+    return made is None or at >= (made - SKEW).timestamp()
 
 
 def session_name_of(team: Team, launch: Launch) -> str:

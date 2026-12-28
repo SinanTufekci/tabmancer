@@ -26,7 +26,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from tabmancer import demo, handover, inbox, shutdowns, teams, typein
+from tabmancer import accounts, demo, handover, inbox, sessions, shutdowns, teams, typein
 from tabmancer.desktop import frame, inboxdesk, look, main
 from tabmancer.sessions import Exit
 
@@ -284,15 +284,18 @@ def test_a_handed_over_team_answers_for_what_the_one_before_it_asked(win):
     assert inboxdesk.whose(note, win.snap).session is now
 
 
-def test_an_opened_note_says_which_account_its_session_is_under(qapp, win):
-    """With two accounts, as a session's node in Space does."""
+@pytest.mark.parametrize("names", [("acme-one",), ("acme-one", "acme-two")])
+def test_an_opened_note_says_its_account_only_where_there_are_more_than_one(qapp, win, tmp_path, names):
+    usual = sessions.claude_dir()
+    accounts.save_claude_profiles([accounts.ClaudeProfile(name, usual if name == "acme-one" else tmp_path / "other") for name in names])
+    assert len(accounts.claude_folders()) == len(names)
     session = lone(win, "Rate limiting")
     inbox.leave("60 a minute?", session_id=session.session_id, who="api-server")
     read(qapp, win)
-    win.snap.sessions[session.session_id].account = "work-account"
+    win.snap.sessions[session.session_id].account = names[-1]
     win.inbox.refresh(win.snap)
     win.canvas.inbox_hud.notes.open(win.canvas.inbox_hud.slips[0].note.id)
-    assert "work-account" in str(win.canvas.inbox_hud.notes.whole.source.shown)
+    assert (names[-1] in str(win.canvas.inbox_hud.notes.whole.source.shown)) == (len(names) > 1)
 
 
 def test_two_hundred_notes_open_and_read_again_soon(qapp, win):

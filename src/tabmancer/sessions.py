@@ -1147,12 +1147,12 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
                 if str((record.get("message") or {}).get("id") or "") != tail.called_in:
                     tail.calls.clear()  # it goes on without them
                 written = _text(content).strip()
-                reply = written.replace("**", "").replace("`", "")
-                if reply:
+                if written:
                     tail.said, tail.ends_in = written, str(record.get("uuid") or "")
                     if tail.ends_in and (at := _stamp(record)) and not record.get("isApiErrorMessage"):
                         tail.left = [*tail.left, *asks.rows(tail.ends_in, at.timestamp(), written)][-asks.ROWS:]
-                    session.last_reply = _shorten(reply, 500)
+                    if reply := asks.rest(written).replace("**", "").replace("`", ""):
+                        session.last_reply = _shorten(reply, 500)
                 for block in content if isinstance(content, list) else []:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
                         continue
@@ -1209,7 +1209,7 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
     if tail.said:
         at = _stamp(tail.last_conversation or {})
         tail.ends = asks.last_row(tail.ends_in, at.timestamp(), tail.said) if tail.ends_in and at else []
-        session.closing, tail.said = closing_words(tail.said), ""
+        session.closing, tail.said = closing_words(asks.rest(tail.said)), ""
     session.files = _relative(list(reversed(tail.files)), session.cwd)[:8]
     last_conversation = tail.last_conversation or tail.last_local  # nothing but local commands: they are all there is
     session.status = _conversation_status(last_conversation) if last_conversation else Status.UNKNOWN

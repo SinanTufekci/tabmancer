@@ -88,14 +88,16 @@ WHY = re.compile(r"^(?:\W|and |so |but |peki |ama )*(?:why|how come|what (?:happ
 NEEDED = re.compile(  # no question, and yet it waits for you
     r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run(?! before| after| first)|test|publish|push|deploy|move)|before (?:i(?!'m| am)|we|going)|from you|so (?:that )?i can)\b"
     r"|\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|from you)\b"
-    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|reply|word)\b(?= (?:on|to|for|before|about|first|and|here)\b|\W*$|[.,;:!)])"
+    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|signature|permission|reply|word)\b(?= (?:on|to|for|before|about|first|and|here)\b|\W*$|[.,;:!)])"
     r"|\bi(?:'ll| will| can)\b.*\b(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b"
     r"|^(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b.*\bi(?:'ll| will| can(?! see))\b"
     r"|\byou(?:'ll| will)? need to\b.*\b(?:then|so) i can\b|\bplease run\b.*\b(?:tell|send|paste|show|share)\b|\bsay the word\b"
+    r"|^(?:(?:then|and|so) )?tell me (?:when|if)\b|\b(?:open|left|waiting) (?:on|at) your (?:side|end)\b|^your (?:turn|call)\b|^(?:pick|choose) (?:one|which)\b"
     r"|\bplease (?:confirm|choose|pick|decide|approve|send|provide|paste|share|reply|answer|sign in|log in|tell me|let me know (?:which|whether|if you (?:want|prefer|agree)|how you|what you))\b"
     r"|^(?:tell me|let me know) (?:which|whether|if i should|how you|what you (?:want|prefer|decide))\b"
     r"|\bi (?:can't|cannot|can not) (?:go on|continue|proceed|finish|do (?:it|this|that)) (?:without|until|before)\b"
-    r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\bonay[iu]n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
+    r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\b(?:onayi|girisi|izni|imza|sifre|parola)n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
+    r"|\byour (?:\w+ )?(?:ok|approval|decision|sign-?in|login|password|signature|permission) (?:is|are) (?:still )?(?:needed|required|missing)\b"
     r"|\bonay verirsen(?:iz)?\b|\b\w+m[ae]m icin\b.*\b(?:lazim|gerekiyor|gerek)\b|\b(?:senin|sizin) \w+m[ae]n(?:iz)? (?:lazim|gerekiyor|gerek)\b"
     r"|\b(?:kararini|cevabini|yanitini|onayini|secimini|donusunu) bekliyorum\b"
     r"|\b(?:senden|sizden) (?:\w+ ){0,5}(?:gerekiyor|gerek|lazim|bekliyorum)\b|\bbana (?:\w+ ){0,6}(?:gerekiyor|gerek|lazim)\b"
@@ -112,7 +114,7 @@ _KEY = r"(?:keys?|tokens?|passwords?|credentials?|secrets?|logins?|certificates?
 MISSING = re.compile(  # it went on without something only you have, or leaves you a step: said as an open point, not asked
     rf"\bi (?:still )?(?:don't|do not) (?:yet )?have (?:the|your|an?|its)?\b(?: \S+){{0,5}}? ?\b(?:{_KEY}|address|url|link|files?|access|permission|account|city|region|domain|username|logo)\b"
     rf"|\b{_KEY} (?:is|are) (?:still )?missing\b(?! (?:a|an|from|in)\b)"
-    r"|\byou(?:'ll| will)?(?: still)? (?:need|have) to (?:set|add|provide|give|create|enter|fill in|sign in|log in|enable|approve|put|paste|supply|choose|upload|replace)\b"
+    r"|\byou(?:'ll| will)?(?: still)? (?:need|have) to (?:set|add|provide|give|create|enter|fill in|sign in|log in|accept|unlock|enable|approve|put|paste|supply|choose|upload|replace)\b"
     r"|\b(?:bende|elimde) (?:hala |henuz )?yok\b|\b(?!bil|gor|anla)\w{2,}m[ae]n(?:iz)? (?:gerekiyor|lazim)\b")
 IN_CASE = re.compile(  # what would have to be done, or each time
     r"\b(?:if|unless|when(?:ever)?|in case|eger|ise|every|each|her|to do (?:that|so|this))\b|\b\w+(?:[aeiu]r|[ae]c[ae]k)s[ae](?:n|niz|k|lar|ler)?\b|\byetki\w* bende\b")
@@ -171,9 +173,19 @@ _LINE = re.compile(r"\s{0,8}(?:[-*+•]\s+)?[*_]{0,3}\[inbox (needs|tells)\][*_]
 def left(reply: str) -> list[tuple[str, str]]:
     """(kind, words) of each note in a reply: from its line to the end of the paragraph. None of what stands in code or
     in a quote, which only speaks of them."""
+    return _apart(reply)[0]
+
+
+def rest(reply: str) -> str:
+    """The reply without the notes in it, for what is shown and sent of it elsewhere: they are for you alone."""
+    return _apart(reply)[1]
+
+
+def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
     if "[inbox " not in reply.lower():
-        return []
+        return [], reply
     out: list[tuple[str, str]] = []
+    others: list[str] = []
     fenced, going_on = False, False
     for line in reply.splitlines():
         if FENCE.match(line):
@@ -183,12 +195,16 @@ def left(reply: str) -> list[tuple[str, str]]:
         elif found := _LINE.match(line):
             out.append((found[1].lower(), found[2]))
             going_on = True
+            continue
         elif going_on and not (ITEM.match(line) or NO_PROSE.match(line)):
             out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
+            continue
         else:
             going_on = False
+        others.append(line)
     said = ((kind, " ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) for kind, words in out)
-    return [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+    notes = [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+    return notes, re.sub(r"\n{3,}", "\n\n", "\n".join(others)).strip() if out else reply
 
 
 def same_matter(one: str, other: str) -> bool:

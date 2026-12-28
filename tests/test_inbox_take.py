@@ -176,6 +176,9 @@ def test_agy(tmp_path):
     session = Session("a1", path, cli="agy", exit=Exit.RUNNING, for_you=agy._for_you("a1", agy._read_transcript(path)))
     assert take(session) == [ASKED, ("Which colour for the cart?", "needs", True, False)]
     assert all(row[0].startswith("a1:") for row in session.for_you)
+    path.write_text("".join(path.read_text(encoding="utf-8").splitlines(keepends=True)[:2]), encoding="utf-8")
+    meta = agy._read_transcript(path)
+    assert (meta["last_reply"], meta["closing"]) == ("On it.", "On it.")
 
 
 def test_codex(tmp_path):
@@ -186,6 +189,7 @@ def test_codex(tmp_path):
             ("event_msg", {"type": "task_complete", "last_agent_message": ASK}, 49)]
     path.write_text("".join(json.dumps({"timestamp": stamp(NOW - ago), "type": kind, "payload": what}) + "\n" for kind, what, ago in rows), encoding="utf-8")
     session = codex.read(path)
+    assert (session.last_reply, session.closing) == (ASK, "Shall I open a pull request?")
     session.exit = Exit.RUNNING
     assert take(session) == [ASKED, ("Which colour for the cart?", "needs", True, False)]
 
@@ -284,3 +288,15 @@ def test_what_it_left_while_it_worked_is_not_noted_once_more_at_the_end(tmp_path
     assert take(claude(tmp_path, *turns)) == [left]
     turns += [you("later, go on", NOW - 60), reply("Done. I still don't have the city of your office.", NOW - 50)]
     assert take(claude(tmp_path, *turns)) == [("I still don't have the city of your office.", "needs", False, False), left]
+
+
+def test_a_note_is_no_part_of_the_reply_shown_elsewhere(tmp_path):
+    session = claude(tmp_path, you("go", NOW - 60), reply(f"The cart is in.\n\n{LEFT}", NOW - 50))
+    assert (session.last_reply, session.closing) == ("The cart is in.", "The cart is in.") and len(session.for_you) == 1
+    path = tmp_path / "codex" / "sessions" / "2026" / "12" / "28" / "rollout-2026-12-28T10-00-00-c2.jsonl"
+    path.parent.mkdir(parents=True)
+    rows = [("session_meta", {"id": "c2", "cwd": "/demo/shop", "originator": "codex-tui"}), ("event_msg", {"type": "user_message", "message": "go"}),
+            ("event_msg", {"type": "agent_message", "message": f"The cart is in.\n\n{LEFT}"}), ("event_msg", {"type": "task_complete", "last_agent_message": f"The cart is in.\n\n{LEFT}"})]
+    path.write_text("".join(json.dumps({"timestamp": stamp(NOW - 9 + n), "type": kind, "payload": what}) + "\n" for n, (kind, what) in enumerate(rows)), encoding="utf-8")
+    found = codex.read(path)
+    assert (found.last_reply, found.closing) == ("The cart is in.", "The cart is in.") and len(found.for_you) == 1

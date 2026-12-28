@@ -23,7 +23,7 @@ import re
 import time
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,6 +32,7 @@ from . import asks, config
 
 if TYPE_CHECKING:
     from .sessions import Session
+    from .teams import TeamState
 
 FOLDER = "inbox"
 NEEDS, TELLS = asks.NEEDS, asks.TELLS  # it needs something of you, or you should know something
@@ -273,6 +274,32 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
                     kept.append(note)
                     _mark([one for one in before if not one.away], "read", "away")
             _done.add((here, key))
+
+
+def now_at(note: Note, sessions: Mapping[str, Session], team_states: Mapping[str, TeamState]) -> Session | None:
+    """The session that answers for a note today: the one that left it; when its team was handed over since, the fresh
+    member of the same name; when it was handed over itself, the one that took over, however often. None: the fresh team
+    has no such member, or the member has not started, or its transcript is gone."""
+    from . import handover, teams  # they build on this module
+
+    found = sessions.get(note.session_id)
+    state = team_states.get(note.team) if note.team else None
+    if state is not None and teams.its_own(state.team, note.at):
+        playing = state.sessions.get(note.who)
+        made = teams._made(state.team.created)
+        if playing is not None or made is not None and note.at < made.timestamp():
+            found = playing
+    if found is None:
+        return None
+    after: dict[str, list[Session]] = {}
+    for session in sessions.values():
+        if session.first_prompt and (old := handover.before(session)):
+            after.setdefault(old, []).append(session)
+    line, seen = [found], {found.session_id}
+    while fresh := [one for one in after.get(line[-1].session_id, ()) if one.session_id not in seen]:
+        line.append(max(fresh, key=lambda one: (one.exit.value == "running", one.last_active)))  # a fork begins as it did
+        seen.add(line[-1].session_id)
+    return next((one for one in reversed(line) if one.exit.value == "running"), line[-1])
 
 
 def told_file() -> Path:
