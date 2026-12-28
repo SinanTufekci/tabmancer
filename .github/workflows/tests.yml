@@ -151,6 +151,39 @@ jobs:
       - name: Install, look, and take it away
         run: ./packaging/windows/try.ps1 -Setup dist/tabmancer-setup.exe -Wheel (Get-ChildItem dist/*.whl)[0]
 
+  # The one line for macOS and Linux (packaging/unix/install.sh) as somebody new runs it, in homes of its own: the first
+  # install, a second one, an older one brought up, what goes wrong on the way, and taken away again. This checkout's wheel.
+  # On Linux the first install comes before Qt's libraries are there; they then come by the line the script printed.
+  install-script:
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6
+        with:
+          python-version: "3.13"
+      - run: uv build --wheel
+      - name: Before Qt's libraries are there (Linux)
+        if: runner.os == 'Linux'
+        run: sh packaging/unix/try.sh --wheel dist/*.whl new
+      - name: Qt's libraries, by the script's own line (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          echo 'APT::Get::Assume-Yes "true";' | sudo tee /etc/apt/apt.conf.d/90yes
+          sudo apt-get update
+          line=$(sed -n '/have apt-get/,/have dnf/ s/^ *say "  *\(.*\)"$/\1/p' packaging/unix/install.sh | tr -d '\\\n')
+          echo "$line"
+          sh -c "$line"
+          sudo apt-get install --no-install-recommends xvfb x11-utils desktop-file-utils
+      - run: sh packaging/unix/try.sh --wheel dist/*.whl
+
   # The newest Textual, past the pin in pyproject.toml. sixel.py overrides Textual internals (_display,
   # _end_update, _driver, ChopsUpdate.render_segments), so a new major can break Bit without an error.
   # Allowed to fail: a red run here says to look before raising the pin, it does not block a release.

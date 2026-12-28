@@ -290,9 +290,10 @@ try_foreign() {  # a tabmancer in the way that is not uv's (pip install --user)
   newhome foreign; mkdir -p "$H/.local/bin"
   printf '#!/bin/sh\necho mine\n' > "$H/.local/bin/tabmancer"; chmod +x "$H/.local/bin/tabmancer"; run
   show; if [ "$code" = 0 ]; then there; return; fi
-  is "it says what stands in the way" words 'exist'
+  is "it says what stands in the way" words 'bin/tabmancer, and neither uv nor pipx'
   is "...and leaves it as it was" test "$("$H/.local/bin/tabmancer")" = mine
   is "...with no half of ours beside it" not ls -d "$H/.local/share/uv/tools/tabmancer"
+  is "...and nothing was fetched for it" not ls "$H/.local/bin/uv"
 }
 try_pipx() {  # pipx's is left to pipx
   pipx=$(command -v pipx) || { skip "no pipx here"; return; }

@@ -48,7 +48,11 @@ get_uv() {
     trap 'rm -rf "$aside"' EXIT
     fetch "$UV_URL" "$aside/uv.sh" || stop "uv could not be fetched. Are you online? Nothing was changed."
     [ "$(sha256 "$aside/uv.sh")" = "$UV_SHA256" ] || stop "What came is not the uv $UV known here. Nothing was changed."
-    UV_NO_MODIFY_PATH=1 sh "$aside/uv.sh" --quiet || stop "uv could not be installed: the lines above say why."
+    # In a folder of ours: when its download is cut short, uv's installer leaves what it had. Its words only when it fails.
+    if ! UV_NO_MODIFY_PATH=1 TMPDIR="$aside" sh "$aside/uv.sh" >"$aside/said" 2>&1; then
+        cat "$aside/said" >&2
+        stop "uv could not be installed: the lines above say why. You can run this again at any time."
+    fi
     uv=$(find_uv)
     [ -n "$uv" ] || stop "uv is installed, but not where it was looked for. Open a new terminal and run this again."
 }
@@ -70,7 +74,7 @@ how_to_get_them() {
         say "  sudo apt-get install libegl1 libgl1 libopengl0 libfontconfig1 libdbus-1-3 libxkbcommon0 libxkbcommon-x11-0 \\"
         say "    libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xkb1"
     elif have dnf; then
-        say "  sudo dnf install libglvnd-egl libglvnd-opengl fontconfig dbus-libs libxkbcommon-x11 \\"
+        say "  sudo dnf install libglvnd-egl libglvnd-glx libglvnd-opengl fontconfig dbus-libs libxkbcommon-x11 \\"
         say "    xcb-util-cursor xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil"
     elif have pacman; then
         say "  sudo pacman -S --needed libglvnd fontconfig dbus libxkbcommon-x11 \\"
@@ -88,15 +92,28 @@ leave_a_source() {  # a developer's: uv's folder of tools is $1
     fi
 }
 
+leave_another() {  # a command tabmancer that is no tool of uv's, where uv would put its own (pip install --user)
+    if [ -n "$uv" ]; then
+        tools=$("$uv" tool dir) bin=$("$uv" tool dir --bin)
+    else  # where the uv fetched below will have them
+        tools="${UV_TOOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools}" bin="${UV_TOOL_BIN_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}"
+    fi
+    if [ -e "$bin/tabmancer" ] && [ ! -d "$tools/tabmancer" ]; then
+        stop "There is a tabmancer already at $bin/tabmancer, and neither uv nor pipx put it there (pip, perhaps). It was left as it is. Take it away first (pip uninstall tabmancer), then run this again."
+    fi
+}
+
 install() {
     ! with_pipx || stop "tabmancer is here already, installed with pipx: 'pipx upgrade tabmancer' brings the newest. To come over to this one, 'pipx uninstall tabmancer' first."
     uv=$(find_uv)
     [ -z "$uv" ] || leave_a_source "$("$uv" tool dir)"
+    leave_another
     [ -n "$uv" ] || get_uv
-    say "Installing tabmancer: about 130 MB, this can take a few minutes..."
-    "$uv" tool install --python 3.13 --upgrade "${TABMANCER_SETUP_FROM:-tabmancer[desktop,terminal]}" ||
-        stop "tabmancer could not be installed: the lines above say why. You can run this again at any time."
     bin=$("$uv" tool dir --bin)
+    say "Installing tabmancer: about 130 MB, this can take a few minutes..."
+    # With its folder on the PATH for this one call: else uv warns of what is set right below.
+    PATH="$bin:$PATH" "$uv" tool install --python 3.13 --upgrade "${TABMANCER_SETUP_FROM:-tabmancer[desktop,terminal]}" ||
+        stop "tabmancer could not be installed: the lines above say why. You can run this again at any time."
     python="$("$uv" tool dir)/tabmancer/bin/python"
     version=$("$python" -c 'import tabmancer; print(tabmancer.__version__)') || stop "tabmancer is there, but it does not start: $PAGE/issues"
 
