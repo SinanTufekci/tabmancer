@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import agy, inbox, prompting, sessions, teambus, teams, typein
+from .. import accounts, agy, inbox, prompting, sessions, teambus, teams, typein
 from .. import viewmodel as VM
 from ..actions import clip
 from ..sessions import Exit, Session, Status
@@ -78,6 +78,7 @@ class InboxDesk(QObject):
         self.box = Inbox(self)
         self.snap: DashSnapshot | None = None
         self.seen = True  # the window has a place for it: the classic panels have none, and it calls nobody there
+        self.accounts = 0  # how many of Claude Code's there are on this computer
         self.undo: list[str] = []  # put away a moment ago
         self.undo_timer = QTimer(self)
         self.undo_timer.setSingleShot(True)
@@ -103,6 +104,7 @@ class InboxDesk(QObject):
 
     def show_notes(self) -> None:
         if self.snap is not None:
+            self.accounts = len(accounts.claude_folders())
             self.panel.set_slips([self.slip(note) for note in self.box.notes])
             self.changed.emit()
 
@@ -114,7 +116,7 @@ class InboxDesk(QObject):
             face = Face(who.member or note.who, session.cli if session is not None else note.cli, live=False,
                         key=f"{who.team}/{who.member}" if who.member else note.session_id)
         name = who.member or (session.project or clip(session.title, 22) if session is not None else clip(note.who, 22))
-        return Slip(note, face, name or "A session", self.why_not(who), session.account if session is not None else "",
+        return Slip(note, face, name or "A session", self.why_not(who), session.account if session is not None and self.accounts > 1 else "",
                     "" if session is None else "Its tab" if session.exit is Exit.RUNNING else "Open it")
 
     def why_not(self, who: Whose) -> str:

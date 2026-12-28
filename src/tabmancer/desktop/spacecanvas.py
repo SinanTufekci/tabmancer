@@ -422,7 +422,22 @@ class LeftHud(GlassCard):
         self.set_tokens_folded(not self.tokens_folded)
 
 
-class NextRows(QWidget):
+class Solid(QWidget):
+    """A ground nothing shows through: Qt does not paint what stands on it again at each frame of Space under it."""
+
+    def event(self, event) -> bool:
+        done = super().event(event)
+        if event.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange):  # a style sheet over it takes this away
+            self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        return done
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.fillRect(event.rect(), QColor(look.CARD))
+        p.end()
+
+
+class NextRows(Solid):
     """Who is up next, a row each, drawn: its face, its name and how it stands, how long ago; a team that has closed
     members starts from its own button at the end. Low: one line each, over the inspector, the picked one marked."""
 
@@ -512,6 +527,7 @@ class NextRows(QWidget):
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
+        p.fillRect(event.rect(), QColor(look.CARD))
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         w = self.width()
         for k, item in enumerate(self.items):
@@ -704,21 +720,6 @@ class ActivityHud(GlassCard):
             self.layout_changed.emit()
             return
         self.set_collapsed(not self.collapsed)
-
-
-class Solid(QWidget):
-    """A ground nothing shows through: Qt does not paint what stands on it again at each frame of Space under it."""
-
-    def event(self, event) -> bool:
-        done = super().event(event)
-        if event.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange):  # a style sheet over it takes this away
-            self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
-        return done
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.fillRect(event.rect(), QColor(look.CARD))
-        p.end()
 
 
 class Gist(Painted):
