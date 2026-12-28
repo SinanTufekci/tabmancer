@@ -180,9 +180,10 @@ jobs:
           sudo apt-get update
           line=$(sed -n '/have apt-get/,/have dnf/ s/^ *say "  *\(.*\)"$/\1/p' packaging/unix/install.sh | tr -d '\\\n')
           echo "$line"
+          test -n "$line"
           sh -c "$line"
           sudo apt-get install --no-install-recommends xvfb x11-utils desktop-file-utils
-      - run: sh packaging/unix/try.sh --wheel dist/*.whl
+      - run: sh packaging/unix/try.sh --whole --wheel dist/*.whl
 
   # The newest Textual, past the pin in pyproject.toml. sixel.py overrides Textual internals (_display,
   # _end_update, _driver, ChopsUpdate.render_segments), so a new major can break Bit without an error.
