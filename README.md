@@ -109,8 +109,8 @@ or the agent said in it.
   mid-task are told to carry on. After a reboot the ones that were open are ticked already: one `Enter` brings them all back.
 - **Past a usage limit.** Sessions stopped at a limit say when it lifts. `c` continues them all then, or right away
   once you have switched to another account (`A`).
-- **Two accounts side by side**, if you have them: each with its own limits in the bar, and a closed session can go on
-  with the other one.
+- **Two accounts side by side**, if you have them: each with its own limits in the bar, a new session opens in the one you
+  pick, and a closed one can go on with the other.
 
 ### Start one, or a whole team
 

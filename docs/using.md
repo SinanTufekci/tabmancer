@@ -89,8 +89,8 @@ own. The second one gets a Claude Code folder of its own (Claude Code calls it `
 
 1. In `A`, `+` adds it: a name, a folder such as `~/.claude-work` (it need not be there yet) and a colour.
 2. `Tab` to it and press `S`: Claude Code's sign-in opens for that folder. Your usual account stays as it is.
-3. Start its new sessions in a terminal with the line `A` shows under it. tabmancer's own **New** opens
-   sessions on your usual account only.
+3. Pick it in **New**, in the row `Account`, for a new session there; or start one in a terminal with the line `A`
+   shows under it. A team opens in your usual account.
 
 Its sessions stand in the same list with their name and colour, its limits beside yours, and each session
 goes on with its own account. **Resume on account…**, in a closed session's menu, continues it on the

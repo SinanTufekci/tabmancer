@@ -9,6 +9,9 @@
   gist; a click opens all that the two said to each other in the side panel. With the pointer elsewhere the space stays as it is.
 - **`Enter` twice opens a closed team in Space too**, as in the Table and on the Board: the first press says how many sessions, and
   what it costs where their cache is gone. The rest of a team partly open takes two presses there as well.
+- **New session says which Claude account it opens in, and you can pick another.** The row is there once tabmancer has seen more than
+  one account. Each account needs a Claude Code folder of its own: `Another account…` leads to where you add one, once. A team opens
+  in your usual account.
 
 ## 0.6.0
 
