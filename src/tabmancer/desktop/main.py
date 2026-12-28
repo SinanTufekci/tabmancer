@@ -3869,6 +3869,7 @@ class MainWindow(QMainWindow):
         card.closed.connect(self.update_card_closed)
         card.seated.connect(self.bit_seated)
         card.moved.connect(self.update_card_moved)
+        card.needs.connect(self.card_needs)
         card.grower.finished.connect(self.bit_to_update_card)
         self._update_card = card
         self.place_update_card()
@@ -3878,7 +3879,19 @@ class MainWindow(QMainWindow):
         if card.motion != "full":
             self.bit_to_update_card()
 
+    def room_for_card(self) -> None:
+        """The inbox leaves the card that stands on the bar the room it needs, and has it back when the card goes."""
+        card = self._update_card
+        self.canvas.set_card_room(*(card.room() if card is not None and card.high else
+                                    (self._day_card.high,) if self._day_card is not None else ()))
+
+    def card_needs(self) -> None:
+        if (card := self._update_card) is not None:
+            self.room_for_card()
+            card.corner(*self.corner_for(card.wide))
+
     def place_update_card(self) -> None:
+        self.room_for_card()
         for card in (self._update_card, self._day_card):
             if card is not None:
                 card.place(*self.corner_for(card.wide))
@@ -4024,6 +4037,7 @@ class MainWindow(QMainWindow):
 
     def update_card_closed(self) -> None:
         self._update_card = None
+        self.room_for_card()
         if self.pet.stage is not None:
             self.pet.stage.later.start()  # its edge is no floor any more
         self.next_card()
@@ -4514,6 +4528,7 @@ class MainWindow(QMainWindow):
     def put_day_card_away(self) -> None:
         card, self._day_card = self._day_card, None
         if card is not None:
+            self.room_for_card()
             card.hide()
             card.deleteLater()
             self.pet.seat = None

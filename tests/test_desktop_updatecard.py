@@ -222,6 +222,34 @@ def test_the_windows_bit_is_out_of_sight_while_it_is_in_the_card(qapp, window):
     assert shown._update_card is None and pet.isVisible() and pet.seat is None and not shown.closed
 
 
+def test_the_inbox_leaves_it_the_room_for_its_scene_and_has_it_back(qapp, window):
+    from tabmancer import inbox
+
+    shown = window()
+    canvas, hud = shown.canvas, shown.canvas.inbox_hud
+    for k in range(14):
+        inbox.leave(f"Which of the two shall it be, number {k}?", session_id="shop-lead-id", who="lead", team="shop")
+    shown.inbox.refresh(shown.snap)
+    was = hud.geometry()
+    shown.show_update("9.9.9", "the command")
+    shown.update_held = True  # it waits for 'Restart now'
+    card = shown._update_card
+    offered = hud.height()
+    assert card.scene is None and offered < was.height() and hud.geometry().bottom() < card.y()
+    shown.update_told(now("ready"))
+    assert card.scene is not None and hud.isVisible() and hud.height() < offered and hud.geometry().bottom() < card.y()
+    canvas.open_preview()  # the card goes beside it: nothing to leave
+    qapp.processEvents()
+    qapp.processEvents()
+    assert card.geometry().right() < canvas.right_hud.x()
+    canvas.close_preview()
+    qapp.processEvents()
+    qapp.processEvents()
+    assert hud.geometry().bottom() < card.y()
+    card.put_away()
+    assert hud.geometry() == was
+
+
 def test_put_away_it_comes_back_when_it_is_ready_and_when_asked(qapp, window, monkeypatch):
     monkeypatch.setattr(updates, "check_now", lambda: pytest.fail("PyPI asked, with an update under way"))
     shown = window()

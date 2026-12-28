@@ -196,6 +196,7 @@ class UpdateCard(QWidget):
     closed = Signal()  # put away: what is under way goes on
     seated = Signal(bool)  # Bit is in the card now (the window's own out of sight), or out of it
     moved = Signal()  # its place or its height is another
+    needs = Signal()  # it is about to say other words: room() is another, and it asks for a corner() with that
 
     def __init__(self, parent: QWidget, accent: str, updater: updating.Updater | None = None, *, command: str = "",
                  motion: str = "full", with_bit: bool = True, new: tuple[str, tuple[str, ...]] | None = None) -> None:
@@ -252,6 +253,14 @@ class UpdateCard(QWidget):
             self.told = None
             self.build()
         self.set_place()
+
+    def corner(self, right: int, floor: int, top: int) -> None:
+        """The answer to needs: where it goes with the words it is building."""
+        self.right, self.floor, self.top = right, floor, top
+
+    def room(self) -> tuple[int, ...]:
+        """How high it would be, the best first: with Bit in it, and its words alone."""
+        return (Scene.HEIGHT + self.high, self.high) if self.seats(Scene.HEIGHT + self.high) else (self.high,)
 
     def seats(self, room: int) -> bool:
         """Whether Bit is in the card at this stage, with this much room for it."""
@@ -338,6 +347,7 @@ class UpdateCard(QWidget):
             old.hide()
             old.deleteLater()
         self.high = high = self.lay(told)
+        self.needs.emit()
         self.seat(self.seats(self.floor - self.top))
         above = Scene.HEIGHT if self.scene is not None else 0
         if self.scene is not None:
