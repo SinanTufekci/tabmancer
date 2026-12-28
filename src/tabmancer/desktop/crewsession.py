@@ -305,9 +305,11 @@ class SessionCard(Painted):
         self.arrange()
 
     def step_and_top(self) -> tuple[float, float]:
-        """From row to row, and the first one's middle: where the five of Claude Code stand in the middle of it."""
-        step = min(float(STEP), (self.height() - 20) / 5)
-        return step, (self.height() - (step * 4 + 52)) / 2 + 14
+        """From row to row, and the first one's middle: where the five of Claude Code (six, with accounts to pick from)
+        stand in the middle of it."""
+        most = max(5, len(self.shown_rows()))
+        step = min(float(STEP), (self.height() - 20) / most)
+        return step, (self.height() - (step * (most - 1) + 52)) / 2 + 14
 
     def arrange(self) -> None:
         step, y = self.step_and_top()

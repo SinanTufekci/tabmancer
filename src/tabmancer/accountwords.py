@@ -179,6 +179,22 @@ def folder_name(one: ClaudeProfile) -> str:
     return one.name or USUAL
 
 
+def pick_name(one: ClaudeProfile) -> str:
+    """An account where one is picked for new sessions: short, its email stands under it."""
+    return one.name or "your usual"
+
+
+def pick_about(one: ClaudeProfile, folders: list[str]) -> tuple[str, str, bool]:
+    """Under the account picked for new sessions in these folders: a word, what goes with it, and whether to beware."""
+    account = accounts.claude_for_dir(one.dir)
+    if account is None:
+        return "▲ Nobody is signed in there yet:", "its tab asks you to sign in", True
+    if outside := next((cwd for cwd in folders if not accounts.folder_allowed(one, cwd)), ""):
+        return f"▲ {Path(outside).name or outside}", f"is not among the projects you keep {pick_name(one)} for", True
+    where = account.org_words() if account.email in accounts.shared_emails() else ""
+    return account.email, " · ".join(part for part in (where, account.plan) if part), False
+
+
 def stopped_words(stopped: int) -> str:
     return (f"{stopped} session{' is' if stopped == 1 else 's are'} stopped at a usage limit: "
             "once you are signed in with another account, c continues "

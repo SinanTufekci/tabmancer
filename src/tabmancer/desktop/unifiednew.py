@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +30,20 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QLineEdit, QPlainTextEdit, QWidget
 
-from .. import agy, clis, improve, newforms, picks, summarize, teamforms, teams, unirouter, usage
+from .. import (
+    accounts,
+    accountwords,
+    agy,
+    clis,
+    improve,
+    newforms,
+    picks,
+    summarize,
+    teamforms,
+    teams,
+    unirouter,
+    usage,
+)
 from ..actions import Note
 from ..launch import Launch, Mode
 from ..newforms import ADVISOR_SHORT, CAP_SHORT, Project, home_as_tilde
@@ -79,6 +92,7 @@ class SessionRequest:
     cli: str
     prompt: str = ""
     pick: picks.Pick = field(default_factory=picks.Pick)
+    account: str = ""  # the Claude Code folder of another account than your usual one
 
 
 def build_launches(request: SessionRequest) -> list[Launch]:
@@ -95,6 +109,8 @@ def build_launches(request: SessionRequest) -> list[Launch]:
         else:
             out.append(Launch(title=title, cwd=cwd, mode=Mode.NEW, session_id="", prompt=prompt, cli=request.cli,
                               model=request.pick.model))
+    if request.cli == "claude" and request.account and not accounts.is_usual(request.account):
+        out = [replace(one, env=(*one.env, ("CLAUDE_CONFIG_DIR", request.account))) for one in out]
     return out
 
 
@@ -118,8 +134,9 @@ def improve_prompt_now(text: str, folder: str) -> tuple[str, str, str]:
 
 
 
-def quota_headroom(cli: str) -> tuple[str, str]:
-    """What is left of the CLI's quota, from what is kept on this computer only (it never waits), and its colour."""
+def quota_headroom(cli: str, account: str = "") -> tuple[str, str]:
+    """What is left of the CLI's quota, from what is kept on this computer only (it never waits), and its colour.
+    account: the name of the Claude account it is for; "": the usual one without a name."""
 
     def tone(left: float) -> str:
         return look.RED if left <= 15 else look.AMBER if left < 40 else look.GREEN
@@ -138,7 +155,10 @@ def quota_headroom(cli: str) -> tuple[str, str]:
         parts: list[str] = []
         worst = 100.0
         for limit in usage.latest(max_age=unirouter.QUOTA_MAX_AGE) or []:
-            whose, kind = usage.split_label(limit.label)
+            label = limit.label.removeprefix(f"{account} ") if account else limit.label
+            if account and label == limit.label:
+                continue  # another account's
+            whose, kind = usage.split_label(label)
             if whose == cli and kind in ("session", "week"):
                 left = max(0.0, 100.0 - float(limit.percent))
                 worst = min(worst, left)
@@ -328,6 +348,12 @@ class UnifiedNewDialog(House):
         self.cli_choice.changed.connect(self.cli_picked)
         self.card.put("cli", "Runs on", self.cli_choice)
         self.card.keys = {"cli": "Ctrl+O"}
+        self.accounts = {str(one.dir): one for one in accounts.claude_folders()}  # the usual one first
+        usual = next(iter(self.accounts), "")
+        self.account = Segments(self.accounts or [""], usual, accent,
+                                {key: accountwords.pick_name(one) for key, one in self.accounts.items()})
+        self.account.changed.connect(self.show_session_pick)
+        self.card.put("account", "Account", self.account)
         specs = {spec.name: spec for spec in newforms.choices()}
         self.rows: dict[str, Segments] = {}
         for name, called in (("model", "Model"), ("agy-model", "Model"), ("codex-model", "Model"), ("effort", "Effort"),
@@ -537,7 +563,7 @@ class UnifiedNewDialog(House):
         """A mode's fields as they stand, but for the prompt or goal (the box is one for both)."""
         if mode == SESSION_MODE:
             ticks = self.session_form.ticked if self.mode == SESSION_MODE else self.session_ticks
-            return {"cli": self.session_form.cli, "rows": {name: row.value for name, row in self.rows.items()},
+            return {"cli": self.session_form.cli, "account": self.account.value, "rows": {name: row.value for name, row in self.rows.items()},
                     "ticks": (self.start_key, frozenset(ticks))}
         form = self.team_form
         return {"name": (self.team_name.text(), self.user_named), "members": self.members.toPlainText(),
@@ -552,6 +578,7 @@ class UnifiedNewDialog(House):
         if kept is not None:
             if kept["cli"] in clis.enabled():
                 self.session_form.cli = kept["cli"]
+            self.account.pick(kept["account"])
             for name, value in kept["rows"].items():
                 if name == "codex-model":
                     self.set_codex_model(value)
@@ -808,7 +835,8 @@ class UnifiedNewDialog(House):
         cli = self.session_form.cli
         if self.cli_choice.value != cli and cli in self.cli_choice.words_:
             self.cli_choice.pick(cli)
-        self.card.show_rows({"claude": ("cli", "model", "effort", "cap", "advisor"), "agy": ("cli", "agy-model", "agy-effort"),
+        whose = ("account",) if len(self.accounts) > 1 else ()
+        self.card.show_rows({"claude": ("cli", *whose, "model", "effort", "cap", "advisor"), "agy": ("cli", "agy-model", "agy-effort"),
                              "codex": ("cli", "codex-model")}.get(cli, ("cli",)))
         if cli == "agy":
             self._sync_agy_efforts()
@@ -929,11 +957,15 @@ class UnifiedNewDialog(House):
             return picks.Pick(model)
         return newforms.pick_of(cli, self.session_values())
 
+    def account_picked(self) -> accounts.ClaudeProfile:
+        return self.accounts[self.account.value]
+
     def show_session_pick(self, *_value: str) -> None:
         """A word under each row on what is picked there, and what is left of its CLI's quota."""
         cli, rows = self.session_form.cli, self.rows
         blocked = self._agy_unavailable_reason()
-        left, tone = (f"▲ {blocked}", look.AMBER) if blocked else quota_headroom(cli)
+        left, tone = (f"▲ {blocked}", look.AMBER) if blocked else quota_headroom(
+            cli, self.account_picked().name if cli == "claude" and len(self.accounts) > 1 else "")
         self.cli_choice.say_about("", left, tone or look.QUIET)
         if cli == "codex":
             model = rows["codex-model"].value
@@ -1190,6 +1222,12 @@ class UnifiedNewDialog(House):
                                             if cli == "codex" else "Context and advisor are Claude Code's; what you picked "
                                                                    "there waits for it.")
         self.card.show_what(cli, names, prompt.splitlines()[0] if prompt else "", aside)
+        on = ""
+        if cli == "claude" and len(self.accounts) > 1:
+            one = self.account_picked()
+            word, means, beware = accountwords.pick_about(one, chosen)
+            self.account.say_about(word, means, look.AMBER if beware else look.QUIET)
+            on = "" if accounts.is_usual(one.dir) else f", on {accountwords.pick_name(one)}"
         n, blocked = len(names), self._agy_unavailable_reason()
         self.submit_btn.setText(f"Open {n} session{'s' * (n != 1)}" if n else "Open session")
         self.submit_btn.setEnabled(bool(n))
@@ -1198,10 +1236,10 @@ class UnifiedNewDialog(House):
         elif blocked:
             self.foot_says(f"▲ {agy.NAME} is unavailable.", blocked, look.AMBER)
         elif n == 1:
-            self.foot_says(f"Opens 1 tab in {names[0]}.", "It starts clean: h on a session carries it on.")
+            self.foot_says(f"Opens 1 tab in {names[0]}{on}.", "It starts clean: h on a session carries it on.")
         else:
             more = f" and {n - 4} more" if n > 4 else ""
-            self.foot_says(f"Opens {n} tabs, one a project:", ", ".join(names[:4]) + more + ".")
+            self.foot_says(f"Opens {n} tabs{on}, one a project:", ", ".join(names[:4]) + more + ".")
 
     def show_team_view(self) -> None:
         fields, form, stage = self.team_fields(), self.team_form, self.stage
@@ -1620,6 +1658,7 @@ class UnifiedNewDialog(House):
                 cli=self.session_form.cli,
                 prompt=self.prompt.toPlainText(),
                 pick=self.session_pick(),
+                account=self.account.value,
             )
             self.accept()
             self.session_requested.emit(req)

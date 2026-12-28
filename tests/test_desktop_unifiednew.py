@@ -8,6 +8,7 @@ Ctrl+E improve, and all preserved Team features.
 from __future__ import annotations
 
 import importlib
+import json
 import os
 import threading
 from dataclasses import replace
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from shiboken6 import isValid
 from test_desktop_handover import until
 
-from tabmancer import agy, clis, improve, picks, teamforms, teams, unirouter
+from tabmancer import accounts, agy, clis, improve, picks, teamforms, teams, unirouter, usage
 from tabmancer.desktop import look, newsession, unifiednew
 from tabmancer.newforms import Note, Project
 from tabmancer.sessions import folder_key
@@ -1032,3 +1033,75 @@ def test_ctrl_z_after_route_found_a_team_at_work_is_a_team_of_your_own_again(qap
     dialog.team_name.setText("refunds")
     dialog.submit(force=True)
     assert [m.name for m in opened.teams[-1].members] == ["lead", "refunds"]
+
+
+# --- the account ------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def accounts_there(world, tmp_path, monkeypatch):
+    """Three Claude Code folders: the usual one, Work (kept for shop) and Side, where nobody is signed in yet."""
+    home = tmp_path / "home"
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    work, side = home / ".claude-work", home / ".claude-side"
+    for folder, email in ((home, "deniz@example.com"), (work, "deniz@example-labs.com")):
+        folder.mkdir()
+        (folder / ".claude.json").write_text(json.dumps({"oauthAccount": {
+            "emailAddress": email, "organizationType": "claude_team"}}), encoding="utf-8")
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", work, allowed_folders=(world.shop,)),
+                                   accounts.ClaudeProfile("Side", side)])
+    return SimpleNamespace(usual=str(home / ".claude"), work=str(work), side=str(side))
+
+
+def test_no_word_of_accounts_with_one(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    assert "account" not in dialog.card.shown_rows()
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
+
+
+def test_a_session_opens_in_the_account_picked(qapp, world, opened, accounts_there, monkeypatch):
+    monkeypatch.setattr(usage, "latest", lambda *_a, **_k: [
+        usage.Limit("session", 10, None, ""), usage.Limit("Work session", 70, None, "")])
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    row = dialog.account
+    assert dialog.card.shown_rows()[:3] == ["cli", "account", "model"] and row.value == accounts_there.usual
+    assert row.about[:2] == ("deniz@example.com", "Team") and "90%" in dialog.cli_choice.about[1]
+    assert "Opens 1 tab in shop." in foot(dialog)
+    row.setFocus()
+    key(row, Qt.Key.Key_Right)
+    assert row.value == accounts_there.work and row.about[0] == "deniz@example-labs.com"
+    assert "30%" in dialog.cli_choice.about[1] and "Opens 1 tab in shop, on Work." in foot(dialog)
+    dialog.highlight(folder_key(world.api))
+    assert row.about[0] == "▲ api" and row.about[2] == look.AMBER  # Work is kept for shop
+    key(row, Qt.Key.Key_Right)
+    assert "Nobody is signed in there yet" in row.about[0] and dialog.cli_choice.about[1] == ""
+    key(row, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [(("CLAUDE_CONFIG_DIR", accounts_there.side),)]
+
+
+def test_the_usual_account_is_opened_as_ever_and_another_cli_has_none(qapp, world, opened, accounts_there):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.account.pick(accounts_there.work)
+    dialog.cli_choice.pick("codex")
+    assert "account" not in dialog.card.shown_rows() and "Work" not in foot(dialog)
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[1])] == [()]
+
+
+def test_the_account_picked_is_there_again_unless_it_is_gone(qapp, world, opened, accounts_there):
+    drafts = unifiednew.Drafts()
+    opened.make(drafts=drafts).account.pick(accounts_there.work)
+    for dialog in QApplication.topLevelWidgets():
+        if isinstance(dialog, unifiednew.UnifiedNewDialog):
+            dialog.reject()
+    dialog = opened.make(drafts=drafts)
+    assert dialog.account.value == accounts_there.work
+    dialog.reject()
+    accounts.save_claude_profiles([])
+    dialog = opened.make(drafts=drafts)
+    assert "account" not in dialog.card.shown_rows()
