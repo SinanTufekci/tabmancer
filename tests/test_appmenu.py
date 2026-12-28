@@ -244,6 +244,29 @@ def test_the_shells_there_are_answer(menu, home, monkeypatch, name):
     assert "/from/files" in os.environ["PATH"].split(":")
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="on macOS a terminal's bash is a login shell")
+@pytest.mark.parametrize("files, first, reads", [
+    ({".bash_profile": "export PATH=/login:$PATH\n"}, ["/rc", "/login"], 1),  # it does not come to .bashrc by itself
+    ({".bash_profile": "export PATH=/login:$PATH\n. ~/.bashrc\n"}, ["/rc", "/login"], 1),  # it does: read once
+    ({".bash_profile": ". ~/.profile\n", ".profile": ". ~/.bashrc\nexport PATH=/login:$PATH\n"}, ["/login", "/rc"], 1),
+    ({".bash_login": "export PATH=/login:$PATH\n", ".profile": ". ~/.bashrc\n"}, ["/rc", "/login"], 1),  # .profile not read
+    ({}, ["/rc", "/usr/bin"], 1),
+    ({".bash_profile": "export PATH=/login:$PATH\n", ".bashrc": "echo x >> ~/reads\nsleep 60\n"}, ["/login"], 1),  # too slow
+    ({".bash_profile": "export PATH=/login:$PATH\n", ".bashrc": "echo x >> ~/reads\nexit\n"}, ["/login"], 1)])
+def test_bash_says_what_a_terminal_of_linux_knows_too(menu, home, monkeypatch, files, first, reads):
+    if not os.access("/bin/bash", os.X_OK):
+        pytest.skip("no bash here")
+    for name, text in ({".bashrc": "echo x >> ~/reads\nexport PATH=/rc:$PATH\n"} | files).items():
+        (home / name).write_text(text)
+    monkeypatch.setenv("SHELL", "/bin/bash")
+    if "sleep" in files.get(".bashrc", ""):
+        monkeypatch.setattr(loginshell, "SECONDS", 1.5)
+    loginshell.take(ASK())
+    known = os.environ["PATH"].split(":")
+    assert [part for part in known if part in ("/rc", "/login", "/usr/bin")][:len(first)] == first
+    assert (home / "reads").read_text().count("x") == reads
+
+
 def test_nothing_is_asked_from_a_terminal_or_on_windows(monkeypatch):
     def none(*args, **named):
         raise AssertionError("a shell was started")
