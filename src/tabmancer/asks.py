@@ -173,9 +173,19 @@ _LINE = re.compile(r"\s{0,8}(?:[-*+•]\s+)?[*_]{0,3}\[inbox (needs|tells)\][*_]
 def left(reply: str) -> list[tuple[str, str]]:
     """(kind, words) of each note in a reply: from its line to the end of the paragraph. None of what stands in code or
     in a quote, which only speaks of them."""
+    return _apart(reply)[0]
+
+
+def rest(reply: str) -> str:
+    """The reply without the notes in it, for what is shown and sent of it elsewhere: they are for you alone."""
+    return _apart(reply)[1]
+
+
+def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
     if "[inbox " not in reply.lower():
-        return []
+        return [], reply
     out: list[tuple[str, str]] = []
+    others: list[str] = []
     fenced, going_on = False, False
     for line in reply.splitlines():
         if FENCE.match(line):
@@ -185,12 +195,16 @@ def left(reply: str) -> list[tuple[str, str]]:
         elif found := _LINE.match(line):
             out.append((found[1].lower(), found[2]))
             going_on = True
+            continue
         elif going_on and not (ITEM.match(line) or NO_PROSE.match(line)):
             out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
+            continue
         else:
             going_on = False
+        others.append(line)
     said = ((kind, " ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) for kind, words in out)
-    return [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+    notes = [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+    return notes, re.sub(r"\n{3,}", "\n\n", "\n".join(others)).strip() if out else reply
 
 
 def same_matter(one: str, other: str) -> bool:

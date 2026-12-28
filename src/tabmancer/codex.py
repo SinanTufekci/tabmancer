@@ -666,7 +666,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
                         files.pop(target, None)
                         files[target] = None
             if message and message[1]:
-                session.last_reply, said = _shorten(message[1], 500), message[1]
+                said = message[1]
+                session.last_reply = _shorten(asks.rest(said), 500) or session.last_reply
                 if message[0] == "assistant" and (at := _stamp(record.get("timestamp"))):
                     ends = (f"{session.session_id}:{record['timestamp']}", at.timestamp(), said)
                     left += asks.rows(*ends)
@@ -677,7 +678,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
             live_state, turn_over, last_action = "idle", True, ""
             if payload.get("last_agent_message"):
                 said = str(payload["last_agent_message"])
-                session.last_reply = _shorten(said, 500)
+                session.last_reply = _shorten(asks.rest(said), 500) or session.last_reply
         elif kind == "turn_aborted":
             status = Status.STOPPED
             live_state, turn_over, last_action = "idle", True, ""
@@ -693,7 +694,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.live_state = live_state
     session.since = since if live_state != "busy" or asking else None  # at work: the record that began it may be further up
     session.last_action = last_action
-    session.closing = closing_words(said)
+    session.closing = closing_words(asks.rest(said))
     session.turn_over = turn_over
     session.for_you = [*left[-asks.ROWS:], *(asks.last_row(*ends) if ends and status is Status.DONE else ())]
     session.calling = bool(calls)

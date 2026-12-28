@@ -98,6 +98,14 @@ def test_words_about_notes_are_none(reply):
     assert asks.left(reply) == []
 
 
+def test_a_reply_without_its_notes():
+    reply = "The cart is in.\n\n[inbox needs] The key is missing. Put it into\nthe settings.\n\nNow the form.\n- [inbox tells] The log is 4 GB.\n- the page"
+    assert asks.rest(reply) == "The cart is in.\n\nNow the form.\n- the page"
+    assert asks.rest("[inbox needs] Which colour?") == ""
+    for whole in ("No note.\n\n\n\nAt all.", "`[inbox needs] Which colour?` is how\n\n\nit is written."):
+        assert asks.rest(whole) == whole
+
+
 def test_two_notes_of_one_matter():
     assert asks.same_matter("Ofisin şehri hangisi, hava servisinin adresi ne?", "Hava servisinin gerçek adresi ve ofisin şehri bende yok.")
     assert asks.same_matter("Which city is the office in? Until I know, it is a setting.", "I don't have the city of your office.")
