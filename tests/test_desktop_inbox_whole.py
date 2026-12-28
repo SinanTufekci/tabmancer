@@ -26,8 +26,9 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from tabmancer import accounts, demo, handover, inbox, sessions, shutdowns, teams, typein
+from tabmancer import accounts, demo, handover, inbox, sessions, shutdowns, teambus, teams, typein
 from tabmancer.desktop import frame, inboxdesk, look, main
+from tabmancer.desktop.teamgraph import YOU
 from tabmancer.sessions import Exit
 
 look.fonts_for_offscreen()
@@ -137,6 +138,76 @@ def test_from_a_line_in_a_transcript_to_the_members_own_terminal(qapp, win, monk
     read(qapp, win)
     read(qapp, win)
     assert standing(win) == []  # the line is still in the transcript
+
+
+def test_a_note_all_its_way_in_the_moving_window(qapp, win, monkeypatch):
+    """Line, note, its flight to your ring, the panel, the answer, the note going along with it; another put away, back
+    again; then the team is handed over, and the one that is left answers to the fresh lead."""
+    monkeypatch.setattr(teams.Team, "uses_bus", property(lambda team: True))
+    space, flown = win.teams.space, []
+    space.set_motion("full")
+    real = space.send
+    monkeypatch.setattr(space, "send", lambda a, b, said=None: (flown.append((a, b, getattr(said, "note", False))), real(a, b, said))[1])
+    says(member(win, "api"), "[inbox needs] Which address do the receipts come from?", works_on=True)
+    says(member(win, "lead"), "[inbox needs] May a guest pay?", works_on=True)
+    read(qapp, win)
+    assert sorted(one for one in flown if one[1] == YOU) == [("shop/api", YOU, True), ("shop/lead", YOU, True)]
+    assert len(space.notes) == 2 and len(standing(win)) == 2
+    read(qapp, win)
+    assert len([one for one in flown if one[1] == YOU]) == 2  # each once
+    until(qapp, lambda: not space.flows.going)
+    win.canvas.inbox_hud.notes.open(next(slip.note.id for slip in win.canvas.inbox_hud.slips if slip.who == "api"))
+    QTest.keyClick(start_answer(win, "shop@example.com"), Qt.Key.Key_Return)
+    assert standing(win) == ["May a guest pay?"] and [note.needs for note in space.notes] == [True]
+    assert [row["text"] for row in teambus.messages("shop") if row["from"] == teams.YOU and row["to"] == "api"] == ["shop@example.com"]
+    assert [(g.a, g.b) for g in space.flows.going] == [(YOU, "shop/api")]
+    assert [b.unread.sender for b in space.scenes.stacks[YOU].blocks if b.ride is not None] == ["shop/api"]  # its note goes along
+    left = win.inbox.box.notes[[note.words for note in win.inbox.box.notes].index("May a guest pay?")]
+    win.inbox.put_away(left.id)
+    assert standing(win) == [] and not space.notes
+    win.inbox.take_back()
+    assert standing(win) == ["May a guest pay?"] and len(space.notes) == 1
+    state, old = win.snap.team_states["shop"], member(win, "lead")
+    state.team = handover.next_team(state.team, "\n".join(f"{m.name}: its part" for m in state.team.members if not m.lead))
+    old.exit = Exit.CLEAN
+    state.sessions["lead"] = win.snap.sessions["fresh-lead"] = type(old)("fresh-lead", old.path, cwd=old.cwd, exit=Exit.RUNNING)
+    win.inbox.refresh(win.snap)
+    slip = next(slip for slip in win.canvas.inbox_hud.slips if not slip.note.away)
+    assert (slip.who, slip.why_not, slip.tab, space.notes[0].session) == ("lead", "", "Its tab", "fresh-lead")
+
+
+def test_twelve_at_once_are_not_twelve_flights_and_none_is_flown_later(qapp, win):
+    space = win.teams.space
+    space.set_motion("full")
+    names, before = [m.name for m in win.snap.team_states["shop"].team.members], len(win.inbox.box.notes)
+    for k in range(12):
+        says(member(win, names[k % len(names)]), f"[inbox needs] Matter {k}: which way, number {k} or {k + 50}?", works_on=True)
+    read(qapp, win)
+    assert len(win.inbox.box.notes) - before == 12 == len(space.notes)
+    assert space.flows.going
+    most = 0
+    while space.flows.going:
+        now = space.now()
+        most = max(most, sum(g.flow is not None and g.flow.start <= now for g in space.flows.going))
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert most < 12, "all of them move at once"
+    read(qapp, win)
+    assert not [g for g in space.flows.going if g.b == YOU]
+
+
+def test_what_came_while_the_window_was_down_is_there_and_does_not_fly(qapp, win):
+    space = win.teams.space
+    space.set_motion("full")
+    win.setVisible(False)  # hide() is the window's own word for a row
+    assert not space.isVisible()
+    says(member(win, "api"), "[inbox needs] Which address do the receipts come from?", works_on=True)
+    read(qapp, win)
+    assert not win.isVisible()
+    win.show()
+    qapp.processEvents()
+    read(qapp, win)
+    assert not [g for g in space.flows.going if g.b == YOU] and len(space.notes) == 1 == len(standing(win))
 
 
 def test_what_a_turn_ends_with_goes_by_itself_once_you_wrote_in_its_tab(qapp, win):
