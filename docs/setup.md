@@ -13,7 +13,8 @@ Elsewhere the window puts the commands to run on your clipboard, and the termina
 uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
 uv tool install "tabmancer[terminal]"           # the dashboard in the terminal
 uv tool install "tabmancer[desktop,terminal]"   # both
-tabmancer shortcut                              # Windows: adds a "tabmancer" shortcut to the desktop
+tabmancer shortcut                              # Windows: a shortcut on the desktop; macOS, Linux: into the applications menu
+tabmancer shortcut off                          # takes it away again
 ```
 
 Or run `tabmancer` from any terminal: it opens the dashboard in a window of its own. The window
