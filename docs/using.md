@@ -386,7 +386,6 @@ tab, or put it away.
 - The answer goes to a team's member over the team bus, else into the session's tab as if you typed it, and the note is put away.
   Typing into a tab works on Windows, for Claude Code and Antigravity; elsewhere the note says so and takes you to the tab.
   A session that asks a question or waits for your OK gets nothing typed: answer that first. What could not go stays in the box.
-- What it left again in the same turn, in other words, takes the place of the first. That one is only put away.
 - A note that was read off a turn is put away by itself once you write to that session, or once it asks something newer. One left on purpose stays.
 - `undo` brings back what you put away a moment ago, `put away` shows the older ones. They go after 14 days.
 - A note is plain text: tabmancer never runs what stands in it.
