@@ -3659,10 +3659,12 @@ class MainWindow(QMainWindow):
         (self.shown_now() if self.canvas.mode == "list" else self.teams.space).setFocus()
 
     def notes_to_space(self) -> None:
-        """What waits for you in the inbox, beside your ring in the space: each with the session it is of today."""
+        """What waits for you in the inbox, beside your ring in the space: each with the session it is of today. None in the
+        classic panels, which have no inbox to read it in."""
         if (snap := self.snap) is not None:
             self.teams.space.set_notes(notes_to_you(
-                (note, session.session_id if (session := whose(note, snap).session) is not None else "") for note in self.inbox.box.notes))
+                (note, session.session_id if (session := whose(note, snap).session) is not None else "")
+                for note in (self.inbox.box.notes if self.inbox.seen else ())))
 
     def open_inbox(self) -> None:
         self.inbox.show("")
@@ -4107,6 +4109,9 @@ class MainWindow(QMainWindow):
         self.row_card_away()
         self.workspace_mode = mode
         self.inbox.seen = mode == "canvas"
+        if mode == "canvas" and prev == "classic":
+            self.teams.space.notes_met = None  # what came meanwhile stands there, as at the start: none of it flies in now
+        self.notes_to_space()
         if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
             self.workspace_actions[mode].setChecked(True)
         if mode == "canvas":
@@ -4128,6 +4133,8 @@ class MainWindow(QMainWindow):
             self.canvas.left_hud.set_collapsed(left_col)
             self.canvas.left_hud.set_tokens_folded(tok_fold)
             self.canvas.show()
+            self.layout().invalidate()  # Qt keeps the room of nothing it had beside the panels, until the window is resized
+            self.layout().activate()
             self.canvas.layout_huds()
             self.sync_canvas_hud()
             self.teams.space.setFocus()
