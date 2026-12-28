@@ -150,6 +150,17 @@ class InboxDesk(QObject):
                 out.append(session.session_id if session is not None else owner(note))
         return [one for one in dict.fromkeys(out) if one not in self.snap.hidden]
 
+    def calls_with(self) -> dict[str, str]:
+        """Those of the callers that do not wait for you in their tab as well, each with its newest such note's words."""
+        calls, found = set(self.callers()), {}
+        for note in self.box.notes if calls else ():
+            session = whose(note, self.snap).session
+            one = session.session_id if session is not None else owner(note)
+            if one in calls and one not in found and note.kind == inbox.NEEDS and not (note.read or note.away) \
+                    and not (session is not None and VM.needs_attention(session)):
+                found[one] = note.words
+        return found
+
     # --- what you do with one --------------------------------------------------------------------------------
 
     def note(self, one: str) -> inbox.Note | None:

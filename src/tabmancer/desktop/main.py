@@ -596,6 +596,9 @@ class MainWindow(QMainWindow):
             facemarks.load()  # who joined which team in which order: whose face has what
             teamtints.CHOSEN.load()
         self.peek: peek.Peek | None = None  # Bit by the clock while the window is away (peek_now)
+        self.bit_read: DashSnapshot | None = None  # the reading Bit was told of last
+        self.bit_notes: dict[str, str] = {}  # the sessions that call you by a note alone, and that note's words
+        self.bit_met: set[str] = set()  # those it has heard of
         self.hidden_in_tray = False  # X put it in the tray (to_tray), till it comes forward
         self.snap: DashSnapshot | None = None
         self.agy_first = False
@@ -913,6 +916,7 @@ class MainWindow(QMainWindow):
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
         self.inbox.changed.connect(self.notes_to_space)
+        self.inbox.changed.connect(self.notes_to_bit)
         self.teams.space.inbox_wanted.connect(self.open_inbox)
         self.inbox.said.connect(self.say_note)
         self.canvas.inbox_hud.notes.freed.connect(self.keys_back)
@@ -1405,9 +1409,10 @@ class MainWindow(QMainWindow):
             snap, self.remark = snap.with_marks(now if now is not None else self.remark), None
         starting, before, self.snap, self.agy_first = self.snap is None, self.snap, snap, first
         facemarks.meet(snap.team_states.values(), keep=not self.demo)
-        self.pet.set_wanting(bitpet.wanting(snap.sessions.values(), snap.hidden))
         self.inbox.seen = self.workspace_mode == "canvas"
         self.inbox.refresh(snap)
+        noted = self.note_calls()
+        self.pet.set_wanting(self.wanting())
         self.tell_sign()
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
             if self.loading is not None:
@@ -1417,10 +1422,10 @@ class MainWindow(QMainWindow):
         listed = snap.sessions.keys()
         self.selected, self.preselected = self.selected & listed, self.preselected & listed
         self.front.live(snap)  # what changed is said and lit, one open after all unticked (Engine.live)
+        for session_id in () if starting else noted:
+            self.note_calls_bit(session_id)
         asked = bitpet.questions(snap.sessions.values(), snap.hidden)
-        self.tell_peek()
-        self.pet.set_mood(*bitpet.mood(snap.sessions.values(), snap.hidden),  # calls while one needs you, but for
-                          asking=sum(VM.needs_attention(snap.sessions[sid]) for sid in asked))  # a question
+        self.tell_bit()
         new = self.pet.set_questions(asked, {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING},
                                      self.spot_of)
         for session_id in bitpet.stopped(before.sessions, snap.sessions, snap.hidden) if before is not None else ():
@@ -2315,7 +2320,7 @@ class MainWindow(QMainWindow):
         found = [snap.sessions[sid] for sid in sessions if sid in snap.sessions] if snap is not None else []
         if not found:
             return None
-        whos = peeknews.needing(found, partial(panelpeople.faces_for, self.teams.space, snap))
+        whos = peeknews.needing(found, partial(panelpeople.faces_for, self.teams.space, snap), {} if done else self.bit_notes)
         teams_of = [self.front.members.get(session.session_id, ("", ""))[0] for session in found]
         names = [f"{who.name} · {team}" if team else who.name for who, team in zip(whos, teams_of)]
         if len(found) > 1:
@@ -2325,7 +2330,7 @@ class MainWindow(QMainWindow):
         if done:
             return Spoken(names[0], "is done", (replace(whos[0], state="waiting"),), found[0].title, tone=look.GREEN)
         how, what, code = peeknews.wanted(whos[0].words)
-        if found[0].status is Status.BACKGROUND:  # nowhere to answer but in it
+        if found[0].status is Status.BACKGROUND and found[0].session_id not in self.bit_notes:  # nowhere to answer but in it
             what, code = "It runs in the background: Enter on its row attaches to it.", False
         return Spoken(names[0], how, whos, what, code, look.TEXT if whos[0].state == "asks" else look.RED)
 
@@ -2340,14 +2345,16 @@ class MainWindow(QMainWindow):
             self.said_timer.start(bitpet.HELD_MS)  # then what waited
 
     def bubble_picked(self, session_id: str) -> None:
-        """A click on what Bit says of a session: that session, in Space its head, else its row or card."""
+        """A click on what Bit says of a session: its note, where it calls by one; else in Space its head, or its row or card."""
         self.bubble_heard()
         if session_id == alerts.WRAPPED:  # it said that your week is ready
             self.peek_wrapped()
             return
         if self.snap is None or session_id not in self.snap.sessions:
             return
-        if self.in_canvas_space():
+        if session_id in self.bit_notes:
+            self.inbox.show(session_id)
+        elif self.in_canvas_space():
             self.activity_picked(session_id, False)
         elif not self.reveal(session_id) and self.narrowed():
             self.clear_filters()
@@ -3660,6 +3667,45 @@ class MainWindow(QMainWindow):
     def open_inbox(self) -> None:
         self.inbox.show("")
 
+    def note_calls(self) -> list[str]:
+        """Read anew who calls you by a note alone, for Bit; those that did not before."""
+        self.bit_notes = self.inbox.calls_with()
+        if not self.inbox.seen:
+            return []  # nobody calls in the classic window, and back in Space they are no news
+        before, self.bit_met = self.bit_met, set(self.inbox.callers())
+        return [sid for sid in self.bit_notes if sid not in before]
+
+    def wanting(self) -> list[str]:
+        """Who needs you, for Bit: in its tab, or by a note you have not read; each once."""
+        snap = self.snap
+        waiting = bitpet.wanting(snap.sessions.values(), snap.hidden) if snap is not None else []
+        return list(dict.fromkeys([*waiting, *self.inbox.callers()]))
+
+    def tell_bit(self) -> None:
+        """How many are at work and how many need you, to Bit here and by the clock: it calls while one does, but for a
+        question."""
+        snap = self.bit_read = self.snap
+        if snap is None:
+            return
+        self.tell_peek()
+        self.pet.set_mood(bitpet.mood(snap.sessions.values(), snap.hidden)[0], len(self.wanting()),
+                          asking=sum(VM.needs_attention(snap.sessions[sid]) for sid in bitpet.questions(snap.sessions.values(), snap.hidden)))
+
+    def notes_to_bit(self) -> None:
+        """A note read or put away between two readings: one less may need you. (A reading tells Bit itself, once the news
+        has sent it on its way.)"""
+        if self.snap is not None and self.snap is self.bit_read:
+            self.note_calls()
+            self.pet.set_wanting(self.wanting())
+            self.tell_bit()
+
+    def note_calls_bit(self, session_id: str) -> None:
+        """A new note that needs something of you: Bit says it and goes there, as for a session that waits in its tab."""
+        spoken = self.spoken_of((session_id,))
+        if spoken is not None:
+            self.say(spoken.words, 10, kind=bitsays.NEEDS, spoken=spoken)
+        self.bit_reacts("alert", session_id)
+
     def tell_sign(self) -> None:
         """How many need you, whatever the list shows, in the inbox too: on the taskbar's button and in the tray."""
         snap = self.snap
@@ -3702,14 +3748,17 @@ class MainWindow(QMainWindow):
             return
         names = peeknews.names_on()
         listed = [s for sid, s in snap.sessions.items() if sid not in snap.hidden]
-        needs = [snap.sessions[sid] for sid in bitpet.wanting(listed)] if names else []
-        self.peek.know(peeknews.needing(needs, partial(panelpeople.faces_for, self.teams.space, snap)),
+        needs = [snap.sessions[sid] for sid in self.wanting() if sid in snap.sessions] if names else []
+        self.peek.know(peeknews.needing(needs, partial(panelpeople.faces_for, self.teams.space, snap), self.bit_notes),
                        bitpet.at_work(listed), names)
 
     def peek_picked(self, session_id: str) -> None:
-        """A click on one that needs you, in Bit's list by the clock: its tab."""
+        """A click on one that needs you, in Bit's list by the clock: its tab, or the note it left."""
         session = self.snap.sessions.get(session_id) if self.snap is not None else None
-        if session is not None:
+        if session_id in self.bit_notes:
+            self.come_forward()
+            self.inbox.show(session_id)
+        elif session is not None:
             self.front.go_to_tab(session)
 
     def peek_wrapped(self) -> None:

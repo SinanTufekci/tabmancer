@@ -5,7 +5,7 @@ you is said without it."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from .. import viewmodel as VM
@@ -79,14 +79,16 @@ def wanted(words: str) -> tuple[str, str, bool]:
     return (words, "", False) if words in ("needs your OK", "asks you something") else ("needs your OK", words, False)
 
 
-def needing(sessions: Iterable[Session], face_of: Callable[[str], Sequence[Face]]) -> tuple[Who, ...]:
-    """Those that need you, each with the face it has in the window (face_of: panelpeople.faces_for)."""
+def needing(sessions: Iterable[Session], face_of: Callable[[str], Sequence[Face]], notes: Mapping[str, str] = {}) -> tuple[Who, ...]:
+    """Those that need you, each with the face it has in the window (face_of: panelpeople.faces_for). notes: the words of
+    those that ask by a note."""
     found = []
     for session in sessions:
         face = next(iter(face_of(session.session_id)), None)
         name, cli = (face.name, face.cli) if face is not None else (session.project, session.cli)
+        words = notes.get(session.session_id)
         found.append(Who(session.session_id, name, cli, face.tint if face is not None else "", "asks" if session.asks else "needs",
-                         wants(session, face.activity if face is not None else ""), face.key if face is not None else "",
+                         wants(session, face.activity if face is not None else "") if words is None else f"asks: {words}", face.key if face is not None else "",
                          face is not None and face.lead))
     return tuple(found)
 
