@@ -13,12 +13,12 @@ SWITCH = "Allow or refuse from here"
 TIP = ("A command or a file's change that a Claude Code session needs your OK for is allowed once or refused in the List and "
        "in Space, not only in its tab. Off unless you switch it on: it has a risk, told before it goes on")
 DEMO = "Not in the demo: its sessions are made up"
-DOES = ("When a Claude Code session needs your OK, its row in the List and its head in Space let you allow that one request or "
-        "refuse it. Only with the mouse, and only once all of it was there to read; what is long opens first.")
+DOES = ("When a Claude Code session needs your OK, its row in the List and the bubble at its head in Space let you allow that "
+        "one request or refuse it. Only the mouse allows, and only once all of it was there to read; what is long opens first.")
 RISK = ("Your answer goes to the session as a small file on this computer. A program that runs as you could write one too, and "
         "so could a session that may already run commands: it could allow its own requests or another's.")
 LEFT = ("What plainly deletes, publishes or changes settings is still answered in the tab, and so are Codex, Antigravity, the "
-        "sessions you opened by hand and those that are open now. If an answer was not yours, tabmancer says so in red.")
+        "sessions you opened by hand or with an older tabmancer. If an answer was not yours, tabmancer says so in red.")
 
 
 class PermitSwitch(House):

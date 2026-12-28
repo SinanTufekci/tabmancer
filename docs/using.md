@@ -348,12 +348,14 @@ Claude Code session that needs your OK for a command or a change to a file can b
 
 - In the List its row shows the command itself with `Allow once` and `Refuse` beside it, but only where all of it stands there to
   read. Otherwise there is `Look`, which opens the whole command or change; it can be allowed there once you have seen its end.
-- In Space a click on its head opens the same.
-- `Allow once` is for that one request and never for the next. `Refuse` stops the session as `No` does in its tab.
-- Only the mouse answers, no key does, and never several at once. The session's own tab asks as well; the first answer counts.
+- In Space a small red bubble at its head says what it wants, and a click on the bubble opens the same.
+- `Allow once` is for that one request and never for the next. `Refuse` stops the session as `No` does in its tab; in what `Look`
+  opens you can say why as well, and the session goes on with your words.
+- Only the mouse allows, no key does, and never several at once; in what `Look` opens, `Enter` refuses. For a blink after a row
+  came or moved its buttons take no click. The session's own tab asks as well, and the first answer counts.
 
 What plainly deletes, publishes or changes settings is still answered in the tab, and so are Codex, Antigravity, helpers a session
-started, the sessions you opened by hand and those that were open before you switched it on.
+started, the sessions you opened by hand and those that an older tabmancer opened.
 
 **The risk:** your answer goes to the session as a small file. A program that runs as you could write one too, and so could a
 session that may already run commands: it could allow its own requests or another's. tabmancer says so in red when an answer was
