@@ -290,6 +290,28 @@ def test_a_line_between_teams_is_whole_pixels(qapp, ratio):
     assert all(v == 0 or v > 150 for v in lit)  # none half there
 
 
+def test_no_square_of_a_drawn_line_is_on_a_teams_name(qapp, monkeypatch):
+    space, _ = made(world(), talking())
+    move(space, head(space, "shop/lead"))
+    space.grab()
+    way = space.thread_between(("docs", "shop")).path()
+    spot = way.pointAtPercent(0.5)
+    at = space.to_screen(spot.x(), spot.y())
+    real = space.name_over
+    monkeypatch.setattr(space, "name_over", lambda team, *rest: at if team == "blog" else real(team, *rest))  # right on the line
+    monkeypatch.setattr(space, "put", lambda p, runs, spot, seen, real=space.put: real(p, runs, spot, 0.0))  # only its place
+    seen = space.layer(space.draw_under, 0.0).toImage()
+    name = space.labels["blog"]
+    assert name.contains(at + QPointF(0, name.height() / 2))
+    inside = {seen.pixelColor(x, y).name() for x in range(math.ceil(name.left()), int(name.right()))
+              for y in range(math.ceil(name.top()), int(name.bottom()))}
+    monkeypatch.setattr(space, "lines", lambda: (set(), set()))
+    bare = space.layer(space.draw_under, 0.0).toImage()
+    assert inside == {bare.pixelColor(x, y).name() for x in range(math.ceil(name.left()), int(name.right()))
+                      for y in range(math.ceil(name.top()), int(name.bottom()))}
+    assert seen != bare  # the line is there, beside it
+
+
 def test_no_square_is_on_a_teams_name(qapp):
     space, _ = made(world(), talking())
     space.grab()

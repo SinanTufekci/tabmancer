@@ -2143,8 +2143,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         held = self.held_team()
         self.threads = {}
         threads, shown = self.lines()
-        for k in sorted(threads):
-            self._draw_thread(p, k, now)
+        rows = []  # drawn after the names, which they leave free
         for k, link in self.space.links.items():
             a, b = nodes.get(link.a), nodes.get(link.b)
             if a is None or b is None or link.kind == "kin" or (link.kind in SAID and k not in shown):
@@ -2187,7 +2186,7 @@ class GraphSpace(Flights, Arranged, QWidget):
                 p.drawPath(path)
             elif link.kind == "cross":  # who talks to whom across: lighter where it goes along their teams' line
                 apart = self.pair_of(a, b) not in threads
-                self._draw_row(p, path, self.colour_of(a), self.colour_of(b), alpha * (1.0 if apart else 0.8), link.count, apart)
+                rows.append((path, self.colour_of(a), self.colour_of(b), alpha * (1.0 if apart else 0.8), link.count, apart))
                 continue
             else:
                 pen = QPen(QColor(colour) if on else QColor("#4a4a56"), width + (0.6 if on else 0))
@@ -2210,6 +2209,10 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.labels[team] = self.put(p, runs, self.name_over(team, alive, half),
                                          (1.0 if team == held else 0.85) * shade * self.gathered(now)
                                          * min(self.arrivals.words(n.key, now) for n in alive))
+        for k in sorted(threads):
+            self._draw_thread(p, k, now)
+        for row in rows:
+            self._draw_row(p, *row)
 
     @staticmethod
     def pair_of(a: Node, b: Node) -> tuple[str, str]:
