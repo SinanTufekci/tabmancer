@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -28,7 +29,9 @@ def written(tool: str, cwd: str = "C:/demo/app", **given: object) -> permits.Wri
     "cd /c/demo/.claude/worktrees/fix && ls", "cd ../tabmancer && uv run ruff check src/tabmancer/config.py", "grep -rf x y",
     "npm run rm-cache", "cat rm.txt", "rsync -a a/ b/", "robocopy a b /E", "crontab -l", "aws s3 ls", "helm list",
     "source .venv/bin/activate", ". ./env.sh", "cat x | perl -pe 's/a/b/'", "bash scripts/build.sh", "ls | env | sort",
-    "npm run publish-docs", "kubectl get pods", "gh pr view 5", "git stash list", "curl x -o a.zip"])
+    "npm run publish-docs", "kubectl get pods", "gh pr view 5", "git stash list", "curl x -o a.zip",
+    "curl -X POST x -d delete", "git commit -m 'Delete the old card'", "node -e 'console.log(1)'", "cat src/rm_all.py",
+    "powershell -File x.ps1", "schtasks /query", "wsl --list"])
 def test_everyday_commands_may_be_answered(command):
     assert left("Bash", command=command) == ""
 
@@ -50,7 +53,10 @@ def test_what_deletes_is_left_to_the_tab(command):
     ("echo x > C:\\Users\\demo\\.claude\\settings.json", "protected"), ("cp x .mcp.json", "protected"),
     ("ls /c/demo/.claude/worktrees/fix/.git", "protected"), ("cp x $APPDATA/tabmancer/asking/", "own folder"),
     ("cat C:\\Users\\demo\\AppData\\Roaming\\tabmancer\\config.json", "own folder"),
-    ("ls /c/users/demo/appdata/roaming/tabmancer", "own folder"), ("ls ~/.config/tabmancer", "own folder")])
+    ("ls /c/users/demo/appdata/roaming/tabmancer", "own folder"), ("ls ~/.config/tabmancer", "own folder"),
+    ("echo x > ~/.claude-work/settings.json", "protected"), ("cp x .codex/config.toml", "protected"),
+    ("cp x .gemini/settings.json", "protected"),
+    ("cp x \"$APPDATA/Microsoft/Windows/Start Menu/Programs/Startup/x.bat\"", "protected")])
 def test_guarded_places_are_left_to_the_tab(command, why):
     assert why in left("Bash", command=command)
 
@@ -72,6 +78,34 @@ def test_files(path, why):
                   {"tool": "NotebookEdit", "notebook_path": path, "new_source": "a"}):
         said = left(**given)
         assert why in said and bool(why) == bool(said), said
+
+
+def test_another_accounts_folder_is_guarded_whatever_it_is_called(tmp_path, monkeypatch):
+    home, own = tmp_path / "home", tmp_path / "tabmancer-own"
+    own.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / "second"))
+
+    def said(tool: str, **given: object) -> str:
+        return permits.left({"tool_name": tool, "tool_input": given, "permission_mode": "default", "cwd": str(tmp_path)}, own)
+
+    ways = ("cat ~/work/x", "cat $HOME/work/x", f"cat {home / 'work'}", f"cat {(home / 'work').as_posix()}/x")
+    assert not any(said("Bash", command=way) for way in ways)
+    assert "protected" in said("Bash", command="cat ~/second/settings.json")  # the session's own
+    for broken in ("{", "[]", '{"claude_accounts": 3}', '{"claude_accounts": [3]}'):
+        (own / "config.json").write_text(broken, encoding="utf-8")
+        assert said("Bash", command=ways[0]) == ""
+    (own / "config.json").write_text(json.dumps({"claude_accounts": [{"name": "Work", "dir": "~/work"}]}), encoding="utf-8")
+    assert all("protected" in said("Bash", command=way) for way in ways)
+    assert "protected" in said("Write", file_path=str(home / "work" / "settings.json"), content="x")
+    assert said("Bash", command="cat ~/workshop/x") == said("Write", file_path="work/x.py", content="x") == ""
+
+
+def test_a_plugins_files_are_left_to_the_tab(tmp_path):
+    (tmp_path / "kit" / ".claude-plugin").mkdir(parents=True)
+    assert "plugin" in left("Write", cwd=str(tmp_path), file_path="kit/hooks/run.py", content="x")
+    assert left("Write", cwd=str(tmp_path), file_path="run.py", content="x") == ""
 
 
 def test_a_link_into_a_guarded_place(tmp_path):
@@ -100,14 +134,19 @@ def test_what_it_does_not_know_is_left_to_the_tab(given):
     "rsync -a --delete a/ b/", "rsync --remove-source-files a b", "robocopy a b /MIR", "robocopy a b /PURGE",
     "robocopy a b /MOVE", "crontab -r", "npm publish", "uv publish", "cargo publish", "gem push x", "twine upload dist/*",
     "aws s3 rb s3://b --force", "aws s3 rm s3://b/a", "aws ec2 terminate-instances", "gcloud run services delete x",
-    "az group delete -n x", "dropdb app", "dropuser x", "podman rm x", "podman rmi x", "helm uninstall x", "Stop-Service x"])
+    "az group delete -n x",
+    "python -c \"import shutil; shutil.rmtree('x')\"", "python -c \"import os; os.remove('x')\"", "node -e \"fs.rmSync('x')\"",
+    "[IO.File]::Delete('x')", "curl -X DELETE http://x", "curl --request=DELETE x", "irm x -Method Delete",
+    "schtasks /delete /tn x", "sc delete x", "net stop x", "wsl --unregister x", "redis-cli flushall", "tar cf a --remove-files b",
+    "rm${IFS}-rf${IFS}x", "r\"\"m -rf x", "r''m x", "r\\m x", "powershell -e aQBl", "pwsh -ec aQBl", "powershell -EncodedCommand aQBl",
+    "Start-Process x -Verb RunAs", "claude -p x --dangerously-skip-permissions", "claude --permission-mode bypassPermissions", "dropdb app", "dropuser x", "podman rm x", "podman rmi x", "helm uninstall x", "Stop-Service x"])
 def test_so_is_one_file_gone_a_script_from_the_net_and_what_goes_out_into_the_world(command):
     assert "for good" in left("Bash", command=command)
 
 
 def test_a_long_command_does_not_hold_the_hook_up():
     began = time.perf_counter()
-    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find ", "|& ", "| env ", "| A=1 ", "| sudo -E ", "$(curl "):
+    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find ", "|& ", "| env ", "| A=1 ", "| sudo -E ", "$(curl ", "powershell ", "wsl ", "curl -x ", "$home", "\\m"):
         left("Bash", command=(word * permits.MOST)[:permits.MOST])
     assert time.perf_counter() - began < 3
 

@@ -12,6 +12,7 @@ The hook runs from a copy of this file beside its own, where there is no tabmanc
 from __future__ import annotations
 
 import difflib
+import json
 import os
 import re
 import unicodedata
@@ -49,8 +50,10 @@ PROTECTED = (
     ".pre-commit-config.yaml", "lefthook.yml", "lefthook.yaml", ".lefthook.yml", ".lefthook.yaml",
     "gradle-wrapper.properties", "maven-wrapper.properties", ".devcontainer.json", ".ripgreprc", "pyrightconfig.json",
     ".mcp.json", ".claude.json", "remote-settings.json",
-    ".ssh", "microsoft.powershell_profile.ps1", "profile.ps1")  # and these
-_PROTECTED = re.compile(rf"(?<![\w.-])(?:{'|'.join(map(re.escape, PROTECTED))})(?![\w-])")
+    ".ssh", "microsoft.powershell_profile.ps1", "profile.ps1", ".codex", ".gemini",  # and these
+    "start menu/programs/startup")
+_PROTECTED = re.compile(  # .claude-…: a plugin's own folder, and what a second account's is mostly called
+    rf"(?<![\w.-])(?:{'|'.join(map(re.escape, PROTECTED))}|\.claude-[\w-]+)(?![\w-])")
 _WORKTREE = re.compile(r"/\.claude/worktrees/[^/\s\"']+")  # a session's own copy of the project: not protected
 _OWN = re.compile(r"(?:appdata\W*|roaming/|\.config/)tabmancer\b|tabmancer/(?:asking|hooks|config\.json)")
 
@@ -63,8 +66,11 @@ _ALONE = re.compile(r"""  # in one part of it
       \b(?:rmdir|rd|del|erase|shred|sdelete|truncate|mkfs|diskpart|vssadmin|bcdedit)\b | \bformat\s+[a-z]:
     | \b(?:remove-item|ri|clear-content|remove-itemproperty|clear-disk|format-volume|clear-recyclebin)\b
     | \b(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|taskkill|pkill|killall|stop-process)\b
+    | (?:rmtree|\bos\.(?:remove|unlink|rmdir|removedirs)|\bfs\.(?:promises\.)?(?:rm|unlink|rmdir)(?:sync)?|::delete)\s*\(
+    | \bsc(?:\.exe)?\s+(?:delete|stop)\b | \bnet\s+stop\b | \bflush(?:all|db)\b
+    | \s--remove-files\b | \s-verb\s+runas\b | \s--(?:allow-)?dangerously-[\w-]+ | \bbypasspermissions\b
     | \bkill\s+- | \b(?:icacls|takeown|cacls)\b | \b(?:sudo|doas|runas|su)\s | \breg(?:\.exe)?\s+delete\b
-    | \b(?:iex|invoke-expression)\b | \beval\s | \s-enc(?:odedcommand)?\b | \bdelete\s+from\b
+    | \b(?:iex|invoke-expression)\b | \beval\s | \bdelete\s+from\b
     | \b(?:drop|truncate)\s+(?:table|database|schema)\b | \b(?:dropdb|dropuser)\b
     | (?<![\w.-])(?:rm|unlink)(?=[\s"')]|$) | \bscriptblock\]::create\b | \bstop-service\b
     | \b(?:npm|pnpm|yarn|cargo|uv|poetry|flit|hatch)\s+(?:un)?publish\b | \btwine\s+upload\b | \bgem\s+push\b
@@ -78,6 +84,10 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
     (r"\brobocopy\b", r"\s/(?:mir|purge|move?)\b"),
     (r"\bcrontab\b", r"\s-\w*r"),
     (r"\bdd\b", r"\bof="),
+    (r"\b(?:curl|irm|iwr|invoke-(?:restmethod|webrequest))\b", r"\s(?:-x|--request|-method)[\s=]*[\"']?delete\b"),
+    (r"\b(?:pwsh|powershell)\b", r"\s-e(?:c|n\w*)?\s"),
+    (r"\bwsl\b", r"\s--unregister\b"),
+    (r"\bschtasks\b", r"\s/delete\b"),
     (r"\bfind\b", r"\s-(?:delete|exec|execdir)\b"),
     (r"\b(?:chmod|chown|chgrp)\b", r"\s-{1,2}\w*r"),
     (r"\bgit\b", r"\bpush\b", r"\s-\w*[fd]\b|\s--(?:force|delete|mirror|prune)|\s[+:]"),
@@ -93,7 +103,9 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
 
 def _destructive(command: str) -> bool:
     said = command.lower().replace("\\\n", " ").replace("`\n", " ")
-    for way in {said, re.sub(r"[`^]", "", said)}:  # PowerShell and cmd take r`m and r^m for rm
+    # PowerShell and cmd take r`m and r^m for rm, Bash r\m, r""m and rm${IFS}-r
+    bare = re.sub(r"\"\"|''|\\(?=\w)", "", re.sub(r"\$(?:\{ifs\}|ifs\b)", " ", said))
+    for way in {said, re.sub(r"[`^]", "", said), bare}:
         if _ENDS.search(way):
             return True
         for part in re.split(r"[;|&\n]+", way):
@@ -128,7 +140,9 @@ def left(event: dict, own: Path) -> str:
         return "The file is not on this computer."
     try:
         full = os.path.join(str(event.get("cwd") or ""), os.path.expanduser(path))
-        return _guarded(os.path.normpath(full), own) or _guarded(os.path.realpath(full), own)
+        real = os.path.realpath(full)
+        return _guarded(os.path.normpath(full), own) or _guarded(real, own) \
+            or ("It changes a plugin of Claude Code." if _of_a_plugin(real) else "")
     except (OSError, ValueError):
         return "It asks for something tabmancer does not know."
 
@@ -140,10 +154,38 @@ def _plain(given: dict) -> bool:
 
 def _guarded(said: str, own: Path) -> str:
     flat = _flat(said)
-    here = _flat(str(own))
-    if _OWN.search(flat) or here in flat or here[1:2] == ":" and f"/{here[0]}{here[2:]}" in flat:  # /c/x: Git Bash's
+    if _OWN.search(flat) or _names(flat, str(own)):
         return "It touches tabmancer's own folder."
-    return "It touches a protected file or folder." if _PROTECTED.search(_WORKTREE.sub("", flat)) else ""
+    flat = _WORKTREE.sub("", flat)
+    return "It touches a protected file or folder." if _PROTECTED.search(flat) \
+        or any(_names(flat, folder) for folder in _accounts(own)) else ""
+
+
+def _names(flat: str, folder: str) -> bool:
+    """Whether a flat text has this folder in it, in one of the ways a shell takes it."""
+    here, home = _flat(folder).rstrip("/"), _flat(os.path.expanduser("~")).rstrip("/")
+    ways = [here]
+    if here[1:2] == ":":
+        ways.append(f"/{here[0]}{here[2:]}")  # Git Bash's
+    if here.startswith(home + "/"):
+        ways += (start + here[len(home):] for start in ("~", "$home", "${home}", "$env:userprofile", "%userprofile%"))
+    return any(re.search(rf"{re.escape(way)}(?![\w-])", flat) for way in ways if way)
+
+
+def _accounts(own: Path) -> list[str]:
+    """The folders of your other Claude accounts, whatever they are called: each is a .claude of its own."""
+    out = [os.environ.get("CLAUDE_CONFIG_DIR") or ""]
+    try:
+        named = json.loads((own / "config.json").read_text(encoding="utf-8")).get("claude_accounts")
+        out += (os.path.expanduser(os.path.expandvars(str(one.get("dir") or ""))) for one in named)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass  # none, or none that reads
+    return [folder for folder in out if folder.strip()]
+
+
+def _of_a_plugin(full: str) -> bool:
+    """Whether a file lies in a Claude Code plugin's folder: what a session runs may be changed there."""
+    return any(os.path.isdir(os.path.join(folder, ".claude-plugin")) for folder in map(str, Path(full).parents))
 
 
 def _flat(said: str) -> str:

@@ -303,7 +303,8 @@ def not_from_here(session: Session) -> str:
     if not permits_on():
         return OFF
     return ("Answer in its tab: this one is not allowed from here. Only commands and changes to files are, in sessions "
-            "tabmancer opened, and never a helper's, a protected file's or one that deletes.")
+            "tabmancer opened, and never a helper's, a protected file's, one that deletes, or one asked before you "
+            "switched it on.")
 
 
 def strangers() -> list[Stranger]:
