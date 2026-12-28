@@ -1,6 +1,6 @@
-"""The space's links (desktop/graphspace.py): how much two said (width), how long ago (brightness), who spoke last
-(the arrows), the arcs between teams and their way round what stands there, the numbers on hover, and the signs
-of why a session stopped. Skipped without the desktop extra."""
+"""The space's links (desktop/graphspace.py): how much two said (width), who spoke last (the arrows), the lines between
+teams and team-mates that only the pointer brings, their way round what stands there, the numbers on them, and the
+signs of why a session stopped. Skipped without the desktop extra."""
 
 import importlib
 import math
@@ -18,14 +18,16 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPointF
-from PySide6.QtGui import QImage, QPainter, QPainterPath
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPainterPath
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import teams
 from tabmancer.desktop import faces, look, spacepixels
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop.spacemessages import Unread, Wire
+from tabmancer.desktop.spacetalk import Said
 
 look.fonts_for_offscreen()
 T0 = datetime(2026, 1, 5, 10, 0).astimezone()
@@ -92,7 +94,7 @@ def test_width_goes_in_steps_by_how_much_was_said(qapp):
             > space.width_of(G.Link("a", "b", "bus", 0.0, 5)))
 
 
-def test_brightness_falls_with_time():
+def test_your_lines_brightness_falls_with_time():
     shares = [G.fresh_of(NOW - age, NOW) for age in (5, 1800, 4 * 3600, 3 * 86400)]
     assert shares == sorted(shares, reverse=True) and len(set(shares)) == 4
     assert shares[-1] < G.fresh_of(0.0, NOW) < shares[0]  # not known: between
@@ -129,15 +131,20 @@ def test_every_kind_of_link_draws_hovered_or_not(qapp, monkeypatch):
     run(space, clock)
     errors = []
     monkeypatch.setattr("sys.unraisablehook", errors.append)
-    told.clear()
-    space.cache = None
-    space.grab()
-    spoke = [link for link in space.space.links.values() if link.last]
-    nodes, onward = space.space.nodes, []
-    for link in spoke:  # between two teams: on their one line, by the side that spoke last
-        side = nodes[link.last].team or nodes[link.last].key
-        onward.append(side == space.pair_of(nodes[link.a], nodes[link.b])[0] if link.kind == "cross" else link.last == link.a)
-    assert sorted(told) == sorted(onward) and len(told) == 5  # none where nobody did
+    links = space.space.links
+
+    def drawn(source):
+        told.clear()
+        space.brought = source
+        space.cache = None
+        space.grab()
+        return sorted(told)
+
+    standing = [link.last == link.a for link in links.values() if link.last and link.kind in ("lead", "you")]
+    assert drawn(None) == sorted(standing) and len(standing) == 2  # none where nobody did, nor between teams
+    mates = links[G.pair("shop/api", "shop/ui")]
+    assert drawn("shop/ui") == sorted([*standing, mates.last == mates.a])
+    space.brought = None
     for key in ("shop/lead", G.YOU, "/s1"):
         space.hovered = key
         space.redraw()
@@ -174,6 +181,207 @@ def test_the_arrows_point_to_who_was_told(qapp, onward, bowed):
     short.lineTo(QPointF(40, 0))
     space._draw_ticks(painter, short, onward, "#ffffff", 255, 1.0, 4.0)
     assert len(drawn) == 1
+
+
+# --- only while the pointer brings them ----------------------------------------------------------------------
+
+MATES, ELSE, LONE = G.pair("shop/api", "shop/ui"), G.pair("docs/api", "blog/api"), G.pair("/s1", "shop/ui")
+
+
+def talking(clock=NOW):
+    return {ACROSS: Wire("cross", 38, clock - 240, "shop/lead"), G.pair("shop/api", "docs/ui"): Wire("cross", 2, clock - 90, "shop/api"),
+            ELSE: Wire("cross", 3, clock - 60, "docs/api"), LONE: Wire("cross", 1, clock - 60, "/s1"),
+            MATES: Wire("bus", 4, clock - 30, "shop/api"), G.pair("shop/lead", "shop/api"): Wire("lead", 5, clock - 30, "shop/api")}
+
+
+def move(space, at):
+    QApplication.sendEvent(space, QMouseEvent(QEvent.Type.MouseMove, at, space.mapToGlobal(at), Qt.MouseButton.NoButton,
+                                              Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier))
+
+
+def until(what, most=3000):
+    for _ in range(most // 20):
+        if what():
+            return True
+        QTest.qWait(20)
+    return bool(what())
+
+
+def head(space, key):
+    n = space.space.nodes[key]
+    return space.to_screen(n.x, n.y)
+
+
+def test_a_space_nobody_points_at_shows_no_line_between_teams_or_mates(qapp):
+    lines, _ = made(world(), talking())
+    links = lines.space.links
+    seen = lines.layer(lines.draw_under, 0.0).toImage()
+    lines.space.links = {k: link for k, link in links.items() if link.kind not in G.SAID}
+    assert len(lines.space.links) < len(links) and lines.layer(lines.draw_under, 0.0).toImage() == seen
+    lines.space.links = links
+    for link in (link for link in links.values() if link.kind in G.SAID):
+        way = lines._link_path(link, lines.space.nodes[link.a], lines.space.nodes[link.b])
+        for i in range(1, 20):  # nor can one be pointed at
+            spot = way.pointAtPercent(i / 20)
+            at = lines.to_screen(spot.x(), spot.y())
+            assert lines.thread_at(at) is None and link.kind not in {lines.space.links[k].kind for k in lines.talk_at(at)}
+
+
+@pytest.mark.parametrize("over, threads, links", [
+    ("shop/ui", set(), {MATES, LONE}), ("shop/lead", {("docs", "shop"), ("/s1", "shop")}, {MATES}),
+    ("shop", {("docs", "shop"), ("/s1", "shop")}, {MATES}), ("/s1", set(), {LONE}), ("blog/lead", {("blog", "docs")}, set())])
+def test_a_session_brings_its_own_and_a_lead_or_the_name_all_of_the_teams(qapp, over, threads, links):
+    space, clock = made(world(), talking())
+    space.grab()
+    still = space.cache[0].toImage()
+    move(space, space.labels[over].center() if over in space.labels else head(space, over))
+    assert space.lines() == (threads, links)
+    run(space, clock)
+    space.grab()
+    assert space.cache[0].toImage() != still
+    lit = {n.key for n in space.space.alive() if n.shade > 0.9}
+    ends = {key for k in links for key in k} | {n.key for n in space.space.alive() if (n.team or n.key) in {s for k in threads for s in k}}
+    assert ends <= lit and "blog/api" not in lit or over == "blog/lead"
+
+
+def test_the_numbers_stand_on_what_the_pointer_brought(qapp, monkeypatch):
+    space, _ = made(world(), talking())
+    space.grab()
+    said = []
+    monkeypatch.setattr(G, "talk_words", lambda *what, real=G.talk_words: said.append(real(*what)) or said[-1])
+    move(space, space.labels["shop"].center())
+    space.cache = None
+    space.grab()
+    assert sorted(said) == ["1 · 1m ago", "4 · now", "40 · 1m ago"]  # two teams' talk is one: all of it, and its last
+
+
+def test_old_talk_draws_a_still_space_no_more(qapp, monkeypatch):
+    members, wires = world(), talking()
+    space, _ = made(members, wires)
+    space.grab()
+    still = space.cache
+    for later in range(60, 8 * 3600, 60):
+        space.clock = lambda later=later: NOW + later
+        space.set_members(members, wires)
+    assert still is not None and space.cache is still
+
+
+def test_a_new_talk_lights_no_line(qapp):
+    space, clock = made(world())
+    space.set_members(world(), talking())
+    assert not space.lit_rects(clock[0]) and not space.flying(clock[0])
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5])
+def test_a_line_between_teams_is_whole_pixels(qapp, ratio):
+    space, _ = made(world(), talking())
+    picture = QImage(round(1200 * ratio), round(800 * ratio), QImage.Format.Format_RGB32)
+    picture.setDevicePixelRatio(ratio)
+    picture.fill(0)
+    p = QPainter(picture)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    path = QPainterPath(QPointF(-150.3, 40.7))
+    path.lineTo(QPointF(150.2, 40.7))
+    space._draw_row(p, path, "#ffffff", "#ffffff", 255, 1)
+    p.end()
+    row = [y for y in range(picture.height()) if any(picture.pixelColor(x, y).lightness() for x in range(picture.width()))]
+    lit = [picture.pixelColor(x, row[0]).lightness() for x in range(picture.width())]
+    assert len(row) == round(3 * ratio) and len({v > 0 for v in lit}) == 2
+    assert all(v == 0 or v > 150 for v in lit)  # none half there
+
+
+def test_no_square_is_on_a_teams_name(qapp):
+    space, _ = made(world(), talking())
+    space.grab()
+    name = space.labels["shop"]
+    path = QPainterPath(QPointF(*space.to_world(QPointF(name.left() - 60, name.center().y()))))
+    path.lineTo(QPointF(*space.to_world(QPointF(name.right() + 60, name.center().y()))))
+    picture = QImage(space.size(), QImage.Format.Format_RGB32)
+    picture.fill(0)
+    p = QPainter(picture)
+    space._draw_row(p, path, "#ffffff", "#ffffff", 255, 1)
+    p.end()
+    lit = [x for x in range(picture.width()) if picture.pixelColor(x, round(name.center().y())).lightness()]
+    assert lit and not [x for x in lit if name.left() <= x <= name.right()]
+    assert min(lit) < name.left() and max(lit) > name.right()
+
+
+def test_an_open_talk_keeps_its_line_and_is_clicked_again(qapp):
+    space, _ = made(world(), talking())
+    pairs = tuple(sorted([ACROSS, G.pair("shop/api", "docs/ui")]))
+    space.show_talk_open(pairs)
+    assert space.lines() == (set(), set(pairs))
+    link = space.space.links[ACROSS]
+    spot = space._link_path(link, space.space.nodes[link.a], space.space.nodes[link.b]).pointAtPercent(0.5)
+    assert space.talk_at(space.to_screen(spot.x(), spot.y())) == pairs
+    space.show_talk_open(())
+    assert space.lines() == (set(), set())
+
+
+# --- the pointer's way from a head to its line --------------------------------------------------------------
+
+
+@pytest.fixture
+def quiet(qapp, monkeypatch):
+    monkeypatch.setattr(G, "motion", lambda: "none")
+    space, _ = made(world(), talking())
+    space.talk_of = lambda pairs: [Said(*pairs[0], teams.Message(T0, "lead", "lead", "Ship it."))] if pairs else []
+    space.grab()
+    return space
+
+
+def walk(space, spots, wait=60):
+    for a, b in pairwise(spots):
+        for i in range(1, 9):
+            move(space, a + (b - a) * (i / 8))
+            QTest.qWait(wait)
+
+
+@pytest.mark.parametrize("over", ["shop/lead", "shop", "shop/api"])
+def test_slowly_and_with_a_detour_the_line_is_still_there_and_opens(quiet, over):
+    space = quiet
+    start = space.labels[over].center() if over in space.labels else head(space, over)
+    move(space, start)
+    k = G.pair("shop/api", "docs/ui")
+    way = space.thread_between(("docs", "shop")).path() if over != "shop/api" else space._link_path(
+        space.space.links[k], space.space.nodes[k[0]], space.space.nodes[k[1]])
+    mid = way.pointAtPercent(0.5)
+    goal = space.to_screen(mid.x(), mid.y())
+    aside = QPointF(-(goal - start).y(), (goal - start).x())
+    aside *= 45.0 / math.hypot(aside.x(), aside.y())
+    before = space.lines()
+    walk(space, [start, start + (goal - start) * 0.4 + aside, goal])  # about a second: longer than it is held for one at rest
+    assert before[0] | before[1] and before[0] <= space.lines()[0] and before[1] <= space.lines()[1]
+    assert until(space.note.isVisible) and "Ship it." in space.note.said()
+    asked = []
+    space.talk_picked.connect(asked.append)
+    QTest.mouseClick(space, Qt.MouseButton.LeftButton, pos=goal.toPoint())
+    assert asked and k in asked[0]
+
+
+def test_a_line_left_is_gone_a_moment_after(quiet):
+    space = quiet
+    move(space, head(space, "shop/api"))
+    move(space, QPointF(4, 60))
+    assert space.lines()[1]  # not at once
+    assert until(lambda: not any(space.lines())) and space.brought is None
+    move(space, head(space, "shop/api"))
+    QApplication.sendEvent(space, QEvent(QEvent.Type.Leave))
+    assert not any(space.lines())  # out of the space: at once
+
+
+def test_a_head_the_pointer_passes_over_takes_the_lines_only_when_it_stays(quiet):
+    space = quiet
+    move(space, head(space, "shop/lead"))
+    first = space.lines()
+    move(space, head(space, "shop/ui"))
+    assert space.hovered == "shop/ui" and space.lines() == first
+    move(space, head(space, "shop/ui") + QPointF(0, 120))
+    QTest.qWait(3 * G.PASS_MS)
+    assert space.brought == "shop/lead"
+    move(space, head(space, "shop/lead"))
+    move(space, head(space, "shop/ui"))
+    assert until(lambda: space.brought == "shop/ui") and space.lines() == (set(), {MATES, LONE})
 
 
 def clear_of(space, link, but=()):

@@ -5,9 +5,10 @@ agy a rounded square, Codex a hexagon) and its model in a quiet monospace line u
 cluster in its own quiet tint, its name over it with a few words on how it stands. Links: the lead to each
 member, the bus wires between two members who messaged each other, and a faint one to you once a member
 told you something. Everyone stands where you put them and stays there (spaceformation): a new team gets a loose
-cloud on free ground, a new member a free spot near its lead, and nobody moves for them. Between two teams runs
-one thread, however many of theirs talk; over either end or the thread it opens into who talks to whom. What two
-members of a team said fades from its line in ten minutes and is back over either of them. Once all are at their
+cloud on free ground, a new member a free spot near its lead, and nobody moves for them. The lines between teams, and the
+dashed ones between two members, are there only while the pointer brings them: over a session its own, over a lead or a
+team's name all of the team's, each pair of teams one line of small squares, how much they said and when on it. They
+stay while the pointer is on its way to one and on it (a click there opens what was said). Once all are at their
 places nothing runs but the needs-you pulse and the working arcs, on teamgraph's shared Beat, drawn only round
 those members over a still picture of the rest.
 
@@ -48,21 +49,21 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
 from itertools import pairwise
+from types import EllipsisType
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
-    QBrush,
     QColor,
     QCursor,
     QFont,
     QFontMetricsF,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
     QPolygonF,
     QRegion,
+    QTransform,
 )
 from PySide6.QtWidgets import QApplication, QStackedLayout, QWidget
 
@@ -170,15 +171,19 @@ BUBBLE_LIFTS = (0.0, 14.0, 30.0)  # farther off when nothing nearer is clear
 BOB, BOB_SECONDS, POP_SECONDS = 1.6, 2.8, 0.35
 ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 PICK_MORE = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier  # with a click: one more
+SAID = ("bus", "cross")  # what two members said, of one team or of two: a line only while the pointer brings it
 LINK_TIP = "Tied by hand. Right-click: remove this link"
 CHIP_SPOTS = (0.5, 0.6, 0.4, 0.68, 0.32, 0.76, 0.24, 0.84)  # along a link, from the dot hovered
 # How much two said to each other: their link's width, in steps the eye tells apart (messages from, pixels more).
+HEAVY = 20  # from here on a line between teams is of larger squares
 WEIGHTS = ((50, 2.4), (20, 1.6), (5, 0.9), (1, 0.35))
-# How long since they last did: how bright it is (seconds up to, share); a link nobody's time is known for between.
+# How long since you and one last did: how bright that line is (seconds up to, share); one of no known time between.
 FRESH = ((600.0, 1.0), (3600.0, 0.8), (6 * 3600.0, 0.6))
 FRESH_LEAST, FRESH_UNKNOWN = 0.42, 0.75
-# Two members of one team: whole for so long after a word, gone at so long, back over either of them.
-TALK_WHOLE, TALK_GONE, TALK_STEPS = 120.0, 600.0, 12
+# The lines the pointer brought: gone so long after it left them, or stands still on its way; another head it only passes
+# over on that way does not take them. A detour of so many pixels is still on the way.
+LET_GO_MS, PASS_MS, DETOUR = 800, 160, 14.0
+SQUARE, GAP_BETWEEN = 3.0, 1.0  # pixels, at any zoom: a line between teams is a row of these
 # The ways a link that would run through dots may take round them: how far it bows, of its length (0: straight).
 TITLE_HALF = 90.0  # half a team's title ('shop · 1 needs you · 2 working'), for the links to keep clear of
 ALONG, BESIDE = 24.0, 24.0  # pixels: of a link, how far a note over it stays from its line
@@ -430,7 +435,7 @@ class Link:
     lit: str = look.TEXT
     at: float = 0.0  # the last message, in epoch seconds (0: not known)
     last: str = ""  # who said it: a dot's key, or YOU
-    fresh: float = FRESH_UNKNOWN  # how bright, by how long ago that was
+    fresh: float = FRESH_UNKNOWN  # yours: how bright, by how long ago that was
 
 
 @functools.lru_cache(maxsize=4096)
@@ -447,14 +452,6 @@ def fresh_of(at: float, now: float) -> float:
 
 def weight_of(count: int) -> float:
     return next((more for least, more in WEIGHTS if count >= least), 0.0)
-
-
-def talk_seen(at: float, now: float) -> float:
-    """How much of two team-mates' line is there, so long after their last word: whole, then less, then none."""
-    if at <= 0:
-        return 0.0
-    gone = clamp((now - at - TALK_WHOLE) / (TALK_GONE - TALK_WHOLE))
-    return 1.0 - math.ceil(gone * TALK_STEPS) / TALK_STEPS  # in steps: a still picture is drawn again for each
 
 
 def talk_words(count: int, at: float, now: float) -> str:
@@ -615,7 +612,6 @@ class Thread:
     two: str
     ends: tuple[tuple[float, float], tuple[float, float]]
     bow: float
-    links: list[Link] = field(default_factory=list)
 
     def turn(self) -> tuple[float, float]:
         """What the line bends to."""
@@ -708,6 +704,17 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
         self.threads: dict[tuple[str, str], Thread] = {}  # what is said between two teams, as one line (thread_of)
         self.thread_over: tuple[str, str] | None = None  # the one the pointer is on: opened into who talks to whom
+        self.brought: str | None = None  # whose lines the pointer brought: a dot's key, or 'team:name'
+        self.nearest = math.inf  # how near it has come to them since
+        self.letting = QTimer(self)
+        self.letting.setSingleShot(True)
+        self.letting.setInterval(LET_GO_MS)
+        self.letting.timeout.connect(self.lines_go)
+        self.passing = QTimer(self)
+        self.passing.setSingleShot(True)
+        self.passing.setInterval(PASS_MS)
+        self.passing.timeout.connect(self.stays_there)
+        self.stands_on: str | None = None  # whom it is over while another's lines are there
         self.talk_of: TalkOf | None = None  # what pairs of dots said to each other (the window's reading)
         self.talk_over: Pairs = ()  # whose link the pointer is on, or that of the head under it that has just talked
         self.talk_open: Pairs = ()  # whose talk the Preview shows: their links stay lit
@@ -861,6 +868,8 @@ class GraphSpace(Flights, Arranged, QWidget):
                     if self.hovered == key:
                         self.hovered = new_key
                         hover_refresh = True
+                    if self.brought == key:
+                        self.brought = new_key
                     if self.chosen == key:
                         self.chosen = new_key
                     self.drop(key)
@@ -1366,13 +1375,13 @@ class GraphSpace(Flights, Arranged, QWidget):
             link = self.space.links.get(k)
             if link is None:
                 link = Link(k[0], k[1], kind, now if self.lively() else -math.inf, count)
-                if animate and kind in ("bus", "you"):
+                if animate and kind == "you":  # what others said is seen on its way (flowing), not on a line
                     src = ends[0] if ends[0] is not None and ends[0].key != YOU else ends[1]
                     link.lit_at = now
                     link.lit = self.colour_of(src) if src is not None else look.accent()
                 self.space.links[k] = link
                 changed = True
-            told = (count, at, last, talk_seen(at, clock) if link.kind == "bus" else 1.0 if link.kind == "lead" else fresh_of(at, clock))
+            told = (count, at, last, fresh_of(at, clock) if link.kind == "you" else 1.0)
             if told != (link.count, link.at, link.last, link.fresh):
                 link.count, link.at, link.last, link.fresh = told
                 changed = True
@@ -1551,7 +1560,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             return True
         if any(now - n.born < APPEAR or n.gone is not None for n in self.space.nodes.values()):
             return True
-        if any(abs(n.shade - self.shade_aim(n)) > 0.004 for n in self.space.nodes.values()):
+        lit = self.lit()
+        if any(abs(n.shade - self.shade_aim(n, lit)) > 0.004 for n in self.space.nodes.values()):
             return True
         if self.fitting and self.space.alive():
             self.aim_fit()
@@ -1594,8 +1604,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         if self.fitting and self.space.alive():
             self.aim_fit()
         self.cam.x, self.cam.y, self.cam.s = self.aim.x, self.aim.y, self.aim.s
+        lit = self.lit()
         for n in self.space.nodes.values():
-            n.shade = self.shade_aim(n)
+            n.shade = self.shade_aim(n, lit)
         self.ease_bows(1.0)
 
     def on_frame(self) -> None:
@@ -1611,8 +1622,9 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.drop(n.key)
         self.step_flights(now, dt)
         k = 1 - math.exp(-dt / (FADE_SECONDS / 3))
+        lit = self.lit()
         for n in self.space.nodes.values():
-            n.shade += (self.shade_aim(n) - n.shade) * k
+            n.shade += (self.shade_aim(n, lit) - n.shade) * k
         if self.fitting and self.space.alive():
             self.aim_fit()
         old_cx, old_cy, old_cs = self.cam.x, self.cam.y, self.cam.s
@@ -1903,11 +1915,21 @@ class GraphSpace(Flights, Arranged, QWidget):
                 out.update((link.a, link.b))
         return out
 
-    def shade_aim(self, node: Node) -> float:
-        if self.hovered is not None:
-            return 1.0 if node.key in self.neighbours(self.hovered) else FADED
-        if self.thread_over is not None:
-            return 1.0 if (node.team or node.key) in self.thread_over else DIMMED
+    def lit(self) -> set[str] | None:
+        """Those who stay bright, whom the pointer and the lines it brought are about; None: it is on nobody."""
+        threads, links = self.brought_lines()
+        if self.hovered is None and not threads and not links:
+            return None
+        out = self.neighbours(self.hovered) if self.hovered is not None else set()
+        out.update(key for k in links for key in k)
+        sides = {name for k in threads for name in k}
+        out.update(n.key for n in self.space.alive() if (n.team or n.key) in sides)
+        return out
+
+    def shade_aim(self, node: Node, lit: set[str] | None | EllipsisType = ...) -> float:
+        """How bright a head is to be. lit: lit(), where many are asked for."""
+        if (lit := self.lit() if lit is ... else lit) is not None:
+            return 1.0 if node.key in lit else FADED if self.hovered is not None else DIMMED
         if self.search_matches is not None:
             if self._is_search_match(node):
                 return 1.0
@@ -2120,14 +2142,12 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.world(p)
         held = self.held_team()
         self.threads = {}
-        for link in self.space.links.values():
-            if link.kind == "cross" and (a := nodes.get(link.a)) is not None and (b := nodes.get(link.b)) is not None:
-                self.thread_of(a, b).links.append(link)
-        for k in list(self.threads):
+        threads, shown = self.lines()
+        for k in sorted(threads):
             self._draw_thread(p, k, now)
-        for link in self.space.links.values():
+        for k, link in self.space.links.items():
             a, b = nodes.get(link.a), nodes.get(link.b)
-            if a is None or b is None or link.kind == "kin":
+            if a is None or b is None or link.kind == "kin" or (link.kind in SAID and k not in shown):
                 continue
             grown = min(self.grow(a, now), self.grow(b, now))
             if self.full:  # growing with the rest of a moving picture; in a still one it is there at once
@@ -2135,10 +2155,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             shade = min(a.shade, b.shade)
             on = (self.hovered is not None and self.hovered in (link.a, link.b)) or (bool(held) and held == a.team == b.team)
             told = (link.a, link.b) in self.talk_lit or (link.a, link.b) in self.talk_open
-            on = on or told
+            on = on or told or link.kind in SAID
             colour = self.colour_of(a if a.key != YOU else b)
-            if link.kind == "cross" and not on and not self._opened(self.pair_of(a, b)):
-                continue  # in the thread between the two teams
             both_closed = a.key != YOU and b.key != YOU and not a.live and not b.live
             seen = min(1.0, self.space.tuning.thickness) * (0.55 if both_closed and not on else 1.0)
             alpha = 255 * grown * (1.0 if on else shade * link.fresh) * seen
@@ -2162,20 +2180,15 @@ class GraphSpace(Flights, Arranged, QWidget):
                               Qt.PenStyle.DashLine if both_closed else Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 p.drawPath(path)
             elif link.kind == "bus":
-                # Member <-> Member: a soft dashed line, gone some minutes after their last word (brightens on hover)
-                base = mixed(colour, "#8d93a8", 0.45)
-                width += 0.45 if on else 0.0
-                alpha *= 1.0 if on else 0.8
-                pen = QPen(tinted((QColor(colour) if on else base).name(), alpha), width)
+                # Member <-> Member: a soft dashed line
+                pen = QPen(tinted(colour, alpha), width + 0.45)
                 pen.setDashPattern([4.5, 4.5])
                 p.setPen(pen)
                 p.drawPath(path)
-            elif link.kind == "cross":  # who talks to whom across, while their teams' thread is open
-                width += 0.5 if on else 0.0
-                p.setPen(QPen(QBrush(self._blend((a.x, a.y), (b.x, b.y), self.colour_of(a), self.colour_of(b), alpha)), width,
-                              Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                p.drawPath(path)
-                colour = tone(self.colour_of(a), self.colour_of(b), 0.5)
+            elif link.kind == "cross":  # who talks to whom across: lighter where it goes along their teams' line
+                apart = self.pair_of(a, b) not in threads
+                self._draw_row(p, path, self.colour_of(a), self.colour_of(b), alpha * (1.0 if apart else 0.8), link.count, apart)
+                continue
             else:
                 pen = QPen(QColor(colour) if on else QColor("#4a4a56"), width + (0.6 if on else 0))
                 pen.setColor(tinted(pen.color().name(), 255 * grown * (shade if not on else 1) * seen * max(0.7, link.fresh)))
@@ -2206,11 +2219,91 @@ class GraphSpace(Flights, Arranged, QWidget):
     def side(self, name: str) -> list[Node]:
         return [n for n in self.space.alive() if (n.team or n.key) == name]
 
-    def _opened(self, k: tuple[str, str]) -> bool:
-        """Whether a thread shows who talks to whom: the pointer on it, or on one of those who do."""
-        thread = self.threads.get(k)
-        return self.thread_over == k or (thread is not None and self.hovered is not None
-                                         and any(self.hovered in (link.a, link.b) for link in thread.links))
+    # --- the lines the pointer brings
+
+    def brought_lines(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+        """What the one the pointer brought the lines of has said to others: the pairs of teams that are one line each, and
+        the links by themselves."""
+        source, nodes = self.brought or self.hovered or "", self.space.nodes
+        node = nodes.get(source)
+        team = source[5:] if source.startswith("team:") else node.team if node is not None and node.lead else ""
+        threads, links = set(), set()
+        for k, link in self.space.links.items() if team or node is not None else ():
+            if link.kind not in SAID or (a := nodes.get(link.a)) is None or (b := nodes.get(link.b)) is None:
+                continue
+            if team and link.kind == "cross" and team in (a.team, b.team):
+                threads.add(self.pair_of(a, b))
+            elif source in k or (team and a.team == b.team == team):
+                links.add(k)
+        return threads, links
+
+    def lines(self) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+        """All of them that are drawn: those, who talks to whom along the one the pointer is on, and the talk that is told
+        beside it or read in the Preview."""
+        threads, links = self.brought_lines()
+        links |= {k for k in (*self.talk_lit, *self.talk_open) if k in self.space.links}
+        if self.thread_over in threads:
+            links |= {(link.a, link.b) for link in self.along(self.thread_over)}
+        return threads, links
+
+    def along(self, k: tuple[str, str]) -> list[Link]:
+        """The links between two teams."""
+        nodes = self.space.nodes
+        return [link for link in self.space.links.values() if link.kind == "cross" and link.a in nodes and link.b in nodes
+                and self.pair_of(nodes[link.a], nodes[link.b]) == k]
+
+    def follow(self, source: str | None, point: QPointF) -> None:
+        """The pointer is over source (a dot's key, 'team:name'), or over nobody: its lines are brought, those there held
+        while it is on its way to one, or let go."""
+        if source is not None:
+            self.letting.stop()
+            if source == self.brought:
+                self.passing.stop()
+            elif self.brought is None or not any(self.brought_lines()):
+                self.bring_lines(source)
+            elif source != self.stands_on or not self.passing.isActive():
+                self.stands_on = source
+                self.passing.start()
+            return
+        self.passing.stop()
+        if self.brought is None:
+            return
+        off = self.off_lines(point)
+        if off <= THREAD_HAS:
+            self.nearest = off
+            self.letting.stop()
+        elif off < self.nearest + DETOUR or not self.letting.isActive():
+            self.nearest = min(self.nearest, off)
+            self.letting.start()
+
+    def bring_lines(self, source: str | None) -> None:
+        was = self.brought_lines()
+        self.passing.stop()
+        self.letting.stop()
+        self.brought, self.nearest = source, math.inf
+        if self.brought_lines() != was:
+            self.redraw()
+
+    def stays_there(self) -> None:
+        self.bring_lines(self.stands_on)
+
+    def lines_go(self) -> None:
+        if self.thread_over is not None:
+            self.thread_over = None
+            self.redraw()
+        self.bring_lines(None)
+
+    def off_lines(self, point: QPointF) -> float:
+        """How far the pointer is from the nearest line it brought, in pixels."""
+        nodes, at = self.space.nodes, QPointF(*self.to_world(point))
+        threads, links = self.brought_lines()
+        ways = [self.thread_between(k).path() for k in threads]
+        ways += [self._link_path(link, nodes[link.a], nodes[link.b]) for link in map(self.space.links.get, links)]
+        return min((near_path(at, [way.pointAtPercent(i / 24) for i in range(25)]) for way in ways), default=math.inf) * self.cam.s
+
+    def thread_between(self, k: tuple[str, str]) -> Thread:
+        link = self.along(k)[0]
+        return self.thread_of(self.space.nodes[link.a], self.space.nodes[link.b])
 
     def thread_of(self, a: Node, b: Node) -> Thread:
         """The line between two teams (or a lone session and one): from edge to edge, on the way between their
@@ -2239,54 +2332,54 @@ class GraphSpace(Flights, Arranged, QWidget):
         return thread
 
     def _draw_thread(self, p: QPainter, k: tuple[str, str], now: float) -> None:
-        """One line for all that two teams say to each other, from the one's colour to the other's, a dot at each end."""
-        thread, nodes = self.threads[k], self.space.nodes
-        ends = [(nodes[link.a], nodes[link.b]) for link in thread.links]
+        """One line for all that two teams say to each other, from the one's colour to the other's."""
+        links, nodes = self.along(k), self.space.nodes
+        ends = [(nodes[link.a], nodes[link.b]) for link in links]
         grown = max(min(self.grow(a, now), self.grow(b, now)) for a, b in ends)
-        if self.full:
-            grown *= max(ease_out(clamp((now - link.born) / APPEAR)) for link in thread.links)
-        shade = min(max((n.shade for n in self.side(name)), default=0.0) for name in k)
-        opened = self._opened(k)
-        alpha = 255 * grown * max(0.2, shade) * (1.0 if opened else max(link.fresh for link in thread.links)) * min(
-            1.0, self.space.tuning.thickness)
         one, two = (self.colour_of(next(n for pair_ in ends for n in pair_ if (n.team or n.key) == name)) for name in k)
-        width = (1.7 + 0.75 * weight_of(sum(link.count for link in thread.links))) * self.space.tuning.thickness
-        path = thread.path()
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QBrush(self._blend(*thread.ends, one, two, alpha)), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        p.drawPath(path)
-        p.setPen(Qt.PenStyle.NoPen)
-        for (x, y), colour in zip(thread.ends, (one, two), strict=True):
-            p.setBrush(tinted(colour, alpha))
-            p.drawEllipse(QPointF(x, y), 3.2 + width * 0.2, 3.2 + width * 0.2)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        last = max(thread.links, key=lambda link: link.at)
-        if last.last in (last.a, last.b) and not opened and grown > 0.25:
-            said = nodes[last.last]
-            self._draw_ticks(p, path, (said.team or said.key) == k[0], tone(tone(one, two, 0.5), "#ffffff", 0.35), alpha,
-                             max(1.1, width * 0.7), 3.8)
+        self._draw_row(p, self.thread_between(k).path(), one, two, 255 * grown * min(1.0, self.space.tuning.thickness),
+                       sum(link.count for link in links))
+
+    def _draw_row(self, p: QPainter, path: QPainterPath, one: str, two: str, alpha: float, count: int, whole: bool = True) -> None:
+        """A line of small squares, whole pixels of the screen, each a little lighter or darker: larger where much was
+        said, smaller where it is not whole. None on a team's name."""
+        names = [box.adjusted(-3.0, -3.0, 3.0, 3.0) for box in self.labels.values()]
+        ratio, dice = p.device().devicePixelRatioF(), random.Random(7)
+        side = max(1, round((SQUARE + (count >= HEAVY) if whole else SQUARE - 1.0) * ratio))
+        step = side / ratio + GAP_BETWEEN
+        ways = path.toSubpathPolygons(QTransform(self.cam.s, 0, 0, self.cam.s, self.width() / 2 - self.cam.x * self.cam.s,
+                                                 self.view_height() / 2 - self.cam.y * self.cam.s))
+        spots, left = [], 0.0
+        for a, b in (two_ for way in ways for two_ in pairwise(way)):
+            long = math.hypot(b.x() - a.x(), b.y() - a.y())
+            while left < long:
+                spots.append((a.x() + (b.x() - a.x()) * left / long, a.y() + (b.y() - a.y()) * left / long))
+                left += step
+            left -= long
+        p.save()
+        p.resetTransform()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        for i, (x, y) in enumerate(spots):
+            lot = dice.random()
+            if any(box.contains(x, y) for box in names):
+                continue
+            colour = tone(tone(one, two, round(clamp((i / max(1, len(spots) - 1) - 0.15) / 0.7), 2)),
+                          "#ffffff" if lot > 0.5 else look.GROUND, round(0.22 * (lot - 0.5) if lot > 0.5 else 0.3 * lot, 2))
+            p.fillRect(QRectF((round(x * ratio) - side // 2) / ratio, (round(y * ratio) - side // 2) / ratio, side / ratio, side / ratio),
+                       tinted(colour, alpha))
+        p.restore()
 
     def thread_at(self, point: QPointF) -> tuple[str, str] | None:
-        """The thread between two teams the pointer is on."""
+        """The line between two teams the pointer is on, of those that are there."""
         best, near = None, THREAD_HAS
-        for k, thread in self.threads.items():
-            if not thread.links:
-                continue
-            path = thread.path()
+        for k in self.brought_lines()[0]:
+            path = self.thread_between(k).path()
             for i in range(25):
                 spot = path.pointAtPercent(i / 24)
                 at = self.to_screen(spot.x(), spot.y())
                 if (off := math.hypot(at.x() - point.x(), at.y() - point.y())) < near:
                     best, near = k, off
         return best
-
-    @staticmethod
-    def _blend(a: tuple[float, float], b: tuple[float, float], one: str, two: str, alpha: float) -> QLinearGradient:
-        """The one's colour going over into the other's along the way."""
-        out = QLinearGradient(QPointF(*a), QPointF(*b))
-        out.setColorAt(0.0, tinted(tone(one, look.GROUND, 0.1), alpha))
-        out.setColorAt(1.0, tinted(tone(two, look.GROUND, 0.1), alpha))
-        return out
 
     def _draw_ticks(self, p: QPainter, path: QPainterPath, onward: bool, colour: str, alpha: float, width: float,
                     arm: float) -> None:
@@ -2663,8 +2756,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             p.drawRect(QRectF(self.frame_from, self.frame_to).normalized())
 
     def draw_talk(self, p: QPainter, key: str, words_at: list[QRectF]) -> list[QRectF]:
-        """At each of a hovered dot's links: how many messages, and how long ago the last, where on the link it
-        covers no word and no dot. Returns where they went."""
+        """At each of a hovered dot's links, and of the lines the pointer brought (key '': only those): how many messages,
+        and how long ago the last, where on it that covers no word and no dot. Returns where they went."""
         nodes, clock = self.space.nodes, self.clock()
         taken = [spot.adjusted(HALO, HALO, -HALO, -HALO) for spot in words_at]
         for n in self.space.alive():
@@ -2673,16 +2766,21 @@ class GraphSpace(Flights, Arranged, QWidget):
         chips: list[QRectF] = []
         p.setFont(ui_px(10, True))
         metrics = QFontMetricsF(p.font())
-        for link in sorted(self.space.links.values(), key=lambda link: -link.count):
-            a, b = nodes.get(link.a), nodes.get(link.b)
-            words = talk_words(link.count, link.at, clock) if key in (link.a, link.b) and link.kind != "kin" else ""
-            if not words or a is None or b is None:
+        threads, links = self.brought_lines()
+        about = [(link.count, link.at, self._link_path(link, nodes[link.a], nodes[link.b]), link.a in (key, self.brought))
+                 for k, link in self.space.links.items() if link.a in nodes and link.b in nodes
+                 and (k in links if link.kind in SAID else key in k and link.kind != "kin")]
+        for k in threads:
+            said = self.along(k)
+            about.append((sum(link.count for link in said), max(link.at for link in said), self.thread_between(k).path(), True))
+        for count, last, path, onward in sorted(about, key=lambda one: -one[0]):
+            words = talk_words(count, last, clock)
+            if not words:
                 continue
-            path = self._link_path(link, a, b)
             wide = metrics.horizontalAdvance(words) + 12.0
             best, least = None, math.inf
             for side, at in ((side, at) for side in (0.0, 1.0, -1.0) for at in CHIP_SPOTS):  # on the link, else beside it
-                share = at if link.a == key else 1.0 - at
+                share = at if onward else 1.0 - at
                 mid, turn = path.pointAtPercent(share), math.radians(path.angleAtPercent(share))
                 spot = self.to_screen(mid.x(), mid.y())
                 box = QRectF(spot.x() - wide / 2 + side * math.sin(turn) * (wide / 2 + 5.0),
@@ -2708,10 +2806,12 @@ class GraphSpace(Flights, Arranged, QWidget):
         """Whose talk the pointer is on: the two of the nearest link in sight, or all those who talk along the line
         between two teams."""
         nodes, at, s = self.space.nodes, QPointF(*self.to_world(point)), self.cam.s
+        shown = self.brought_lines()[1]
         best: Pairs = ()
         near = THREAD_HAS / s
         for k, link in self.space.links.items():
-            if link.kind not in ("lead", "bus", "you") or not link.count or link.fresh <= 0.0:
+            if link.kind not in ("lead", "you", *SAID) or not link.count or (
+                    link.kind in SAID and k not in shown and k not in self.talk_open):
                 continue
             a, b = nodes.get(link.a), nodes.get(link.b)
             if a is None or b is None:
@@ -2720,9 +2820,9 @@ class GraphSpace(Flights, Arranged, QWidget):
             if not path.controlPointRect().adjusted(-near, -near, near, near).contains(at):
                 continue
             if (off := near_path(at, [path.pointAtPercent(i / 16) for i in range(17)])) < near:
-                best, near = (k,), off
-        if not best and self.thread_over is not None and (thread := self.threads.get(self.thread_over)) is not None:
-            best = tuple(sorted((link.a, link.b) for link in thread.links))
+                best, near = (k,) if k in shown or k not in self.talk_open else self.talk_open, off
+        if not best and self.thread_over is not None:
+            best = tuple(sorted((link.a, link.b) for link in self.along(self.thread_over)))
         return best
 
     def just_talked(self, key: str | None) -> Pairs:
@@ -2732,9 +2832,12 @@ class GraphSpace(Flights, Arranged, QWidget):
         return ((last.a, last.b),) if key and last is not None and self.clock() - last.at < JUST_SAID else ()
 
     def hover_talk(self, pairs: Pairs, point: QPointF, on_link: bool = False) -> None:
+        came = on_link != self.on_link  # onto the link itself, or off it: a click there does another thing
         self.pointer, self.on_link = QPointF(point), on_link
         if pairs == self.talk_over:
-            if self.note.isVisible() and QRectF(self.note.geometry()).adjusted(-4, -4, 4, 4).contains(point):
+            if came and self.note.isVisible():
+                self.show_note()
+            elif self.note.isVisible() and QRectF(self.note.geometry()).adjusted(-4, -4, 4, 4).contains(point):
                 self.show_note()  # it is in the pointer's way
             return
         shown, self.talk_over = self.note.isVisible(), pairs
@@ -3011,8 +3114,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.draw_picks(p)
         spots = self.word_spots(now, sorted(self.space.nodes.values(), key=lambda n: (n.key in lit, n.live, n.lead)), lit)
         said = [spot for _, _, spot, _ in spots]
-        if self.hovered and self.dragging is None:
-            said += self.draw_talk(p, self.hovered, said)
+        if (self.hovered or self.brought) and not self.held:
+            said += self.draw_talk(p, self.hovered or "", said)
         had = self.bubbles
         self.place_bubbles(said)
         if self.note.isVisible() and any(key not in had or bubble.box != had[key].box for key, bubble in self.bubbles.items()):
@@ -3398,6 +3501,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self._emit_hover(key)
             self.redraw()
         team = self.team_at(point)
+        self.follow(key if key is not None or team is None else f"team:{team}", point)
         tied = self.link_at(point) if key is None and team is None else None
         thread = self.thread_at(point) if key is None and team is None and tied is None else None
         if thread != self.thread_over:
@@ -3877,6 +3981,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         if not on and self._left_while_pill and self.hovered is not None and self.dragging is None:
             self._left_while_pill = False
             self.hovered = None
+            self.lines_go()
             self._emit_hover(None)
             self.redraw()
 
@@ -3890,9 +3995,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             return
         self._left_while_pill = False
         self.hover_talk((), QPointF())
-        if self.thread_over is not None:
-            self.thread_over = None
-            self.redraw()
+        self.lines_go()
         if self.hovered is not None and self.dragging is None:
             self.hovered = None
             self._emit_hover(None)
