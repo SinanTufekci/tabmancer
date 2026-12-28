@@ -41,10 +41,12 @@ import functools
 import math
 import random
 import time
+import weakref
 import zlib
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
+from functools import partial
 from itertools import pairwise
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
@@ -70,6 +72,7 @@ from ..sessions import Exit, Session
 from ..store import DashSnapshot
 from . import faces, jobgear, look, poses, reacts, signs
 from .faces import mark_of
+from .panelparts import Face as OneFace
 from .pixelheads import Known
 from .rail import NO_TEAMS, Face, TeamsPanel
 from .spaceacts import LINK_STEP, Ground, boxed
@@ -92,6 +95,7 @@ from .spaceformation import (
 )
 from .spacemessages import (
     EVERYONE,
+    JUST_SAID,
     Messages,
     Unread,
     Wire,
@@ -103,6 +107,7 @@ from .spacemessages import (
     said_in,
     waiting_letters,
 )
+from .spacetalk import Pairs, Said, TalkNote, TalkOf, Who, between, near_path, note_spot
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
 from .teamgraph import (
@@ -176,6 +181,8 @@ FRESH_LEAST, FRESH_UNKNOWN = 0.42, 0.75
 TALK_WHOLE, TALK_GONE, TALK_STEPS = 120.0, 600.0, 12
 # The ways a link that would run through dots may take round them: how far it bows, of its length (0: straight).
 TITLE_HALF = 90.0  # half a team's title ('shop · 1 needs you · 2 working'), for the links to keep clear of
+ALONG, BESIDE = 24.0, 24.0  # pixels: of a link, how far a note over it stays from its line
+NOTE_AFTER_MS = 140
 THREAD_HAS = 7.0  # pixels: the pointer this near a thread between two teams opens it
 BOWS = (0.0, 0.1, -0.1, 0.2, -0.2, 0.34, -0.34, 0.5, -0.5, 0.75, -0.75)
 WAKE = 0.35  # alpha a change wakes it to; a drag holds it here
@@ -641,6 +648,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     message_asked = Signal()  # Ctrl+Enter: words to those picked together
     answer_asked = Signal(str, str)  # a click on a question's bubble: its dot's team and session, to answer it
     link_menu_asked = Signal(str, str, QPoint)  # a right-click on a link tied by hand: its two sessions, where
+    talk_picked = Signal(object)  # a click on a link: whose talk (pairs of dots' keys)
     viewport_changed = Signal()  # camera or node layout updated (for smart auto MinimapHud)
 
     def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
@@ -700,6 +708,18 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
         self.threads: dict[tuple[str, str], Thread] = {}  # what is said between two teams, as one line (thread_of)
         self.thread_over: tuple[str, str] | None = None  # the one the pointer is on: opened into who talks to whom
+        self.talk_of: TalkOf | None = None  # what pairs of dots said to each other (the window's reading)
+        self.talk_over: Pairs = ()  # whose link the pointer is on, or that of the head under it that has just talked
+        self.talk_open: Pairs = ()  # whose talk the Preview shows: their links stay lit
+        self.talk_lit: Pairs = ()  # the first of them once its note is there: its links brighter
+        self.guests: Callable[[], Callable[[], Collection[QRect]] | None] = lambda: None  # set_guests
+        self.on_link = False  # the pointer is on the link itself: a click opens the talk
+        self.pointer = QPointF()
+        self.note = TalkNote(self)
+        self.noting = QTimer(self)  # the pointer only passing over a link brings no note
+        self.noting.setSingleShot(True)
+        self.noting.setInterval(NOTE_AFTER_MS)
+        self.noting.timeout.connect(self.show_note)
         self.corner = QRectF()  # where the minimap stands, on the screen (set_corner): no team's name goes under it
         self.name_at: dict[str, tuple[float, bool, float]] = {}  # where a name stands (name_over), kept while it is clear
         self.frame_from: QPointF | None = None  # Shift and a drag over the ground: the frame's first corner
@@ -2114,6 +2134,8 @@ class GraphSpace(Flights, Arranged, QWidget):
                 grown *= ease_out(clamp((now - link.born) / APPEAR))
             shade = min(a.shade, b.shade)
             on = (self.hovered is not None and self.hovered in (link.a, link.b)) or (bool(held) and held == a.team == b.team)
+            told = (link.a, link.b) in self.talk_lit or (link.a, link.b) in self.talk_open
+            on = on or told
             colour = self.colour_of(a if a.key != YOU else b)
             if link.kind == "cross" and not on and not self._opened(self.pair_of(a, b)):
                 continue  # in the thread between the two teams
@@ -2123,7 +2145,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             if alpha < 2 and link.kind != "rel":
                 continue
             path = self._link_path(link, a, b)
-            width = self.width_of(link)
+            width = self.width_of(link) + (0.7 if told else 0.0)
             p.setBrush(Qt.BrushStyle.NoBrush)
             if link.kind == "rel":  # tied by hand: grey dashes
                 colour = "#c8d0de" if on else "#768094"
@@ -2680,6 +2702,124 @@ class GraphSpace(Flights, Arranged, QWidget):
                 p.drawText(best, Qt.AlignmentFlag.AlignCenter, words)
         return chips
 
+    # --- what two said to each other ---------------------------------------------------------------------
+
+    def talk_at(self, point: QPointF) -> Pairs:
+        """Whose talk the pointer is on: the two of the nearest link in sight, or all those who talk along the line
+        between two teams."""
+        nodes, at, s = self.space.nodes, QPointF(*self.to_world(point)), self.cam.s
+        best: Pairs = ()
+        near = THREAD_HAS / s
+        for k, link in self.space.links.items():
+            if link.kind not in ("lead", "bus", "you") or not link.count or link.fresh <= 0.0:
+                continue
+            a, b = nodes.get(link.a), nodes.get(link.b)
+            if a is None or b is None:
+                continue
+            path = self._link_path(link, a, b)
+            if not path.controlPointRect().adjusted(-near, -near, near, near).contains(at):
+                continue
+            if (off := near_path(at, [path.pointAtPercent(i / 16) for i in range(17)])) < near:
+                best, near = (k,), off
+        if not best and self.thread_over is not None and (thread := self.threads.get(self.thread_over)) is not None:
+            best = tuple(sorted((link.a, link.b) for link in thread.links))
+        return best
+
+    def just_talked(self, key: str | None) -> Pairs:
+        """The link of the last message to or from a head, while that is new."""
+        links = [link for link in self.space.links.values() if key in (link.a, link.b) and link.kind in ("lead", "bus", "you", "cross")]
+        last = max(links, key=lambda link: link.at, default=None)
+        return ((last.a, last.b),) if key and last is not None and self.clock() - last.at < JUST_SAID else ()
+
+    def hover_talk(self, pairs: Pairs, point: QPointF, on_link: bool = False) -> None:
+        self.pointer, self.on_link = QPointF(point), on_link
+        if pairs == self.talk_over:
+            if self.note.isVisible() and QRectF(self.note.geometry()).adjusted(-4, -4, 4, 4).contains(point):
+                self.show_note()  # it is in the pointer's way
+            return
+        shown, self.talk_over = self.note.isVisible(), pairs
+        if not pairs:
+            self.hush_note()
+        elif shown:
+            self.show_note()
+        else:
+            self.noting.start()
+
+    def set_guests(self, ask: Callable[[], Collection[QRect]]) -> None:
+        """Who asks a method of its window where others (Bit) stand over the space, on the screen: not held by it."""
+        self.guests = weakref.WeakMethod(ask)
+
+    def guests_now(self) -> Collection[QRect]:
+        ask = self.guests()
+        return ask() if ask is not None else ()
+
+    def set_talk(self, talk_of: TalkOf) -> None:
+        """What was said, as a new reading has it: a note that is up says the newest."""
+        self.talk_of = talk_of
+        if self.note.isVisible():
+            self.show_note()
+
+    def hush_note(self) -> None:
+        self.noting.stop()
+        self.note.hide()
+        self.light_talk(())
+
+    def light_talk(self, pairs: Pairs) -> None:
+        if pairs != self.talk_lit:
+            self.talk_lit = pairs
+            self.redraw()
+
+    def show_talk_open(self, pairs: Pairs) -> None:
+        """Whose talk the Preview shows now ((): none)."""
+        if pairs != self.talk_open:
+            self.talk_open = pairs
+            self.redraw()
+
+    def who_of(self, key: str, other: str) -> Who:
+        """An end of a talk by its name, with its team where the other is not of it."""
+        n = self.space.nodes.get(key)
+        if key == YOU or n is None:
+            return Who("you" if key == YOU else key.split("/")[-1], look.TEXT)
+        face = OneFace(n.name, n.cli, n.state, n.live, n.lead, self.colour_of(n), key=n.key if n.team else n.session)
+        return Who(n.name, self.colour_of(n), n.team if n.team and other != YOU and other.split("/")[0] != n.team else "", face)
+
+    def ends_of(self, one: Said) -> tuple[Who, Who]:
+        return self.who_of(one.by, one.to), Who("everyone", look.TEXT) if one.all else self.who_of(one.to, one.by)
+
+    def show_note(self) -> None:
+        """The last thing said on that link, beside the pointer (for a head, beside its link), clear of heads and words."""
+        said = self.talk_of(self.talk_over) if self.talk_of is not None and self.talk_over else []
+        if not said or self.held or self.panning is not None or not self.isVisible():
+            self.hush_note()
+            return
+        self.light_talk(self.talk_over)
+        size = self.note.tell(said[0], self.ends_of(said[0]), len(said), datetime.fromtimestamp(self.clock()), click=self.on_link)
+        at, s = self.pointer, self.cam.s
+        two = {key for ends in self.talk_over for key in ends}
+        lit = self.neighbours(self.hovered) if self.hovered else set()  # the rest is dim: rather over that
+        taken = [(spot, 0.6) for spot in (*self.said_at, *self.labels.values())] + [(bubble.box, 1.0) for bubble in self.bubbles.values()]
+        taken += [(QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())), 8.0) for box in self.guests_now()]
+        for n in self.space.alive():
+            spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * s
+            taken.append((QRectF(spot.x() - r, spot.y() - r, 2 * r, 2 * r), 4.0 if n.key in two else 3.0 if n.key in lit else 0.5 if lit or not n.live else 1.0))
+        link = self.space.links.get(self.talk_over[0])
+        path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b]) if link is not None else None
+        if path is not None:  # a message's squares run beside it: they stay in sight
+            many = max(1, math.ceil(path.length() * s / ALONG))
+            for i in range(many + 1):
+                spot = path.pointAtPercent(i / many)
+                spot = self.to_screen(spot.x(), spot.y())
+                taken.append((QRectF(spot.x() - BESIDE, spot.y() - BESIDE, 2 * BESIDE, 2 * BESIDE), 1.5))
+        if path is not None and not self.on_link:
+            mid = path.pointAtPercent(0.5)
+            at = self.to_screen(mid.x(), mid.y())
+            if (n := self.space.nodes.get(self.hovered or "")) is not None:  # its acts stand over it
+                spot = self.to_screen(n.x, n.y)
+                taken.append((QRectF(spot.x() - 130, spot.y() - n.radius * s - 60, 260, 60), 2.0))
+        self.note.setGeometry(note_spot(at, size, self.open_sky(), taken).toAlignedRect())
+        self.note.show()
+        self.note.raise_()
+
     # --- the questions put to you ------------------------------------------------------------------------
 
     def set_permits(self, permits: Mapping[str, str]) -> None:
@@ -3162,6 +3302,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.hold([n.key for n in self.side(team)], point)
             self._emit_hover(None)
         elif key is not None and event.button() == Qt.MouseButton.LeftButton:
+            self.hush_note()
             self.dragging = key
             self._emit_hover(None)
             n = self.space.nodes[key]
@@ -3239,6 +3380,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             dx, dy = point.x() - self.panning.x(), point.y() - self.panning.y()
             self.panning = point
             self.fitting = False
+            self.hush_note()
             for c in (self.cam, self.aim):
                 c.x -= dx / self.cam.s
                 c.y -= dy / self.cam.s
@@ -3258,7 +3400,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         if thread != self.thread_over:
             self.thread_over = thread
             self.redraw()
-        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied
+        on_link = self.talk_at(point) if key is None and team is None and tied is None else ()
+        self.hover_talk(on_link or self.just_talked(key), point, bool(on_link))
+        self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied or on_link
                        else Qt.CursorShape.ArrowCursor)
         tip = (LINK_TIP if tied else "") if asker is None else look.tip(
             f"It wants your OK for:\n{clip(self.words_of(asker), 300)}\nClick to read it, and to allow or refuse it" if self.wants_ok(asker)
@@ -3321,6 +3465,11 @@ class GraphSpace(Flights, Arranged, QWidget):
             if not self.lively():
                 self.settle()
             self.cache = None
+        elif click and event.button() == Qt.MouseButton.LeftButton and self.on_link and self.talk_over:
+            self.chosen, self.left = None, ""
+            self.pick_together([])
+            self.hush_note()
+            self.talk_picked.emit(self.talk_over)
         elif click and event.button() == Qt.MouseButton.LeftButton and self.node_at(point) is None:
             if self.focused is not None or self.spotlight is not None:  # the ground: back to them all
                 self.spotlight = None
@@ -3737,6 +3886,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self._left_while_pill = True
             return
         self._left_while_pill = False
+        self.hover_talk((), QPointF())
         if self.thread_over is not None:
             self.thread_over = None
             self.redraw()
@@ -3746,6 +3896,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.redraw()
 
     def wheelEvent(self, event) -> None:
+        self.hush_note()
         point = event.position()
         wx, wy = self.to_world(point)
         s = max(0.2, min(4.0, self.aim.s * 1.0015 ** event.angleDelta().y()))
@@ -4100,6 +4251,7 @@ class TeamsSpace(QWidget):
         self.space.set_permits(self.permits())
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
+        self.space.set_talk(partial(between, snap, members))
         unread = waiting_letters(snap, members)
         self.space.set_mail({key: len(letters) for key, letters in unread.items()})
         self.space.scenes.know(self.known(snap, members, unread))
