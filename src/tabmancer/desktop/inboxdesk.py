@@ -114,7 +114,7 @@ class InboxDesk(QObject):
             face = Face(who.member or note.who, session.cli if session is not None else note.cli, live=False,
                         key=f"{who.team}/{who.member}" if who.member else note.session_id)
         name = who.member or (session.project or clip(session.title, 22) if session is not None else clip(note.who, 22))
-        return Slip(note, face, name or "A session", self.why_not(who),
+        return Slip(note, face, name or "A session", self.why_not(who), session.account if session is not None else "",
                     "" if session is None else "Its tab" if session.exit is Exit.RUNNING else "Open it")
 
     def why_not(self, who: Whose) -> str:

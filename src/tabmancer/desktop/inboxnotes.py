@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QFrame,
@@ -29,7 +29,9 @@ from . import look
 from .panelparts import Act, Face, Painted, draw_face, lines_of, write
 
 SAYS = {NEEDS: "needs something", inbox.TELLS: "tells you"}
+SAYS_SHORT = {NEEDS: "needs", inbox.TELLS: "tells"}  # where the panel is too narrow for that
 INK = {NEEDS: look.RED, inbox.TELLS: look.BLUE}
+DEALT_WITH = "Dealt with meanwhile, in its tab or in another window."
 NAME, WORDS, SMALL = 9.4, 9.0, 8.5  # points
 FACE, SQUARE = 13.0, 7  # a face's half, pixels; the square of one you have not read
 INDENT = 42  # where a note's words begin, right of its face
@@ -43,6 +45,7 @@ class Slip:
     face: Face
     who: str
     why_not: str = ""  # why it cannot be answered from here
+    account: str = ""  # which of your accounts its session is under, where there are several
     tab: str = "Its tab"  # the button that goes to its session; "": there is none any more
 
 
@@ -71,10 +74,10 @@ def ago(at: float, now: float) -> str:
 
 
 def where_from(slip: Slip, now: float) -> str:
-    """Under an opened note: its team, how it came, when; how many came before it in the same hour."""
+    """Under an opened note: its team, its account, how it came, when; how many came before it in the same hour."""
     note, when = slip.note, ago(slip.note.at, now)
     came = "left while it works" if note.left else "read from its last reply"
-    return " · ".join(part for part in (note.team, came, "just now" if when == "now" else f"{when} ago",
+    return " · ".join(part for part in (note.team, slip.account, came, "just now" if when == "now" else f"{when} ago",
                                         f"and {note.more} more this hour" if note.more else "") if part)
 
 
@@ -158,7 +161,7 @@ class NoteRow(Painted):
         super().__init__()
         self.slip: Slip | None = None
         self.low, self.when, self.over = False, "", False
-        self.lines: tuple[str, int, list[str]] = ("", 0, [])  # of these words, at this width: asked for over and over
+        self.lines: tuple[str, dict[int, list[str]]] = "", {}  # of these words, by width: asked for over and over
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
@@ -175,9 +178,12 @@ class NoteRow(Painted):
 
     def lines_at(self, width: int) -> list[str]:
         words = self.slip.note.words
-        if self.lines[:2] != (words, width):
-            self.lines = words, width, lines_of(words, look.ui_font(WORDS), width - INDENT - 8, self.LINES)[0]
-        return self.lines[2]
+        if self.lines[0] != words or len(self.lines[1]) > 12:  # a window being drawn wider goes through many
+            self.lines = words, {}
+        known = self.lines[1]
+        if width not in known:
+            known[width] = lines_of(words, look.ui_font(WORDS), width - INDENT - 8, self.LINES)[0]
+        return known[width]
 
     def tip_at(self, at: QPointF) -> str:
         return self.slip.note.words if self.slip is not None else ""
@@ -206,9 +212,12 @@ class NoteRow(Painted):
             return
         draw_face(p, self.slip.face, QPointF(20, 21), FACE, ring=False, badge=False)
         says = look.ui_font(SMALL)
-        kind = QFontMetricsF(says).horizontalAdvance(SAYS[note.kind])
+        said, metrics = SAYS[note.kind], QFontMetricsF(says)
+        if QFontMetricsF(look.ui_font(NAME, True)).horizontalAdvance(self.slip.who) + 7 + metrics.horizontalAdvance(said) > room - INDENT:
+            said = SAYS_SHORT[note.kind]
+        kind = metrics.horizontalAdvance(said)
         x = write(p, self.slip.who, look.ui_font(NAME, True), name_ink, INDENT, self.TOP, max(60.0, room - INDENT - kind - 7))
-        write(p, SAYS[note.kind], says, look.MUTED if note.read else INK[note.kind], x + 7, self.TOP + 1, room - x - 7)
+        write(p, said, says, look.MUTED if note.read else INK[note.kind], x + 7, self.TOP + 1, room - x - 7)
         font = look.ui_font(WORDS)
         for k, words in enumerate(self.lines_at(width)):
             write(p, words, font, ink, INDENT, self.TOP + 18 + k * QFontMetricsF(font).lineSpacing(), width - INDENT - 8)
@@ -299,6 +308,7 @@ class AnswerBox(QFrame):
 
     sent = Signal(str)
     written = Signal(str)
+    left = Signal()  # the keys have gone elsewhere in the window
 
     def __init__(self, accent: str) -> None:
         super().__init__()
@@ -310,12 +320,12 @@ class AnswerBox(QFrame):
         row.setSpacing(5)
         self.line = QLineEdit()
         self.line.setFont(look.ui_font(WORDS))
-        self.line.setStyleSheet(f"QLineEdit {{ background: transparent; color: {look.TEXT}; border: none; padding: 2px; }}")
+        self._ink(look.TEXT)
         self.button = QPushButton("Send")
         self.button.setFont(look.ui_font(8.6))
         self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.accent, self.lit, self.going = accent, None, False
+        self.accent, self.lit, self.going, self.off = accent, None, False, False
         row.addWidget(self.line, 1)
         row.addWidget(self.button)
         self.line.textChanged.connect(self._typed)
@@ -330,7 +340,7 @@ class AnswerBox(QFrame):
 
     def _light(self) -> None:
         """Send is lit once there are words."""
-        lit = bool(self.line.text().strip()) and not self.going
+        lit = bool(self.line.text().strip()) and not (self.going or self.off)
         if lit != self.lit:
             self.lit = lit
             quiet = "" if lit else f"QPushButton {{ color: {look.MUTED}; }}"
@@ -340,13 +350,27 @@ class AnswerBox(QFrame):
         """Its words are on their way: not a second time."""
         self.going = going
         self.line.setReadOnly(going)
-        self.button.setEnabled(not going)
+        self.button.setEnabled(not (going or self.off))
         self.button.setText("Sending…" if going else "Send")
         self._light()
 
+    def _ink(self, colour: str) -> None:
+        self.line.setStyleSheet(f"QLineEdit {{ background: transparent; color: {colour}; border: none; padding: 2px; }}")
+
+    def set_off(self, off: bool) -> None:
+        """It cannot go out just now: the words stay there and can be written on, and nothing sends them."""
+        if off != self.off:
+            self.off = off
+            self._ink(look.MUTED if off else look.TEXT)
+            self.set_going(self.going)
+
+    def has_keys(self) -> bool:
+        """Whether what is typed goes here, once the window is in front."""
+        return self.window().focusWidget() is self.line
+
     def send(self) -> None:
         words = self.line.text().strip()
-        if words and not self.going:
+        if words and not (self.going or self.off) and self.isVisible():
             self.set_going(True)
             self.sent.emit(words)
 
@@ -354,6 +378,9 @@ class AnswerBox(QFrame):
         if watched is self.line and event.type() == QEvent.Type.ShortcutOverride and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             event.accept()  # Enter is this line's, not the window's that opens the picked session
             return True
+        if watched is self.line and event.type() == QEvent.Type.FocusOut and event.reason() not in (
+                Qt.FocusReason.ActiveWindowFocusReason, Qt.FocusReason.PopupFocusReason):
+            self.left.emit()
         return super().eventFilter(watched, event)
 
 
@@ -401,6 +428,7 @@ class NoteOpen(QWidget):
     away_wanted = Signal(str)
     back_wanted = Signal(str)
     written = Signal(str, str)
+    freed = Signal()  # the line that had the keys goes: they are the window's again
 
     def __init__(self, accent: str, *, faced: bool = True) -> None:
         """faced: with its face at the left (a list); else its face stands beside it already."""
@@ -446,9 +474,16 @@ class NoteOpen(QWidget):
         self.head.set(slip, now)
         self.said.say(note.words)
         self.source.say(where_from(slip, now))
-        answers = not note.away and not slip.why_not
         self.why.say("" if note.away else slip.why_not)
-        self.box.setVisible(answers)
+        if another:
+            self.box.set_going(False)
+            self.box.line.setText(draft)
+        begun = bool(self.box.line.text().strip()) or not another and self.writing()
+        self.box.set_off(bool(slip.why_not))
+        stays = not note.away and (not slip.why_not or begun)  # what you have begun to write does not go from under your hands
+        if not stays:
+            self.let_go()
+        self.box.setVisible(stays)
         self.box.line.setPlaceholderText(f"Answer {slip.who}…")
         self.box.line.setAccessibleName(f"Answer {slip.who}")
         self.tab.setVisible(bool(slip.tab))
@@ -458,10 +493,18 @@ class NoteOpen(QWidget):
             self.tab.updateGeometry()
         self.away.setVisible(not note.away)
         self.back.setVisible(note.away)
-        if another:
-            self.box.set_going(False)
-            self.box.line.setText(draft)
         self.update()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if not event.spontaneous():  # else the whole window is only put away for a while
+            self.let_go()
+
+    def let_go(self) -> None:
+        """Before its line hides: Qt would leave the keys in it, or give them to the next one."""
+        if self.box.has_keys():
+            self.box.line.clearFocus()
+            self.freed.emit()
 
     def set_most(self, most: int) -> None:
         """How high its words may be before they scroll."""
@@ -470,7 +513,7 @@ class NoteOpen(QWidget):
             self.said.fit()
 
     def writing(self) -> bool:
-        return self.box.isVisibleTo(self) and self.box.line.hasFocus()
+        return self.box.isVisibleTo(self) and self.box.has_keys()
 
     def paintEvent(self, event) -> None:
         if not self.faced or self.slip is None:
@@ -519,6 +562,7 @@ class Notes(QWidget):
     back_wanted = Signal(str)
     resized = Signal()  # it is as high as another number of pixels now
     waits = Signal(int)  # so many came in that are not shown yet
+    freed = Signal()  # the keys were in its line and are nowhere now
 
     def __init__(self, accent: str, *, now: Callable[[], float] = time.time) -> None:
         super().__init__()
@@ -530,6 +574,7 @@ class Notes(QWidget):
         self.drafts: dict[str, str] = {}
         self.going: set[str] = set()  # answers on their way
         self.pointed = False
+        self.lost = False  # the one written to is no longer among them
         self.col = QVBoxLayout(self)
         self.col.setContentsMargins(0, 0, 0, 0)
         self.col.setSpacing(1)
@@ -547,7 +592,9 @@ class Notes(QWidget):
         self.whole.answered.connect(self._answer)
         self.whole.written.connect(self._keep_draft)
         self.whole.tab_wanted.connect(self.tab_wanted)
-        self.whole.away_wanted.connect(self.away_wanted)
+        self.whole.away_wanted.connect(self._away)
+        self.whole.freed.connect(self.freed)
+        self.whole.box.left.connect(self._left)
         self.whole.back_wanted.connect(self.back_wanted)
 
     @property
@@ -555,9 +602,27 @@ class Notes(QWidget):
         return self.pointed or self.whole.writing()
 
     def set(self, slips: list[Slip]) -> None:
-        """The notes there are now, newest first."""
-        self.slips = list(slips)
+        """The notes there are now, newest first. One you are writing to stays till you leave it, whoever dealt with it."""
+        self.slips, self.lost = list(slips), False
+        open_one = self.whole.slip
+        if (self.open_id and open_one is not None and self.open_id not in {slip.note.id for slip in slips}
+                and self.whole.writing() and self.whole.box.line.text().strip()):
+            self.lost = True
+            at = sum(slip.note.at > open_one.note.at for slip in slips)
+            self.slips.insert(at, replace(open_one, why_not=DEALT_WITH))
         self.show_them()
+
+    def _left(self) -> None:
+        if self.lost:
+            self.lost = False
+            gone = self.whole.slip.note.id
+            self.slips = [slip for slip in self.slips if slip.note.id != gone]
+            QTimer.singleShot(0, self, self.show_them)
+
+    def _away(self, one: str) -> None:
+        self.whole.let_go()
+        if one in {slip.note.id for slip in self.slips}:  # else it had gone already, and only its words stood there
+            self.away_wanted.emit(one)
 
     def set_low(self, low: bool) -> None:
         if low != self.low:
@@ -573,8 +638,6 @@ class Notes(QWidget):
             self.col.removeWidget(row)
             row.hide()
             row.deleteLater()
-        for lost in self.drafts.keys() - by_id.keys():
-            del self.drafts[lost]
         if self.open_id not in shown:
             self.open_id = ""
         stand: list[QWidget] = []
@@ -593,6 +656,8 @@ class Notes(QWidget):
         self._stand(stand)
         for one in shown:
             self.rows[one].setVisible(one != self.open_id)  # said now: a new child counts as hidden till the next turn of the loop
+        if not self.open_id:
+            self.whole.let_go()
         self.whole.setVisible(bool(self.open_id))
         self.none.setVisible(not shown)
         self.col.setEnabled(True)
@@ -610,7 +675,9 @@ class Notes(QWidget):
                 self.col.insertWidget(at, part)
 
     def open(self, one: str) -> None:
-        """This one whole; it again: folded."""
+        """This one whole; it again: folded. What was being written to another is left."""
+        self.whole.let_go()
+        self._left()
         self.open_id = "" if one == self.open_id else one
         self.show_them()
         if self.open_id:

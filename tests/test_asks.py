@@ -30,6 +30,21 @@ from tabmancer import asks
     ("Yedeği aldınız mı? Almadıysanız bekleyelim.", "Yedeği aldınız mı?"),
     ("Lütfen anahtarı gönder.", "Lütfen anahtarı gönder."),
     ("Şunu söyler misin: yenisi daha iyi mi? Evet dersen alırız.", "Şunu söyler misin: yenisi daha iyi mi?"),
+    ("It works.\n\n**Open**\n- I don't have the address of your weather service. You need to set WEATHER_URL before you run it.",
+     "I don't have the address of your weather service.\nYou need to set WEATHER_URL before you run it."),
+    ("The page is up. The Stripe key is still missing.", "The Stripe key is still missing."),
+    ("I still don't have access to the shop's account.", "I still don't have access to the shop's account."),
+    (("**Açık kalanlar**\n- Servisin gerçek adresi ve ofisin şehri bende yok. Çalıştırmadan önce `CITY` değerini ayarlamanız gerekiyor.\n"
+     "- Kod JSON bekliyor.\n\n**Önerilen adım:** Testi bir kez daha çalıştırın."),
+     "Servisin gerçek adresi ve ofisin şehri bende yok.\nÇalıştırmadan önce CITY değerini ayarlamanız gerekiyor."),
+    ("Oturum kapanmış; imza için girişiniz gerekiyor.", "Oturum kapanmış; imza için girişiniz gerekiyor."),
+    ("Silmek için iznin gerekiyor.", "Silmek için iznin gerekiyor."), ("Yayın için imzanız lazım.", "Yayın için imzanız lazım."),
+    ("The release needs your signature.", "The release needs your signature."), ("Your sign-in is needed for the upload.", "Your sign-in is needed for the upload."),
+    ("The push needs your permission.", "The push needs your permission."),
+    ("The device shows a code. Tell me when it is there.", "Tell me when it is there."),
+    ("Two things are still open on your side: the logo and the name.", "Two things are still open on your side: the logo and the name."),
+    ("Pick one: A keeps the old addresses, B redirects them.", "Pick one: A keeps the old addresses, B redirects them."),
+    ("You'll need to accept the licence in the browser before the download works.", "You'll need to accept the licence in the browser before the download works."),
     ("Beş sorunun cevabını bekliyorum.", "Beş sorunun cevabını bekliyorum."),
     ("Geçen sefer sormuştum: kabloyu taktın mı?", "Geçen sefer sormuştum: kabloyu taktın mı?"),
 ])
@@ -49,6 +64,14 @@ def test_what_waits_for_you(reply, words):
     "> Shall I open a pull request?\n\nThat is what it said, and I did.",
     "| Question | Answer |\n|---|---|\n| Shall I? | yes |",
     "## What should we do?\nNothing, it is mended.",
+    "You need to call close() before you use it again.", "If you want to run it offline, you need to set CACHE.",
+    "Each time you need to add the row by hand.", "The parser says the key is missing a colon.", "I don't have an opinion on the name.",
+    "The key is missing from the old file, so I read the new one.", "To do that you need to set the flag; I left it off.",
+    "Her açılışta saati düzeltmen gerekiyor.", "Onlara göndereceksen önce paylaşıma açman gerekiyor.",
+    "Virgül eksik kalırsa geri dönmen gerekiyor.", "Eskiden elle yüklemeniz gerekiyordu.", "Yükleme yetkisi bende yok, kural böyle.",
+    "Your approval is not needed.", "Your password is no longer required.", "İzniniz gerekmiyor.", "Girişiniz gerekiyordu, artık açık.",
+    "Tell me if you want more of it.", "You need to pass --force if the folder is not empty.", "You need to install Node 20 or newer to run it.",
+    "The logs tell me when it stopped.", "It picks one at random.",
     "I need one more look at the tests before I'm done.",
     "You don't need to do anything.", "No need for your approval, it is a small one.", "If you want, I can add a test.",
     "Lead'in yanıtını bekliyorum.", "Bu teknik bir karar, sizin onayınızı gerektirmiyor.", "Onayına gerek yok, küçük bir iş.",
@@ -73,6 +96,21 @@ def test_a_note_left_on_purpose():
 ])
 def test_words_about_notes_are_none(reply):
     assert asks.left(reply) == []
+
+
+def test_a_reply_without_its_notes():
+    reply = "The cart is in.\n\n[inbox needs] The key is missing. Put it into\nthe settings.\n\nNow the form.\n- [inbox tells] The log is 4 GB.\n- the page"
+    assert asks.rest(reply) == "The cart is in.\n\nNow the form.\n- the page"
+    assert asks.rest("[inbox needs] Which colour?") == ""
+    for whole in ("No note.\n\n\n\nAt all.", "`[inbox needs] Which colour?` is how\n\n\nit is written."):
+        assert asks.rest(whole) == whole
+
+
+def test_two_notes_of_one_matter():
+    assert asks.same_matter("Ofisin şehri hangisi, hava servisinin adresi ne?", "Hava servisinin gerçek adresi ve ofisin şehri bende yok.")
+    assert asks.same_matter("Which city is the office in? Until I know, it is a setting.", "I don't have the city of your office.")
+    assert not asks.same_matter("Which colour should the cart have?", "Shall I open a pull request for the cart?")
+    assert not asks.same_matter("Bunun için hangisini istersin?", "Yayın için hangi günü istersin?")
 
 
 def test_what_a_session_is_told_can_stand_on_a_command_line():

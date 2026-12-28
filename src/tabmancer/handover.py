@@ -69,11 +69,21 @@ def opening(session: Session, *, target_cli: str = "") -> str:
         reason = ("which stopped at a usage limit" if session.status is Status.LIMIT
                   else f"handed over from {clis.label(session.cli)}")
         return (f"You are taking over from an earlier {clis.label(session.cli)} session in this folder "
-                f"({session.last_active:%d %b %H:%M}, “{_shorten(session.title, 60)}”), {reason}. "
+                f"({session.last_active:%d %b %H:%M}, “{_shorten(session.title, 60)}”, session {session.session_id}), {reason}. "
                 "Its handover follows. Read it, check the current state of the files, then carry on.")
     return (f"You are taking over from an earlier session in this folder ({session.last_active:%d %b %H:%M}, "
-            f"“{_shorten(session.title, 60)}”), which had grown too long. Its handover follows. Read it, check "
+            f"“{_shorten(session.title, 60)}”, session {session.session_id}), which had grown too long. Its handover follows. Read it, check "
             "the current state of the files, then carry on.")
+
+
+TOOK_OVER = re.compile(r"You are taking over from an earlier .{0,160}?”, session ([\w:.-]+)\)")
+
+
+def before(session: Session) -> str:
+    """The id of the session this one took over from, as its first message says it (opening); "" when from none, or
+    from before that was said."""
+    found = TOOK_OVER.search(session.first_prompt)
+    return found[1] if found else ""
 
 
 def from_transcript(session: Session) -> str:
@@ -472,8 +482,10 @@ def next_team(team: teams.Team, lineup: str, cap: str = "", quiet_workers: bool 
                             "by itself.")
     members = [m for m in teams.parse_members(lineup) if m.name != lead.name]
     quiet = team.quiet_workers if quiet_workers is None else quiet_workers
-    return teams.new_team(team.name, team.cwd, team.goal, [lead, *members], team.decide, team.background,
-                          worktrees=team.worktrees, cap=cap or team.cap, quiet_workers=quiet)
+    fresh = teams.new_team(team.name, team.cwd, team.goal, [lead, *members], team.decide, team.background,
+                           worktrees=team.worktrees, cap=cap or team.cap, quiet_workers=quiet)
+    fresh.first = team.first or team.created
+    return fresh
 
 
 def team_opening(team: teams.Team, lead: Session) -> str:

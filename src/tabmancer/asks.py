@@ -88,14 +88,16 @@ WHY = re.compile(r"^(?:\W|and |so |but |peki |ama )*(?:why|how come|what (?:happ
 NEEDED = re.compile(  # no question, and yet it waits for you
     r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run(?! before| after| first)|test|publish|push|deploy|move)|before (?:i(?!'m| am)|we|going)|from you|so (?:that )?i can)\b"
     r"|\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|from you)\b"
-    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|reply|word)\b(?= (?:on|to|for|before|about|first|and|here)\b|\W*$|[.,;:!)])"
+    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|signature|permission|reply|word)\b(?= (?:on|to|for|before|about|first|and|here)\b|\W*$|[.,;:!)])"
     r"|\bi(?:'ll| will| can)\b.*\b(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b"
     r"|^(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b.*\bi(?:'ll| will| can(?! see))\b"
     r"|\byou(?:'ll| will)? need to\b.*\b(?:then|so) i can\b|\bplease run\b.*\b(?:tell|send|paste|show|share)\b|\bsay the word\b"
+    r"|^(?:(?:then|and|so) )?tell me (?:when|if)\b|\b(?:open|left|waiting) (?:on|at) your (?:side|end)\b|^your (?:turn|call)\b|^(?:pick|choose) (?:one|which)\b"
     r"|\bplease (?:confirm|choose|pick|decide|approve|send|provide|paste|share|reply|answer|sign in|log in|tell me|let me know (?:which|whether|if you (?:want|prefer|agree)|how you|what you))\b"
     r"|^(?:tell me|let me know) (?:which|whether|if i should|how you|what you (?:want|prefer|decide))\b"
     r"|\bi (?:can't|cannot|can not) (?:go on|continue|proceed|finish|do (?:it|this|that)) (?:without|until|before)\b"
-    r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\bonay[iu]n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
+    r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\b(?:onayi|girisi|izni|imza|sifre|parola)n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
+    r"|\byour (?:\w+ )?(?:ok|approval|decision|sign-?in|login|password|signature|permission) (?:is|are) (?:still )?(?:needed|required|missing)\b"
     r"|\bonay verirsen(?:iz)?\b|\b\w+m[ae]m icin\b.*\b(?:lazim|gerekiyor|gerek)\b|\b(?:senin|sizin) \w+m[ae]n(?:iz)? (?:lazim|gerekiyor|gerek)\b"
     r"|\b(?:kararini|cevabini|yanitini|onayini|secimini|donusunu) bekliyorum\b"
     r"|\b(?:senden|sizden) (?:\w+ ){0,5}(?:gerekiyor|gerek|lazim|bekliyorum)\b|\bbana (?:\w+ ){0,6}(?:gerekiyor|gerek|lazim)\b"
@@ -106,6 +108,17 @@ NOT_NEEDED = re.compile(
     r"\b(?:no need|don't need|doesn't need|do not need|does not need|didn't need|needn't|no longer|nothing (?:is )?(?:needed|waiting|to do))\b"
     r"|\bif you(?:'d| would)? (?:want|like|wish|prefer|need|ever)\b|\bfeel free\b|\bany(?:thing|time)\b"
     r"|\bgerek (?:yok|kalmadi|kalmaz|olmadi)\b|\bgerekmiyor\b|\bgerekmez\b|\bbeklemi?yor (?:degil)\b|\bister(?:sen|seniz)\b|\bdilersen\w*\b|\bihtiyac\w* (?:yok|kalmadi)\b")
+
+
+_KEY = r"(?:keys?|tokens?|passwords?|credentials?|secrets?|logins?|certificates?|licen[cs]es?)"
+MISSING = re.compile(  # it went on without something only you have, or leaves you a step: said as an open point, not asked
+    rf"\bi (?:still )?(?:don't|do not) (?:yet )?have (?:the|your|an?|its)?\b(?: \S+){{0,5}}? ?\b(?:{_KEY}|address|url|link|files?|access|permission|account|city|region|domain|username|logo)\b"
+    rf"|\b{_KEY} (?:is|are) (?:still )?missing\b(?! (?:a|an|from|in)\b)"
+    r"|\byou(?:'ll| will)?(?: still)? (?:need|have) to (?:set|add|provide|give|create|enter|fill in|sign in|log in|accept|unlock|enable|approve|put|paste|supply|choose|upload|replace)\b"
+    r"|\b(?:bende|elimde) (?:hala |henuz )?yok\b|\b(?!bil|gor|anla)\w{2,}m[ae]n(?:iz)? (?:gerekiyor|lazim)\b")
+IN_CASE = re.compile(  # what would have to be done, or each time
+    r"\b(?:if|unless|when(?:ever)?|in case|eger|ise|every|each|her|to do (?:that|so|this))\b|\b\w+(?:[aeiu]r|[ae]c[ae]k)s[ae](?:n|niz|k|lar|ler)?\b|\byetki\w* bende\b")
+OPEN_POINTS = 8  # paragraphs and items from the reply's end where such a point counts
 
 
 def wanted(reply: str) -> str:
@@ -135,7 +148,8 @@ def wanted(reply: str) -> str:
                     continue  # it goes on to say why
                 if TO_YOU.search(plain) or last and (n == len(said) - 1 or WHICH.search(plain)):
                     out.append(sentence)
-            elif NEEDED.search(plain) and not NOT_NEEDED.search(plain):
+            elif not NOT_NEEDED.search(plain) and (NEEDED.search(plain) or (
+                    n >= len(said) - OPEN_POINTS and MISSING.search(plain) and not IN_CASE.search(plain))):
                 out.append(sentence)
                 if sentence.endswith(":") and k == len(sentences) - 1:  # what follows says what
                     for one in itertools.takewhile(lambda one: one.listed, said[n + 1:]):
@@ -148,20 +162,30 @@ def wanted(reply: str) -> str:
 NEEDS, TELLS = "needs", "tells"
 MARK = f"[inbox {NEEDS}]"  # in TOLD, however it is worded: a prompt with it told its session
 TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
-    "The user may be in another tab and not see this one. When you need something from them while you work on, or they "
-    "should know something now, write it in your reply, on a line of its own that begins with [inbox needs] or "
-    "[inbox tells]: one or two plain sentences that make sense without this conversation. tabmancer puts them in an "
-    "inbox of theirs, and you go on working. Use it rarely: not for progress, and not for what a question tool or the end "
-    "of your turn asks anyway.")
+    "When you see that the work lacks something only the user can give (a key, an address, a choice, a file), do not keep "
+    "it for the end: they may be in another tab and not see this one. Right then write a line in your reply that begins "
+    "with [inbox needs], and work on with what you have. Example: [inbox needs] Which city is the office in? Until I know, "
+    "it is a setting. What they should know at once goes the same way, with [inbox tells]. Not for progress, and not for "
+    "what a question tool asks.")
 _LINE = re.compile(r"\s{0,8}(?:[-*+•]\s+)?[*_]{0,3}\[inbox (needs|tells)\][*_]{0,3}\s*:?\s*[*_]{0,3}(.*)", re.IGNORECASE)
 
 
 def left(reply: str) -> list[tuple[str, str]]:
     """(kind, words) of each note in a reply: from its line to the end of the paragraph. None of what stands in code or
     in a quote, which only speaks of them."""
+    return _apart(reply)[0]
+
+
+def rest(reply: str) -> str:
+    """The reply without the notes in it, for what is shown and sent of it elsewhere: they are for you alone."""
+    return _apart(reply)[1]
+
+
+def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
     if "[inbox " not in reply.lower():
-        return []
+        return [], reply
     out: list[tuple[str, str]] = []
+    others: list[str] = []
     fenced, going_on = False, False
     for line in reply.splitlines():
         if FENCE.match(line):
@@ -171,14 +195,27 @@ def left(reply: str) -> list[tuple[str, str]]:
         elif found := _LINE.match(line):
             out.append((found[1].lower(), found[2]))
             going_on = True
+            continue
         elif going_on and not (ITEM.match(line) or NO_PROSE.match(line)):
             out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
+            continue
         else:
             going_on = False
+        others.append(line)
     said = ((kind, " ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) for kind, words in out)
-    return [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+    notes = [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
+    return notes, re.sub(r"\n{3,}", "\n\n", "\n".join(others)).strip() if out else reply
 
 
+def same_matter(one: str, other: str) -> bool:
+    """Whether two notes of one session speak of the same thing: two words in common, by their beginnings."""
+    one_has, other_has = ({word[:4] for word in re.findall(r"\w{4,}", fold(words))} for words in (one, other))
+    return len((one_has & other_has) - _COMMON) > 1
+
+
+_COMMON = {word[:4] for word in re.findall(r"\w+", (
+    "that this with from have what which when would should could your before until then they them there these need needs want "
+    "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
 Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON
 ROWS = 24  # of a session, the last ones
 

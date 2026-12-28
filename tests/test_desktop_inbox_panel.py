@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication
 
 from tabmancer import demo, inbox, shutdowns, teambus, teams, typein
 from tabmancer import viewmodel as VM
-from tabmancer.desktop import frame, inboxdesk, look, main
+from tabmancer.desktop import frame, inboxdesk, inboxnotes, look, main
 
 look.fonts_for_offscreen()
 
@@ -263,6 +263,50 @@ def test_one_answered_in_another_window_is_not_answered_twice(qapp, win, monkeyp
     inbox.put_away([note.id])  # there
     win.inbox.answer(note.id, "Again.")
     assert sent == []
+
+
+def test_folding_the_panel_gives_the_keys_back_and_keeps_the_words(qapp, win):
+    note, hud = of_member(win, "lead"), win.canvas.inbox_hud
+    look_again(win)
+    hud.notes.open(note.id)
+    line = hud.notes.whole.box.line
+    line.setText("4242")
+    for hide, back in ((hud.toggle, hud.toggle), (lambda: win.canvas.set_mode("list"), lambda: win.canvas.set_mode("space"))):
+        line.setFocus()
+        hide()
+        assert win.focusWidget() is not line and win.focusWidget().isVisibleTo(win)
+        back()
+        assert line.isVisibleTo(win) and line.text() == "4242"
+
+
+def test_words_begun_for_a_note_dealt_with_elsewhere_stay_till_you_leave_them(qapp, win):
+    note, other, hud = of_member(win, "lead"), of_member(win, "api", "And which port?"), win.canvas.inbox_hud
+    look_again(win)
+    hud.notes.open(note.id)
+    box = hud.notes.whole.box
+    box.line.setFocus()
+    box.line.setText("4242")
+    inbox.put_away([note.id])
+    look_again(win)
+    look_again(win)
+    assert box.line.isVisibleTo(win) and box.off and not box.button.isEnabled() and win.focusWidget() is box.line
+    box.send()
+    assert not box.going
+    hud.notes.open(other.id)
+    qapp.processEvents()
+    assert hud.notes.rows.keys() == {other.id} and win.focusWidget() is not box.line
+
+
+def test_space_under_it_does_not_paint_its_rows_again(qapp, win, monkeypatch):
+    of_member(win, "lead")
+    look_again(win)
+    QTest.qWait(60)
+    drawn = []
+    real = inboxnotes.NoteRow.draw
+    monkeypatch.setattr(inboxnotes.NoteRow, "draw", lambda row, *given: (drawn.append(row), real(row, *given))[1])
+    win.teams.space.update()
+    QTest.qWait(60)
+    assert drawn == []
 
 
 def test_put_away_can_be_undone_and_found_again(qapp, win):

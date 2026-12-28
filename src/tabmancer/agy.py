@@ -305,7 +305,7 @@ class _Transcript:
             if used > 0:
                 info["context"] = used
             said = str(record.get("content") or "").strip()
-            info["last_reply"] = said or info["last_reply"]
+            info["last_reply"] = asks.rest(said) or info["last_reply"]
             self.ends = (str(record.get("created_at")), when.timestamp(), said) if said and when else None
             if self.ends:
                 info["left"] = [*info["left"], *asks.rows(*self.ends)][-asks.ROWS:]

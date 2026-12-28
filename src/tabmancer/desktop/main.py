@@ -915,6 +915,8 @@ class MainWindow(QMainWindow):
         self.inbox.changed.connect(self.notes_to_space)
         self.teams.space.inbox_wanted.connect(self.open_inbox)
         self.inbox.said.connect(self.say_note)
+        self.canvas.inbox_hud.notes.freed.connect(
+            lambda: (self.shown_now() if self.canvas.mode == "list" else self.teams.space).setFocus())
         self.inbox.sent.connect(self.teams.space.shoot_to_session)
         self.inbox.tab_wanted.connect(lambda session: self.opener.go_to(session))
         self.inbox.open_wanted.connect(lambda session: self.open_all([session], self.snap))
