@@ -257,7 +257,7 @@ def test_words_are_only_words(shown, monkeypatch):
     assert view.whole.said.toPlainText() == said
 
 
-@pytest.mark.parametrize("words", ["x" * 600, "C:/dev/" + "very-long-folder/" * 30, "\n".join(["line"] * 60), "Türkçe: İ ı ş ğ. " * 60])
+@pytest.mark.parametrize("words", ["x" * 1200, "C:/dev/" + "very-long-folder/" * 60, "\n".join(["line"] * 60), "Türkçe: İ ı ş ğ. " * 60])
 def test_long_words_break_inside_it_and_scroll(shown, qapp, words):
     view = shown(note("api", words=words))
     view.open("note-api")

@@ -91,7 +91,8 @@ uv tool upgrade tabmancer    # or: pipx upgrade tabmancer
 From 0.1.x, `uv tool upgrade tabmancer` leaves the terminal dashboard out: it moved into the
 `terminal` extra in 0.2.0. `uv tool install "tabmancer[terminal]"` brings it back, or
 `uv tool install "tabmancer[desktop,terminal]"` with the window (uv keeps only the extras the
-last install names); later upgrades keep them.
+last install names); later upgrades keep them. A shortcut made by 0.1.x opens the terminal dashboard, which needs that extra
+now: `tabmancer shortcut` writes it again, for the window when it is installed (`tabmancer doctor` says when).
 
 `uvx --from "tabmancer[desktop]@latest" tabmancer` runs the newest without installing it (the
 window; `[terminal]` for the terminal one). Once a day the dashboard asks PyPI which version is

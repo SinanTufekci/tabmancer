@@ -14,7 +14,7 @@
 **Many Claude Code sessions in many terminals: one screen for all of them, and none lost.**
 tabmancer is a dashboard for your coding-agent sessions, in a desktop window of its own (or in
 the terminal). See every session from every project, which ones are working, which one waits for
-you and how full each one's context is, and go to any of them in a key. Close them when you have
+you and how full each one's context is, and go to any of them with one key. Close them when you have
 to, even halfway through a task: they come back where they left off, each in its own tab and
 folder, and the ones cut off mid-reply carry on by themselves. Claude Code first, Codex and
 Antigravity if you use them.
@@ -25,17 +25,22 @@ Antigravity if you use them.
 > and every session back where it left off, all of them at once. *Sinan Tüfekci*
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message running from the lead to a member as a body of small squares, your own words leaving the ring round you in cream, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
+  <img src="docs/hello.webp" alt="Sessions as small faces that message each other: a bug somebody found walks to the lead on its legs, a finished job stands on the lead's head as a cup. Then one needs something: its note runs to the ring called you, you answer it in the inbox at the right, and the answer flies back" width="100%">
 </p>
 
 ## Try it
 
+It needs Claude Code's `claude` on your PATH. Everything stays on your machine: no account, no server, no telemetry
+([what it reads and keeps](#privacy)).
+
+**Look first, with made-up sessions.** With [uv](https://docs.astral.sh/uv/) one line shows it, and nothing of yours is read or
+changed (the first time it fetches the window, so give it a moment):
+
 ```sh
-uvx --from "tabmancer[desktop]" tabmancer --demo    # made-up sessions: nothing of yours is read or changed
-uvx --from "tabmancer[terminal]" tabmancer --demo   # the same, in the terminal
+uvx --from "tabmancer[desktop]" tabmancer --demo
 ```
 
-Every key works in the demo, but nothing opens and no model is asked. Then install it.
+Every key works in the demo, but nothing opens and no model is asked. No uv? Install tabmancer below, then `tabmancer --demo`.
 
 **Windows:** get [tabmancer-setup.exe](https://github.com/SinanTufekci/tabmancer/releases/latest/download/tabmancer-setup.exe)
 and open it: no terminal, no Python and no administrator needed. It is not signed yet, so Windows may say
@@ -48,41 +53,30 @@ and open it: no terminal, no Python and no administrator needed. It is not signe
 curl -LsSf https://github.com/SinanTufekci/tabmancer/releases/latest/download/install.sh | sh
 ```
 
-**With uv or pipx,** on any system:
+tabmancer is built and used every day on Windows. On macOS and Linux its install and its tests run at every change, but nobody
+I know of has used it there day to day yet: [tell me what breaks](https://github.com/SinanTufekci/tabmancer/issues).
+
+**With uv or pipx,** on any system with Python 3.10+:
 
 ```sh
-uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
-uv tool install "tabmancer[terminal]"           # the dashboard in the terminal
-uv tool install "tabmancer[desktop,terminal]"   # both
-tabmancer                                       # the dashboard: the window, if it is installed
-tabmancer --terminal                            # the one in the terminal, with both
+uv tool install "tabmancer[desktop]"     # or: pipx install "tabmancer[desktop]"
+tabmancer                                # opens the window
 ```
 
-The dashboard comes in an extra: `desktop` is the window (Qt), `terminal` the dashboard in the
-terminal (Textual), kept as it is: it gets fixes, not new features. `tabmancer` opens the window
-when it is installed, else the terminal one; with neither, the commands work and `tabmancer` says
-how to add one.
-
-Coming from 0.1.x, where the terminal dashboard came by itself:
-`uv tool install "tabmancer[desktop,terminal]"` brings it back; later upgrades keep the extras.
-
-It needs Claude Code's `claude` on your PATH, and Python 3.10+ (the Windows setup and the line for macOS and Linux bring their own). When a
-newer version is out the window says so, and **Update** does the rest; from a terminal it is
-`uv tool upgrade tabmancer` or `pipx upgrade tabmancer` ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
-one you pick; in the window `Ctrl+K` runs any of them by a few words. The window's key bar shows
-the common ones and the Preview panel's buttons what they do on the session you picked (in the
-terminal dashboard, the footer, on the row you are on).
-On Windows, `tabmancer shortcut` (or the window's Settings > Desktop shortcut) adds a desktop
-shortcut with Bit's head on it (on macOS and Linux an entry in the applications menu), and `tabmancer startup on` opens the dashboard at login when
-sessions were left open. A shortcut made by an earlier version opens the terminal dashboard, which
-needs the `terminal` extra now: `tabmancer shortcut` writes it again, for the window when it is
-installed (`tabmancer doctor` says when).
+When a newer version is out the window says so, and **Update** does the rest. `?` lists every key and `Enter` runs the one you
+pick; `Ctrl+K` runs any of them by a few words. There is a dashboard for the terminal too, in an extra of its own
+([that, shortcuts, start at login, coming from 0.1.x](docs/setup.md)).
 
 ## What it does
 
 ### See who does what
 
-**Space** is where the window opens: every session is a small face, every team its lead with the members round it.
+**Space** is where the window opens: every session is a small face, every team its lead with the members round it. No team
+needed: with two or three sessions you see who works, who waits for you and what was cut off.
+
+<p align="center">
+  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message running from the lead to a member as a body of small squares, your own words leaving the ring round you in cream, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
+</p>
 
 - The eyes say what it is at: working, reading, waiting for you, asleep. A red ring with a `!` needs your OK, a speech
   bubble asks you something.
@@ -110,7 +104,8 @@ Beside Space there are three more views, a click each in the bar above (`v` goes
 
 ![Live: a lane for each open session with what it did in the last hour, and its face at now](docs/live.png)
 
-`j` goes to the next session that needs you, and `Enter` on an open one to its tab. `/` finds a session by anything you
+`j` goes to the next session that needs you, and `Enter` on an open one to its tab (in Windows Terminal, tmux, iTerm2 and
+Terminal.app; sessions in other terminals show too, but there you go to the tab yourself). `/` finds a session by anything you
 or the agent said in it.
 
 ### Nothing gets lost
@@ -211,7 +206,7 @@ start at login, desktop notifications and a desktop shortcut. The window's tabs 
 Windows Terminal window of their own: a team's members in their team's, any other session in its
 project's (`--tabs-window` puts them all in one). On Linux, tabs open in tmux (tried for real, with the terminal
 dashboard), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and Terminal.app,
-which nobody has tried by hand on a Mac yet. The tests, the window's among them, run on Windows, Linux
+not tried by hand yet. The tests, the window's among them, run on Windows, Linux
 and macOS at every change. The window, started outside a terminal, opens its
 tabs in Terminal.app on macOS and in GNOME Terminal on Linux, not tried yet either. Where no
 terminal opens tabs, the window puts the commands to run on your clipboard and the terminal
@@ -224,39 +219,35 @@ Claude Code's formats are its own and can change between releases: after an upda
 
 ## Privacy
 
-tabmancer runs on your machine and talks to no server of its own. It reads the transcripts
-the agents already keep (`~/.claude`, `~/.codex`, `~/.gemini`) and asks the `claude` CLI
-which sessions are open and how full your plan limits are (`/usage`, a local command). It
-reads which account you are signed in with (its email and plan) from `~/.claude.json` and
-Codex's `auth.json`, to show it in the top bar, and remembers the Claude accounts it has seen, in
-its own folder (`accounts.json`: each one's email, plan, account and organisation ids, and the
-organisation's name and type), to offer them when you switch (`A`). Each line of its limit history
-names the account it was read on, so `A` can say how another account stood. All of it stays on
-your machine and is never sent; the stats export calls the accounts "account 1", "account 2". It
-keeps, with each account, the browser profile each
-one's sign-in page opens in: for that it reads your browsers' list of profiles (each one's name
-and the Google account it syncs with), never their cookies or passwords; and the ids of the sessions it
-opened again, to count them on your week's card (`W`). It keeps a summary of each day's work
-(`history.json`: tokens, time at work, sessions, tools, project folders, teams and their members) so the stats reach back
-past the day Claude Code deletes a transcript, and reads Claude Code's own `stats-cache.json` for
-the days before. Once a day it asks PyPI which version of
-tabmancer is the latest, to tell you of a newer one (`tabmancer updates off` stops it), and, only
-if you turn it on (`tabmancer claude-updates on`), runs `claude update` once a day before your
-sessions open. A model
-is called only when you ask for one, through your own CLI
-and plan: an AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on
-the team), a report (`r` in the stats), the unified router (`Ctrl+R` in `n` or `T`, which sends
-the prompt/goal, the project's file names and its README's start, active teams in that project,
-and enabled CLIs/quotas to pick a single session or team line-up), and `Ctrl+E` there, which sends
-the prompt or goal (with the folders' names) to Sonnet to have it rewritten clearer. It types into
-an open session only what you send: your own words from the box in Space, your answer to a note in the inbox, the continue prompt for the ones
-stopped at a usage limit (`c`), the message `Ctrl+R` wrote for a team's lead (`Ctrl+S`), and, when you press
-**Wake**, one line that tells a member of its unread mail. Your answer to a question or a permission is not
-typed: a hook in the settings file tabmancer gives the sessions it opens takes it from a file on your machine.
-The inbox's notes are small files in tabmancer's own folder (`inbox`), gone 14 days after you put them away; they are read from
-the sessions' replies on your machine, by rules, not by a model. Sharing your week's picture (`P` on it) opens the platform's own page for a new post in your
-browser, with the words written in: you post it, or not.
-Nothing is sent anywhere else, and there is no telemetry.
+**Everything stays on your machine: no account, no server of its own, no telemetry.** tabmancer reads the files your agents
+already keep. A model is called only when you ask for one, through your own CLI and plan. Once a day it asks PyPI which version
+is the latest (`tabmancer updates off` stops that). Nothing else is sent anywhere.
+
+In detail:
+
+- **What it reads.** The transcripts (`~/.claude`, `~/.codex`, `~/.gemini`), and from the `claude` CLI which sessions are open and
+  how full your plan limits are (`/usage`, a local command). Which account you are signed in with (its email and plan), from
+  `~/.claude.json` and Codex's `auth.json`, to show it in the top bar. Claude Code's own `stats-cache.json`, for the days before
+  tabmancer. To open an account's sign-in page in the right browser profile it reads your browsers' list of profiles (each one's
+  name and the Google account it syncs with), never their cookies or passwords.
+- **What it keeps, in its own folder.** The Claude accounts it has seen (`accounts.json`: each one's email, plan, account and
+  organisation ids, the organisation's name and type, and the browser profile you picked), to offer them when you switch (`A`).
+  Its limit history, each line with the account it was read on, so `A` can say how another account stood. The ids of the sessions
+  it opened again, to count them on your week's card (`W`). A summary of each day's work (`history.json`: tokens, time at work,
+  sessions, tools, project folders, teams and their members), so the stats reach back past the day Claude Code deletes a
+  transcript. The inbox's notes (`inbox`), gone 14 days after you put them away; they are read from the sessions' replies on
+  your machine, by rules, not by a model. The stats export calls the accounts "account 1", "account 2".
+- **When a model is called.** An AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on the team), a
+  report (`r` in the stats), the router (`Ctrl+R` in `n` or `T`, which sends the prompt or goal, the project's file names and its
+  README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends the prompt
+  or goal (with the folders' names) to Sonnet to have it rewritten clearer.
+- **What it types into an open session.** Only what you send: your own words from the box in Space, your answer to a note in the
+  inbox, the continue prompt for the ones stopped at a usage limit (`c`), the message `Ctrl+R` wrote for a team's lead (`Ctrl+S`),
+  and, when you press **Wake**, one line that tells a member of its unread mail. Your answer to a question or a permission is not
+  typed: a hook in the settings file tabmancer gives the sessions it opens takes it from a file on your machine.
+- **Only if you want it.** `tabmancer claude-updates on` runs `claude update` once a day before your sessions open. Sharing your
+  week's picture (`P` on it) opens the platform's own page for a new post in your browser, with the words written in: you post
+  it, or not.
 
 ## Trademarks
 
