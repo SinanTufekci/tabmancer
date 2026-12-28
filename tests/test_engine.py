@@ -196,6 +196,27 @@ def test_crowded_once_and_by_the_clock_given():
     assert said[NOW] != said[NOW + timedelta(hours=1)]
 
 
+def test_crowded_waits_an_hour_after_it_was_opened_again():
+    big = {"exit": Exit.RUNNING, "context": 900_000, "started": NOW - timedelta(days=2), "state": "busy"}
+    at, front = [NOW], Front()
+    eng = made(front, sessions={"c": s("c", **{**big, "exit": Exit.CLEAN}), "d": s("d", **big)}, full_polls=1)
+    eng.clock = lambda: at[0]
+    for minutes, told in ((0, {"d"}), (30, {"d"}), (61, {"c", "d"})):
+        at[0] = NOW + timedelta(minutes=minutes)
+        fresh = {sid: s(sid, **big) for sid in "cd"}
+        eng.live(fresh, False, set())
+        eng.state.sessions.update(fresh)
+        assert eng.state.told_crowded == told, minutes
+
+
+def test_crowded_is_said_at_the_first_look_of_one_long_open():
+    """The list has nobody as open before the first full poll: that is not one being opened."""
+    big = {"exit": Exit.RUNNING, "context": 900_000, "started": NOW - timedelta(days=2), "state": "busy"}
+    eng = made(Front(), sessions={"c": s("c", **{**big, "exit": Exit.CLEAN})})
+    eng.live({"c": s("c", **big)}, True, set())
+    assert eng.state.told_crowded == {"c"} and not eng.state.reopened
+
+
 def test_no_thread_lock_or_clock_of_its_own():
     """Engine methods run on the front's UI thread only; the time is the clock it is given."""
     imported, named = set(), set()

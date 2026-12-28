@@ -22,6 +22,7 @@ from .sessions import Session
 SMALL, LARGE = 200_000, 1_000_000
 WARN_SHARE = float(os.environ.get("TABMANCER_CONTEXT_WARN", "0.6"))  # when a handover is worth suggesting
 CAPPED_WARN = 0.75  # a capped session: some way before Claude Code compacts it (33k before the cap)
+SETTLES = 3600  # so long after it began, or was opened again, a full context is what it read to begin: nothing to hand over yet
 CACHE_SECONDS = 3600  # how long Claude's cache keeps a conversation
 COLD_WORTH = 150_000  # a context big enough that writing it again is worth a word
 # The version after the family, one or two digits each: the date of an older id (claude-opus-4-20250514,
@@ -87,6 +88,12 @@ def warn_at(session: Session, cap: int = 0, default_cap: int = 0) -> int:
 def crowded(session: Session, cap: int = 0, default_cap: int = 0) -> bool:
     """Full enough that a handover to a fresh session is worth suggesting."""
     return session.cli == "claude" and bool(session.context) and session.context >= warn_at(session, cap, default_cap)
+
+
+def settled(session: Session, opened: datetime | None = None, now: datetime | None = None) -> bool:
+    """At work long enough for a word on its context to be of use. opened: when it was opened again, if that was seen."""
+    began = max((at for at in (session.started, opened) if at), default=None)
+    return began is None or ((now or datetime.now()) - began).total_seconds() >= SETTLES
 
 
 def cold(session: Session, now: datetime | None = None) -> bool:

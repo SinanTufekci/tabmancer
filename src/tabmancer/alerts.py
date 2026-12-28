@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import shutil
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -115,30 +115,32 @@ def session_events(old: Session | None, fresh: Session, who: str = "") -> list[E
 
 
 def crowded_event(sessions: Iterable[Session], cap_of: Callable[[Session], int], default_cap: int,
-                  told: set[str], now: datetime | None = None) -> Event | None:
+                  told: set[str], now: datetime | None = None, who_of: Callable[[Session], str] = lambda s: s.project,
+                  opened: Mapping[str, datetime] | None = None) -> Event | None:
     """Once per session, an open session whose context passed the handover point (told: the ones said
-    already). Nothing is handed over unless you ask."""
+    already), and not in its first hour (context.settled; opened: when each was opened again): a fresh one that read a lot
+    to begin with has nothing to hand over. Nothing is handed over unless you ask."""
     crowded = [s for s in sessions if s.exit is Exit.RUNNING and context.crowded(s, cap_of(s), default_cap)
-               and s.session_id not in told]
+               and s.session_id not in told and context.settled(s, (opened or {}).get(s.session_id), now)]
     if not crowded:
         return None
     keys = tuple(s.session_id for s in crowded)
     if len(crowded) > 1:
-        names = ", ".join(s.project for s in crowded[:4])
+        names = ", ".join(who_of(s) for s in crowded[:4]) + (f" and {len(crowded) - 4} more" if len(crowded) > 4 else "")
         return Event(CROWDED, "", Told(
             f"{len(crowded)} open sessions have crowded contexts ({names}). /compact in a tab goes on with the same "
             "work; h on one starts a new phase in a fresh session, and shows what is handed over.",
             seconds=12, title="Crowded sessions"), once_keys=keys)
     session = crowded[0]
     going = (f" has been going for {duration(((now or datetime.now()) - session.started).total_seconds())} and"
-             if session.started else "")
+             if session.started else ":")
     cap = cap_of(session)
     size = human(session.context) + (f", {context.share(session, cap):.0%} of its cap" if cap else "")
     return Event(CROWDED, session.session_id, Told(
-        f"{session.project}{going} its context is {size}, and every reply reads all of it again. /compact in its "
+        f"{who_of(session)}{going} its context is {size}, and every reply reads all of it again. /compact in its "
         "tab goes on with the same work; h starts a new phase in a fresh session, and shows what is handed over.",
         seconds=12, title="Crowded session"),
-        Bit("react", f"{session.project}: context {human(session.context)}", "crowded"), once_keys=keys)
+        Bit("react", f"{who_of(session)}: context {human(session.context)}", "crowded"), once_keys=keys)
 
 
 def events(before: dict[str, Session], updates: dict[str, Session], who_of: Callable[[Session], str] | None = None,

@@ -293,6 +293,7 @@ class EngineState:
     handover_targets: dict[str, str] = field(default_factory=dict)  # cross-CLI handover: session_id -> target_cli
     notes: dict[str, tuple[str, str]] = field(default_factory=dict)  # messages for members: id -> (name, message)
     told_crowded: set[str] = field(default_factory=set)  # sessions already said to be crowded
+    reopened: dict[str, datetime] = field(default_factory=dict)  # sessions seen closed and then open: since when
     told_idle: bool = False  # Bit pointed out idle background sessions
     background_live: dict[str, dict] = field(default_factory=dict)  # background sessions' jobs, the last full poll's
     openings: Openings = field(default_factory=Openings)  # opened from here: not again while starting, came up?
@@ -386,7 +387,7 @@ class Engine:
         """Once per session, an open session whose context passed the handover point. Nothing is
         handed over unless you ask."""
         event = alerts.crowded_event(sessions, self.front.cap_of, self.front.default_cap, self.state.told_crowded,
-                                     now=self.clock())
+                                     now=self.clock(), who_of=self.front.who, opened=self.state.reopened)
         if event is not None:
             self.tell(event)
 
@@ -415,6 +416,10 @@ class Engine:
         if full:
             state.full_poll_due = False
             state.full_polls += 1
+        if state.full_polls > full:  # not the first look: until then the list has none as open
+            for sid, fresh in updates.items():
+                if fresh.exit is Exit.RUNNING and sid in state.sessions and state.sessions[sid].exit is not Exit.RUNNING:
+                    state.reopened[sid] = self.clock()
         self.crowded(updates.values())
         store.rest(updates.values(), resting)  # a member done for now waits for its lead, not for you
         turned: list[Session] = []  # were working and now wait for you, or stopped at a limit

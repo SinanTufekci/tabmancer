@@ -36,7 +36,8 @@ it), or past the cap new sessions get, whichever comes first; a capped one at th
 cap, before Claude Code compacts it. The dashboard says so, once per session: "web-app has been
 going for 6h 12m and its context is 640k, and every reply reads all of it again. /compact in its
 tab goes on with the same work; h starts a new phase in a fresh session, and shows what is handed
-over." The preview says the same in a line under the context, `/compact: go on · h: new phase`, for
+over." It says nothing in the first hour after a session began or was opened again: what it read
+to begin with is no reason to hand it over. The preview says the same in a line under the context, `/compact: go on · h: new phase`, for
 as long as the session stays that full. It never does anything about it by itself.
 
 Claude's cache lasts an hour. A session left longer than that writes all of its context afresh

@@ -16,6 +16,11 @@
 - **Space is calmer: messages leave no lines behind.** A message lays small squares on its way that crumble within seconds. The
   lines between teams and between two members, which stood there for good or for ten minutes, show while you point at a session,
   a lead or a team's name, each with how much was said and when.
+- **The panel at the right no longer flickers or jumps while the session in it works.** Its blocks keep their place and grow
+  once at most. The List's Preview is the same panel, so it holds still too.
+- Bit no longer warns of a full context in a session's first hour, or in the first after you opened it again: what it read to
+  begin with is no reason to hand it over. A team's member goes by its team and name in that warning, not by its project.
+- A Linux that lacks one of the libraries Qt needs says which one, and where to read on, instead of a traceback.
 - **A link in Space says what was last said on it.** The pointer on it brings a small note: who to whom, when, and the message's
   gist; a click opens all that the two said to each other in the side panel. With the pointer elsewhere the space stays as it is.
 - **`Enter` twice opens a closed team in Space too**, as in the Table and on the Board: the first press says how many sessions, and

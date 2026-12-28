@@ -21,7 +21,7 @@ async def test_the_dashboard_warns_once_and_hands_over_both_ways(fake_home, monk
     monkeypatch.setattr(app_module, "FULL_POLL_EVERY", 1)
     project = fake_home / "projects" / "C--work-demo"
     write(project / "big.jsonl", [{"type": "user", "cwd": "C:/work/demo", "entrypoint": "cli",
-                                   "timestamp": stamp(300), "message": {"content": "a long job"}},
+                                   "timestamp": stamp(7200), "message": {"content": "a long job"}},
                                   reply("working on it", 800_000)])
     live = {"big": "busy"}  # the open session and its state; closing its tab ends it
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [

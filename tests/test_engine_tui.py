@@ -14,7 +14,7 @@ def test_the_dashboards_state_is_the_engines():
 
     app = SessionPicker(days=14)
     assert engine.FORWARDED == ("acts", "sessions", "queued", "queued_elsewhere", "unasked", "handover_targets", "notes",
-                                "told_crowded", "told_idle",
+                                "told_crowded", "reopened", "told_idle",
                                 "background_live", "openings", "full_poll_due", "full_polls", "armed", "armed_unsaved",
                                 "told_limit", "actor_misses", "ended", "told_alone", "told_update", "updating_claude",
                                 "after_claude_update", "account", "signed_as", "told_agy_out",

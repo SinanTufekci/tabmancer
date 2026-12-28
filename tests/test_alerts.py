@@ -77,6 +77,31 @@ def test_crowded_once_one_or_many():
     assert alerts.crowded_event([s("a", context=1000)], lambda _: cap, cap, set()) is None
 
 
+def test_a_full_context_is_no_news_in_the_first_hour():
+    """A team opened minutes ago, each with 300k of what it read to begin with: Bit holds its peace."""
+    cap, ten = 300_000, datetime(2026, 1, 1, 10)
+
+    def said(minutes, **how):
+        return alerts.crowded_event([s("a", context=BIG, started=ten)], lambda _: cap, cap, set(), now=ten + timedelta(minutes=minutes), **how)
+
+    assert said(8) is None and said(59) is None and said(60) is not None
+    assert said(300, opened={"a": ten + timedelta(minutes=290)}) is None  # closed, and opened again ten minutes ago
+    assert said(300, opened={"a": ten + timedelta(minutes=240)}) is not None
+    assert said(300, opened={"b": ten + timedelta(minutes=290)}) is not None  # another one's
+
+
+def test_a_crowded_member_goes_by_its_name():
+    who = {"a": "arcade: lead", "b": "arcade: sound"}
+
+    def said(count):
+        return alerts.crowded_event([s(sid, context=BIG) for sid in "abcdef"[:count]], lambda _: 300_000, 300_000, set(),
+                                    who_of=lambda one: who.get(one.session_id, one.project)).note.words
+
+    assert said(1).startswith("arcade: lead: its context is 900k")
+    assert "(arcade: lead, arcade: sound)" in said(2)
+    assert "6 open sessions" in said(6) and "(arcade: lead, arcade: sound, shop, shop and 2 more)" in said(6)
+
+
 def test_events_in_the_poll_order_but_skipped():
     before = {"a": s("a"), "b": s("b")}
     updates = {"b": s("b", "idle"), "a": s("a", "permission", context=900_000)}
