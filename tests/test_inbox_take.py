@@ -275,3 +275,12 @@ def test_a_transcript_that_cannot_be_read_tells_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "_rfind_record", lambda *a: (_ for _ in ()).throw(OSError("held")))
     assert not inbox.may_tell(session.session_id)
     assert inbox.may_tell("") and inbox.may_tell("nobody")
+
+
+def test_what_it_left_while_it_worked_is_not_noted_once_more_at_the_end(tmp_path):
+    turns = [you("go", NOW - 90), reply("[inbox needs] Which city is the office in?", NOW - 80, tool=True), result(NOW - 80),
+             reply("It runs. I don't have the city of your office.", NOW - 70)]
+    left = ("Which city is the office in?", "needs", True, False)
+    assert take(claude(tmp_path, *turns)) == [left]
+    turns += [you("later, go on", NOW - 60), reply("Done. I still don't have the city of your office.", NOW - 50)]
+    assert take(claude(tmp_path, *turns)) == [("I still don't have the city of your office.", "needs", False, False), left]

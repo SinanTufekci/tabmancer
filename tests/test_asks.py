@@ -30,6 +30,13 @@ from tabmancer import asks
     ("Yedeği aldınız mı? Almadıysanız bekleyelim.", "Yedeği aldınız mı?"),
     ("Lütfen anahtarı gönder.", "Lütfen anahtarı gönder."),
     ("Şunu söyler misin: yenisi daha iyi mi? Evet dersen alırız.", "Şunu söyler misin: yenisi daha iyi mi?"),
+    ("It works.\n\n**Open**\n- I don't have the address of your weather service. You need to set WEATHER_URL before you run it.",
+     "I don't have the address of your weather service.\nYou need to set WEATHER_URL before you run it."),
+    ("The page is up. The Stripe key is still missing.", "The Stripe key is still missing."),
+    ("I still don't have access to the shop's account.", "I still don't have access to the shop's account."),
+    (("**Açık kalanlar**\n- Servisin gerçek adresi ve ofisin şehri bende yok. Çalıştırmadan önce `CITY` değerini ayarlamanız gerekiyor.\n"
+     "- Kod JSON bekliyor.\n\n**Önerilen adım:** Testi bir kez daha çalıştırın."),
+     "Servisin gerçek adresi ve ofisin şehri bende yok.\nÇalıştırmadan önce CITY değerini ayarlamanız gerekiyor."),
     ("Beş sorunun cevabını bekliyorum.", "Beş sorunun cevabını bekliyorum."),
     ("Geçen sefer sormuştum: kabloyu taktın mı?", "Geçen sefer sormuştum: kabloyu taktın mı?"),
 ])
@@ -49,6 +56,11 @@ def test_what_waits_for_you(reply, words):
     "> Shall I open a pull request?\n\nThat is what it said, and I did.",
     "| Question | Answer |\n|---|---|\n| Shall I? | yes |",
     "## What should we do?\nNothing, it is mended.",
+    "You need to call close() before you use it again.", "If you want to run it offline, you need to set CACHE.",
+    "Each time you need to add the row by hand.", "The parser says the key is missing a colon.", "I don't have an opinion on the name.",
+    "The key is missing from the old file, so I read the new one.", "To do that you need to set the flag; I left it off.",
+    "Her açılışta saati düzeltmen gerekiyor.", "Onlara göndereceksen önce paylaşıma açman gerekiyor.",
+    "Virgül eksik kalırsa geri dönmen gerekiyor.", "Eskiden elle yüklemeniz gerekiyordu.", "Yükleme yetkisi bende yok, kural böyle.",
     "I need one more look at the tests before I'm done.",
     "You don't need to do anything.", "No need for your approval, it is a small one.", "If you want, I can add a test.",
     "Lead'in yanıtını bekliyorum.", "Bu teknik bir karar, sizin onayınızı gerektirmiyor.", "Onayına gerek yok, küçük bir iş.",
@@ -73,6 +85,13 @@ def test_a_note_left_on_purpose():
 ])
 def test_words_about_notes_are_none(reply):
     assert asks.left(reply) == []
+
+
+def test_two_notes_of_one_matter():
+    assert asks.same_matter("Ofisin şehri hangisi, hava servisinin adresi ne?", "Hava servisinin gerçek adresi ve ofisin şehri bende yok.")
+    assert asks.same_matter("Which city is the office in? Until I know, it is a setting.", "I don't have the city of your office.")
+    assert not asks.same_matter("Which colour should the cart have?", "Shall I open a pull request for the cart?")
+    assert not asks.same_matter("Bunun için hangisini istersin?", "Yayın için hangi günü istersin?")
 
 
 def test_what_a_session_is_told_can_stand_on_a_command_line():
