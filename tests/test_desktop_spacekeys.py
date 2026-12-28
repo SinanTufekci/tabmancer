@@ -554,11 +554,12 @@ def test_no_dot_stands_under_a_hud_at_any_width(qapp, window):
             win.resize(wide, 760)
             canvas.left_hud.set_collapsed(folded)
             canvas.activity_hud.set_collapsed(folded)
+            canvas.inbox_hud.collapsed = folded
             canvas.layout_huds()
             qapp.processEvents()
             space.fit()
             qapp.processEvents()
-            huds = [hud.geometry() for hud in (canvas.left_hud, canvas.activity_hud)]
+            huds = [hud.geometry() for hud in (canvas.left_hud, canvas.activity_hud, canvas.inbox_hud)]
             under = [n.key for n in space.space.alive()
                      if any(hud.contains(space.to_screen(n.x, n.y).toPoint()) for hud in huds)]
             assert not under, (wide, folded, under)

@@ -77,6 +77,7 @@ class InboxDesk(QObject):
         self.panel, self.space, self.types, self.demo = panel, space, types, demo
         self.box = Inbox(self)
         self.snap: DashSnapshot | None = None
+        self.seen = True  # the window has a place for it: the classic panels have none, and it calls nobody there
         self.undo: list[str] = []  # put away a moment ago
         self.undo_timer = QTimer(self)
         self.undo_timer.setSingleShot(True)
@@ -97,8 +98,8 @@ class InboxDesk(QObject):
     def refresh(self, snap: DashSnapshot) -> None:
         """At each reading of the sessions: the notes as they are now, each with whose it is today."""
         self.snap = snap
-        self.box.look_again()
-        self.show_notes()
+        if not self.box.look_again():  # else changed has shown them
+            self.show_notes()
 
     def show_notes(self) -> None:
         if self.snap is not None:
@@ -137,7 +138,7 @@ class InboxDesk(QObject):
 
     def callers(self) -> list[str]:
         """The sessions with a note that needs something of you, not read yet: their ids of today, one each, none hidden."""
-        if self.snap is None:
+        if self.snap is None or not self.seen:
             return []
         wanted, out = calling(self.box.notes), []
         for note in self.box.notes:

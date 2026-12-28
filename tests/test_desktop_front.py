@@ -450,6 +450,7 @@ def test_another_clis_question_is_said_once_without_a_call_and_counted_everywher
     """Its live state stays 'busy' while it asks."""
     shown = window()
     read(qapp, shown)
+    shown.inbox.box.put_away(*[note.id for note in shown.inbox.box.notes])  # the demo's: they count too
     life = shown.pet.life
     taking(shown, *[replace(s, live_state="idle") for s in shown.snap.sessions.values() if VM.needs_attention(s)])
     busy = replace(busy_one(shown), cli=cli, live_state="busy", asked="")

@@ -1402,6 +1402,7 @@ class MainWindow(QMainWindow):
         starting, before, self.snap, self.agy_first = self.snap is None, self.snap, snap, first
         facemarks.meet(snap.team_states.values(), keep=not self.demo)
         self.pet.set_wanting(bitpet.wanting(snap.sessions.values(), snap.hidden))
+        self.inbox.seen = self.workspace_mode == "canvas"
         self.inbox.refresh(snap)
         self.tell_sign()
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
@@ -4033,6 +4034,7 @@ class MainWindow(QMainWindow):
             self._classic_hidden = {name for name, d in self.docks.items() if d.isHidden()}
         self.row_card_away()
         self.workspace_mode = mode
+        self.inbox.seen = mode == "canvas"
         if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
             self.workspace_actions[mode].setChecked(True)
         if mode == "canvas":

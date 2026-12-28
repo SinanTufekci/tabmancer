@@ -93,17 +93,19 @@ class Inbox(QObject):
         self.notes: list[Note] = []
         self.known: dict[str, int] | None = None  # a note's id -> how many it stood for when it was last seen
 
-    def look_again(self) -> None:
+    def look_again(self) -> bool:
+        """Whether they are others than before."""
         notes = inbox.notes()
         before, self.known = self.known, {note.id: note.more for note in notes}
         if notes == self.notes and before is not None:
-            return
+            return False
         self.notes = notes
         self.changed.emit()
         if before is not None:
             new = [note for note in there(notes) if not note.read and before.get(note.id, -1) < note.more]
             if new:
                 self.came.emit(new)
+        return True
 
     def _do(self, act: Callable[[Iterable[str]], bool], ids: Iterable[str], what: str) -> bool:
         done = act(list(ids))
@@ -156,6 +158,7 @@ class NoteRow(Painted):
         super().__init__()
         self.slip: Slip | None = None
         self.low, self.when, self.over = False, "", False
+        self.lines: tuple[str, int, list[str]] = ("", 0, [])  # of these words, at this width: asked for over and over
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
@@ -168,8 +171,13 @@ class NoteRow(Painted):
     def tall(self, width: int) -> float:
         if self.low or self.slip is None:
             return self.LOW
-        lines = lines_of(self.slip.note.words, look.ui_font(WORDS), width - INDENT - 8, self.LINES)[0]
-        return self.TOP + 18 + len(lines) * QFontMetricsF(look.ui_font(WORDS)).lineSpacing() + 8
+        return self.TOP + 18 + len(self.lines_at(width)) * QFontMetricsF(look.ui_font(WORDS)).lineSpacing() + 8
+
+    def lines_at(self, width: int) -> list[str]:
+        words = self.slip.note.words
+        if self.lines[:2] != (words, width):
+            self.lines = words, width, lines_of(words, look.ui_font(WORDS), width - INDENT - 8, self.LINES)[0]
+        return self.lines[2]
 
     def tip_at(self, at: QPointF) -> str:
         return self.slip.note.words if self.slip is not None else ""
@@ -202,7 +210,7 @@ class NoteRow(Painted):
         x = write(p, self.slip.who, look.ui_font(NAME, True), name_ink, INDENT, self.TOP, max(60.0, room - INDENT - kind - 7))
         write(p, SAYS[note.kind], says, look.MUTED if note.read else INK[note.kind], x + 7, self.TOP + 1, room - x - 7)
         font = look.ui_font(WORDS)
-        for k, words in enumerate(lines_of(note.words, font, width - INDENT - 8, self.LINES)[0]):
+        for k, words in enumerate(self.lines_at(width)):
             write(p, words, font, ink, INDENT, self.TOP + 18 + k * QFontMetricsF(font).lineSpacing(), width - INDENT - 8)
 
     def _hover(self, over: bool) -> None:
@@ -581,11 +589,14 @@ class Notes(QWidget):
             self.whole.set(by_id[self.open_id], now, self.drafts.get(self.open_id, ""))
             if (going := self.open_id in self.going) != self.whole.box.going:
                 self.whole.box.set_going(going)
+        self.col.setEnabled(False)  # laid out once, not at each row that shows (200 of them: a second)
         self._stand(stand)
         for one in shown:
             self.rows[one].setVisible(one != self.open_id)  # said now: a new child counts as hidden till the next turn of the loop
         self.whole.setVisible(bool(self.open_id))
         self.none.setVisible(not shown)
+        self.col.setEnabled(True)
+        self.col.invalidate()
         self.updateGeometry()
         self.resized.emit()
         if self.order.waiting != waited:

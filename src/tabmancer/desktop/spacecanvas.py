@@ -707,7 +707,7 @@ class ActivityHud(GlassCard):
 
 
 class Gist(Painted):
-    """The newest note, in what is left of the folded inbox's line."""
+    """The newest note you have not read, in what is left of the folded inbox's line."""
 
     def say(self, words: str, fresh: bool) -> None:
         self.told((words, fresh))
@@ -722,7 +722,7 @@ class Gist(Painted):
 
 class InboxHud(GlassCard):
     """The inbox, under Up next: the notes your sessions left you, till you have dealt with them. Over an open inspector
-    it is one line with the newest note's words, and over the list a button; either opens it, and it folds again."""
+    it is one line with a note's words, and over the list a button; either opens it, and it folds again."""
 
     layout_changed = Signal()
     undo_wanted = Signal()  # what was put away a moment ago, back
@@ -813,7 +813,8 @@ class InboxHud(GlassCard):
         notes = [slip.note for slip in self.slips or []]
         away, waiting, folded = sum(note.away for note in notes), self.notes.order.waiting, self.folded
         self.badge.setText(str(unread(notes)))
-        newest = next((slip for slip in self.slips or [] if not slip.note.away), None)
+        stand = [slip for slip in self.slips or [] if not slip.note.away]
+        newest = next((slip for slip in stand if not slip.note.read), stand[0] if stand else None)
         self.gist.say("" if not folded or self.button else "Nothing left for you." if newest is None
                       else f"{newest.who}: {' '.join(newest.note.words.split())}", newest is not None and not newest.note.read)
         for button, words, shown in ((self.new_btn, f"{waiting} new", bool(waiting) and not folded and not self.bin),
@@ -1833,6 +1834,8 @@ class SpaceCanvas(QWidget):
                     if cramped != notes.cramped:
                         notes.cramped = cramped
                         notes.stand(cramped, False)
+                    if notes.collapsed and up.folded:  # both are buttons, and leave the space alone
+                        wide = INBOX_BUTTON
                     in_box = QRect(w - wide - MARGIN, y, wide, notes.tall(max(LINE_TALL, h - y - 76), wide))
                 elif up.folded and notes.folded:  # one line for the two of them
                     in_box = QRect(w - rw - MARGIN, right_from, rw - aw - 8, LINE_TALL)
