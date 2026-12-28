@@ -3858,10 +3858,17 @@ class MainWindow(QMainWindow):
             return "It goes in once the handover is done."
         if any(asked.isVisible() for asked in self.findChildren(QDialog)):
             return "It goes in once the window you have open is closed."
-        typed = QApplication.focusWidget()
-        words = (typed.text() if isinstance(typed, QLineEdit) and not isinstance(typed, FilterBox) else
-                 typed.toPlainText() if isinstance(typed, (QPlainTextEdit, QTextEdit)) and not typed.isReadOnly() else "")
-        return "It goes in once you are done typing." if words.strip() and self.isActiveWindow() else ""
+        # Where the keys were last in each window, not QApplication's: that one is empty while you are in another program,
+        # and half an answer stands here all the same.
+        for home in (self, *(w for w in QApplication.topLevelWidgets() if w is not self and w.isVisible())):
+            typed = home.focusWidget()
+            if typed is None or not typed.isVisibleTo(home):
+                continue
+            words = (typed.text() if isinstance(typed, QLineEdit) and not isinstance(typed, FilterBox) and not typed.isReadOnly() else
+                     typed.toPlainText() if isinstance(typed, (QPlainTextEdit, QTextEdit)) and not typed.isReadOnly() else "")
+            if words.strip():
+                return "It goes in once you are done typing."
+        return ""
 
     def update_goes_on(self) -> None:
         """Every few seconds while a version that is ready waits: in, once nothing is unfinished."""

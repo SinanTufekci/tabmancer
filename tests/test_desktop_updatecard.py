@@ -518,18 +518,42 @@ def test_what_is_unfinished_here_is_waited_for(qapp, window, placed):
     assert placed == ["9.9.9"] and not shown.update_timer.isActive()
 
 
-def test_words_being_typed_are_waited_for_but_not_a_filter(qapp, window, placed, monkeypatch):
+@pytest.mark.parametrize("in_front", [True, False])
+def test_words_being_typed_are_waited_for_but_not_a_filter(qapp, window, placed, monkeypatch, in_front):
+    """Also while you are in another program: half an answer stands here all the same, and a restart would lose it."""
     shown = window()
-    monkeypatch.setattr(shown, "isActiveWindow", lambda: True)
+    monkeypatch.setattr(shown, "isActiveWindow", lambda: in_front)
     typed = QLineEdit("half a sent", shown)
-    monkeypatch.setattr(main.QApplication, "focusWidget", lambda: typed)
+    typed.show()
+    typed.setFocus()
+    if not in_front:
+        monkeypatch.setattr(main.QApplication, "focusWidget", lambda: None)  # as Qt says it then
     assert "typing" in shown.update_waits_for()
+    typed.hide()  # what was closed is not being typed
+    assert shown.update_waits_for() == ""
+    typed.show()
+    typed.setFocus()
     typed.clear()
     assert shown.update_waits_for() == ""
     box = main.FilterBox(shown)
     box.setText("api")
-    monkeypatch.setattr(main.QApplication, "focusWidget", lambda: box)
-    assert shown.update_waits_for() == ""
+    box.show()
+    box.setFocus()
+    assert shown.focusWidget() is box and shown.update_waits_for() == ""
+
+
+def test_words_in_a_small_window_of_its_own_are_waited_for_too(qapp, window, placed):
+    shown = window()
+    apart = QWidget()
+    try:
+        typed = QLineEdit("half a sent", apart)
+        apart.show()
+        typed.setFocus()
+        assert "typing" in shown.update_waits_for()
+        apart.hide()
+        assert shown.update_waits_for() == ""
+    finally:
+        apart.deleteLater()
 
 
 def test_later_holds_it_till_you_say_so(qapp, window, placed):

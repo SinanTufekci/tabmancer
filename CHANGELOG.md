@@ -2,14 +2,17 @@
 
 ## 0.6.0
 
+**From 0.3.5 or older, update by hand this once**, as 0.4.0 says below: do not press its "Update now". From 0.4.0 or 0.5.0 its own
+button is fine; it asks for `Restart now` one last time.
+
 - **A setup for Windows: `tabmancer-setup.exe`.** No terminal, no Python and no administrator needed. It puts tabmancer into a folder
-  of its own and into the Start menu, and Windows' Settings > Apps takes it away again. It is not signed yet, so Windows may say
+  of its own, into the Start menu and on your PATH, and Windows' Settings > Apps takes it away again. It is not signed yet, so Windows may say
   "unknown publisher".
-- **One press updates.** `Update` gets the new version ready, tries it and puts it in place, and the window comes back by itself: no
+- **One press updates, from this version on.** `Update` gets the new version ready, tries it and puts it in place, and the window comes back by itself: no
   `Restart now` in between and no command to type. With a form open, words half typed or a handover on its way it waits for that first.
   A newer version is told on your desktop too, and a click on that note updates.
 - **Wrapped comes on the day you choose.** Bit asks once which day of the week you want it on; `Settings > Your Wrapped` changes it.
-  On that day a note on the desktop says it is ready, and a click plays it. The films take turns by themselves, and with
+  On that day a note on the desktop says it is ready while you are elsewhere, and a click plays it. The films take turns by themselves, and with
   every fourth week your month comes too. Once you watched it, `W` says when the next one comes and asks whether you want to
   see it again. The buttons for the film, `Week` and `Month`, and the keys `T`, `1` and `2` are gone with that.
 - **Three new films for Wrapped: the newspaper, the cassette and the match.** Your week as the front page of *The Weekly Tab*, with the weather by
