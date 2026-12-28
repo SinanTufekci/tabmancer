@@ -2,8 +2,10 @@
 the shape of Antigravity's and Codex's (neither was tried live)."""
 
 import json
+import os
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -221,5 +223,55 @@ def test_whose_turns_end_for_you(monkeypatch):
     told = {}
     monkeypatch.setattr(inbox, "take", lambda sessions, whose: told.update({s.session_id: whose(s) for s in sessions}))
     dash.take_notes()
+    assert told.pop("sdk") is None
     assert {sid for sid, (_, _, for_you) in told.items() if for_you} == {"lone", "lead", "peer"}
     assert told["api"][:2] == ("api", "shop") and told["lone"][1] == ""
+
+
+def used(tmp_path, *prompts, ago=60, sid="s1"):
+    """A closed session last used so long ago, with what its system prompts were (Claude Code keeps them so)."""
+    kept = [{"type": "attachment", "attachment": {"type": "prompt_snapshot", "systemPrompt": ["You are Claude Code.", words]}} for words in prompts]
+    session = claude(tmp_path, *kept, you(f"about {asks.TOLD}", NOW - 7200), reply("Done.", NOW - 7100), sid=sid, exit=Exit.CLEAN)
+    session.cwd = str(tmp_path)
+    os.utime(session.path, (time.time() - ago,) * 2)
+    return session
+
+
+COLD = inbox.CACHE_WARM + 60
+
+
+@pytest.mark.parametrize(("prompts", "ago", "told"), [
+    ((), 60, False), (("Be brief.",), 60, False), ((asks.TOLD,), 60, True), ((f"Your role. {asks.TOLD}",), 60, True),
+    ((asks.TOLD, "Be brief."), 60, False),  # opened by hand since, without
+    ((), COLD, True), (("Be brief.",), COLD, True),
+])
+@pytest.mark.parametrize("mode", [Mode.RESUME, Mode.AUTO, Mode.FORK])
+def test_opening_a_session_again_never_costs_it_its_warm_cache(tmp_path, prompts, ago, told, mode):
+    session = used(tmp_path, *prompts, ago=ago)
+    given = launch._answerable(Launch("t", session.cwd, mode, session.session_id)).options
+    assert ("--append-system-prompt-file" in given) is told and "--settings" in given
+
+
+@pytest.mark.parametrize(("prompts", "ago", "told"), [(("Your role.",), 60, False), ((f"Your role. {asks.TOLD}",), 60, True), (("Your role.",), COLD, True)])
+def test_nor_a_member_whose_role_would_change(tmp_path, monkeypatch, prompts, ago, told):
+    session = used(tmp_path, *prompts, ago=ago)
+    lead, api = teams.Member("lead", lead=True), teams.Member("api", "endpoints")
+    team = teams.Team("shop", str(tmp_path), "Sell more.", [lead, api])
+
+    def role_given(launched):
+        return Path(launched.options[launched.options.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
+
+    said = role_given(teams.launch(team, api, resume=session))
+    assert (asks.TOLD in said) is told and said == teams.role(team, api, told)
+    monkeypatch.setattr(teams, "member_of", lambda *a: (team, api))
+    listed = teams.as_member(session, Launch("t", session.cwd, Mode.RESUME, session.session_id), {})
+    assert role_given(launch._answerable(listed)) == said  # from the list, and not told a second way
+    assert asks.TOLD in role_given(teams.launch(team, api))  # a fresh one is
+
+
+def test_a_transcript_that_cannot_be_read_tells_nothing(tmp_path, monkeypatch):
+    session = used(tmp_path, asks.TOLD)
+    assert inbox.may_tell(session.session_id)
+    monkeypatch.setattr(S, "_rfind_record", lambda *a: (_ for _ in ()).throw(OSError("held")))
+    assert not inbox.may_tell(session.session_id)
+    assert inbox.may_tell("") and inbox.may_tell("nobody")

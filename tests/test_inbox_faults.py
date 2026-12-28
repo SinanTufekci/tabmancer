@@ -8,11 +8,13 @@ import subprocess
 import sys
 import time
 import unicodedata
+from datetime import datetime
 
 import pytest
 
 from tabmancer import inbox
 from tabmancer.inbox import NEEDS, TELLS
+from tabmancer.sessions import Exit, Session
 
 
 @pytest.fixture(autouse=True)
@@ -240,3 +242,65 @@ def test_leaving_one_beside_many_holds_the_others_up_only_shortly(monkeypatch):
     took = time.perf_counter() - began
     print(f"{1000 * took:.0f} ms")
     assert took < 1.0  # so long another session waits for its turn
+
+
+# --- taken off the sessions (inbox.take) ----------------------------------------------------------------------------------
+
+def asked(at, words="Shall I commit this?", key="", prompt=None, sid="s1", left_it=False, exit=Exit.RUNNING):
+    """A session whose turn ended with that; prompt: when you last wrote to it."""
+    session = Session(sid, None, exit=exit, for_you=[[key or f"r{at}", at, NEEDS, words, left_it]])
+    session.prompt_at = datetime.fromtimestamp(prompt if prompt is not None else at - 20)
+    return session
+
+
+def take(*sessions):
+    inbox.take(sessions, lambda session: ("cart", "", True))
+    return [(note.words, note.away) for note in inbox.notes()]
+
+
+@pytest.fixture
+def since(monkeypatch):
+    monkeypatch.setattr(inbox, "_done", set())
+    inbox.folder().mkdir(parents=True)
+    path = inbox.folder() / inbox.SINCE
+    path.write_text(str(time.time() - 5 * 86_400), encoding="utf-8")
+    return path
+
+
+def test_the_same_question_about_the_next_thing_is_a_new_one(since):
+    """'Shall I commit this?' ends every other turn: answered yesterday, it is asked again today."""
+    now = time.time()
+    assert take(asked(now - 90_000)) == [("Shall I commit this?", False)]
+    assert take(asked(now - 90_000, prompt=now - 80_000)) == [("Shall I commit this?", True)]  # you answered
+    assert take(asked(now - 50, prompt=now - 300))[0] == ("Shall I commit this?", False)
+
+
+def test_the_same_question_after_you_put_it_away_is_asked_again_only_after_a_word_of_yours(since):
+    """A lead its team wakes says it again at each turn's end: once put away, that is dealt with till you write to it."""
+    now = time.time()
+    take(asked(now - 900, prompt=now - 1000))
+    inbox.put_away([inbox.notes()[0].id])
+    assert take(asked(now - 600, prompt=now - 1000)) == [("Shall I commit this?", True)]
+
+
+@pytest.mark.parametrize("text", ["", "soon", "nan"])
+def test_a_broken_start_does_not_stop_the_inbox_for_good(since, text):
+    since.write_text(text, encoding="utf-8")
+    take(asked(time.time() - 50, words="From before?"))
+    inbox._done.clear()  # the next start
+    time.sleep(0.05)
+    late = asked(time.time(), words="Shall I go on?")
+    time.sleep(0.05)
+    assert ("Shall I go on?", False) in take(late)
+
+
+def test_no_note_of_a_session_no_tab_shows(since):
+    """`claude -p`, or an intern's: neither what its turn ends with nor a line it leaves."""
+    from tabmancer import store
+
+    now, dash = time.time(), store.DashboardStore()
+    dash.sessions = {sid: asked(now - 50, sid=sid, key=sid, left_it=left_it) for sid, left_it in (("p1", True), ("p2", False))}
+    for session in dash.sessions.values():
+        session.entrypoint = "sdk-cli"
+    dash.take_notes()
+    assert inbox.notes() == []

@@ -33,7 +33,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import askhook, asking, asks, claudeupdate, clis, picks, router, teambus, teamtints, wakehook
+from . import askhook, asking, asks, claudeupdate, clis, inbox, picks, router, teambus, teamtints, wakehook
 from .config import Busy, config_dir, locked, read_json, write_json
 from .launch import Launch, Mode, team_window
 from .sessions import (
@@ -1028,9 +1028,9 @@ def quiet_workers_note(team: Team, member: Member) -> str:
             "the user messages you directly in this chat, answer them normally and in full.")
 
 
-def role(team: Team, member: Member) -> str:
-    """The system prompt a member starts with (from a file of its own: role_file)."""
-    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member), asks.TOLD]
+def role(team: Team, member: Member, notes: bool = True) -> str:
+    """The system prompt a member starts with (from a file of its own: role_file); notes: with how to leave you one."""
+    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member), asks.TOLD if notes else ""]
     return " ".join(part for part in parts if part)
 
 
@@ -1271,13 +1271,13 @@ def suggested_size(answer: str, lines: str) -> tuple[int, bool, str]:
 ROLES = "roles"  # in tabmancer's folder: each member's role, <session name>.md
 
 
-def role_file(team: Team, member: Member) -> Path | None:
+def role_file(team: Team, member: Member, notes: bool = True) -> Path | None:
     """The member's role in a file of its own, for --append-system-prompt-file; None when it cannot
     be written. On the command line itself a team's goal went once for each member: with a plan of a
     few pages pasted in as the goal, six tabs came to 38000 characters and none opened (Windows takes
     32767 at most)."""
     path = config_dir() / ROLES / f"{team.session_name(member)}.md"
-    text = role(team, member)
+    text = role(team, member, notes)
     try:
         if not path.is_file() or path.read_text(encoding="utf-8") != text:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -1368,7 +1368,9 @@ def codex_options(team: Team, member: Member) -> tuple[str, ...]:
     return tuple(flags)
 
 
-def options(team: Team, member: Member) -> tuple[str, ...]:
+def options(team: Team, member: Member, resumed: str = "") -> tuple[str, ...]:
+    """A member's own flags; resumed: the session it goes on in, for the words that may cost that one its warm cache
+    (inbox.may_tell; Claude Code alone, the others read their role as a message)."""
     if member.cli == "codex":
         return codex_options(team, member)
     if member.cli == "agy":
@@ -1393,9 +1395,10 @@ def options(team: Team, member: Member) -> tuple[str, ...]:
         tools = rules + ("".join(f",mcp__{MCP_SERVER}__{t}" for t in MCP_ALLOWED) if served is not None else "")
     else:
         tools = "SendMessage,ListAgents" + (f",{rules}" if rules else "")
-    path = role_file(team, member)
+    notes = inbox.may_tell(resumed)
+    path = role_file(team, member, notes)
     told = (("--append-system-prompt-file", str(path)) if path is not None else
-            ("--append-system-prompt", " ".join(role(team, member).split())))
+            ("--append-system-prompt", " ".join(role(team, member, notes).split())))
     return ("--name", team.session_name(member), *member.pick.flags(), *picks.cap_flags(team.cap),
             "--settings", str(settings_file()),
             *((f"--mcp-config={served}",) if served is not None else ()),  # one piece: it takes several
@@ -1561,7 +1564,8 @@ def _member_launch(team: Team, member: Member, resume: Session | None, prompt: s
             prompt = (f"You are resuming your role on team {team.name}. Start `{BUS_CMD} listen {team.name} "
                       f"{member.name}` in the background (run_in_background: true) and continue waiting for messages.")
         return Launch(title=f"{team.name}: {member.name}", cwd=home_of(team, resume.cwd), mode=Mode.RESUME,
-                      session_id=resume.session_id, prompt=prompt, options=options(team, member), env=env)
+                      session_id=resume.session_id, prompt=prompt, options=options(team, member, resume.session_id),
+                      env=env)
     if prompt is None and member.lead and team.decide and not any(not m.lead for m in team.members):
         prompt = (f"Goal: {goal_line(team)} The team is yours to make: decide the members the work needs (at most "
                   f'{team.decide}), add them with {ADD} {team.name} "name: area; ...", then send each its first '
@@ -1770,7 +1774,7 @@ def as_member(session: Session, plain: Launch, saved: dict[str, Team] | None = N
                        env=merged_env, wrapper=_agy_wrapper(team, member),
                        prompt=_first_prompt(team, member, bus_role, plain.prompt, resuming=True),
                        window=team_window(team.name))
-    return replace(plain, title=f"{team.name}: {member.name}", options=options(team, member),
+    return replace(plain, title=f"{team.name}: {member.name}", options=options(team, member, session.session_id),
                    env=merged_env, window=team_window(team.name))
 
 

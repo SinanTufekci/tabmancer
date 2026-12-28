@@ -73,28 +73,36 @@ POLITE = re.compile(  # said to be kind, or offered: nothing waits for it
 TO_YOU = re.compile(  # a question for you to decide or answer, wherever in the reply it stands
     r"^(?:\W|\w+[,:] |(?:so|and|or|now|then|also|one|two|quick|last|next|open|first|second) (?:question[:,]? |thing[:,]? )?)*"
     r"(?:(?:shall|should|may|can|could) (?:i|we)\b|ok(?:ay)? (?:to|if|with)\b|is (?:it|this|that) (?:ok|okay|fine|alright|all right)\b"
-    r"|(?:do|would|did|are|have|can|could|will) you\b|want me to\b|which (?:one|of|\w+)\b.*\b(?:you|i|we)\b"
-    r"|(?:what|how|where|when) (?:\w+ ){0,3}(?:do|would|should|shall) (?:you|i|we)\b)"
+    r"|(?:do|would|did|are|have|can|could|will) you\b|want me to\b)"
     r"|\b(?:or )?(?:shall|should) (?:i|we)\b|\b(?:do|would|did) you (?:want|like|prefer|mean|agree|approve)\b"
     r"|\w[ae]?y?[aeiu][yl]?im mi\b|\b\w+[ae]l?[yl]?im mi\b|\b(?:mi|mu)s[iu]n(?:[iu]z)?\b|\b\w+s[iu]n(?:lar)? m[iu]\b"
     r"|\bm[iu] \w+(?:s[iu]n|l[iu]m)\b|\w[dt][iu]n(?:[iu]z)? m[iu]\b"
     r"|\bister m[iu]s\w+|\bistersin\w*|\bhangisi\w*|\bne dersin\w*|\btercih\w*|\bolur mu\b|\buygun mu\b|\bonay\w* (?:var mi|veriyor)")
+WHICH = re.compile(  # ...and one that a text also puts to its reader, to answer it: only where nothing follows it
+    r"^(?:\W|\w+[,:] |(?:so|and|or|now|then|also|one|two|quick|last|next|open|first|second) (?:question[:,]? |thing[:,]? )?)*"
+    r"(?:which (?:one|of|\w+)\b.*\b(?:you|i|we)\b|(?:what|how|where|when) (?:\w+ ){0,3}(?:do|would|should|shall) (?:you|i|we)\b)")
+ANSWER = re.compile(r"^\W*(?:yes|no|nope|not|never|evet|hayir|yok)\b(?! (?:der\w+|ise|means)\b)")  # what the next sentence begins with when it answers itself
+TELLING = re.compile(r"\b(?:ask(?:s|ed|ing)|sa(?:ys|id)|wr(?:ites|ote)|sormus(?!tum)\w*|sord\w+|soruyor\w*|dedi\w*|diyor\w*)\b[^?]*:")  # somebody's question
+OFFERED = re.compile(r"\bif you(?:'d| would)? (?:want|like|wish)\b|\b(?:ister|diler)sen(?:iz)?\b")
 WHY = re.compile(r"^(?:\W|and |so |but |peki |ama )*(?:why|how come|what (?:happened|changed|was|is|are|does|did|went)|who|neden|niye|niçin|nicin|ne oldu|ne degisti|nedir|bu ne)\b")
 NEEDED = re.compile(  # no question, and yet it waits for you
-    r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run|test|publish|push|deploy|move)|before|from you|so (?:i|that i))\b"
+    r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run(?! before| after| first)|test|publish|push|deploy|move)|before (?:i(?!'m| am)|we|going)|from you|so (?:that )?i can)\b"
     r"|\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|from you)\b"
-    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|reply|word)\b"
+    r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|reply|word)\b(?= (?:on|to|for|before|about|first|and|here)\b|\W*$|[.,;:!)])"
     r"|\bi(?:'ll| will| can)\b.*\b(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b"
-    r"|^(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b.*\bi(?:'ll| will| can)\b"
+    r"|^(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b.*\bi(?:'ll| will| can(?! see))\b"
+    r"|\byou(?:'ll| will)? need to\b.*\b(?:then|so) i can\b|\bplease run\b.*\b(?:tell|send|paste|show|share)\b|\bsay the word\b"
     r"|\bplease (?:confirm|choose|pick|decide|approve|send|provide|paste|share|reply|answer|sign in|log in|tell me|let me know (?:which|whether|if you (?:want|prefer|agree)|how you|what you))\b"
-    r"|^(?:tell me|let me know) (?:which|whether|how you|what you (?:want|prefer|decide))\b"
+    r"|^(?:tell me|let me know) (?:which|whether|if i should|how you|what you (?:want|prefer|decide))\b"
     r"|\bi (?:can't|cannot|can not) (?:go on|continue|proceed|finish|do (?:it|this|that)) (?:without|until|before)\b"
     r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\bonay[iu]n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
+    r"|\bonay verirsen(?:iz)?\b|\b\w+m[ae]m icin\b.*\b(?:lazim|gerekiyor|gerek)\b|\b(?:senin|sizin) \w+m[ae]n(?:iz)? (?:lazim|gerekiyor|gerek)\b"
     r"|\b(?:kararini|cevabini|yanitini|onayini|secimini|donusunu) bekliyorum\b"
     r"|\b(?:senden|sizden) (?:\w+ ){0,5}(?:gerekiyor|gerek|lazim|bekliyorum)\b|\bbana (?:\w+ ){0,6}(?:gerekiyor|gerek|lazim)\b"
     r"|\blutfen (?:\w+ ){0,8}(?:sec|onayla|soyle|yaz|gonder|paylas|yapistir|bildir|ver|giris yap|cevapla|yanitla)(?:in|iniz|un|unuz|yin|yiniz)?\b")
 NOT_NEEDED = re.compile(
-    r"'n?[iu]n (?:\S+ )?(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]\b|\bwill be waiting\b|"
+    r"'n?[iu]n (?:\S+ )?(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]\b|\bwill be waiting\b"
+    r"|\b(?!senin\b|sizin\b|icin\b|soru)\w{2,}[iu]n (?:kararini|cevabini|yanitini|onayini|secimini|donusunu) bekliyorum\b|"
     r"\b(?:no need|don't need|doesn't need|do not need|does not need|didn't need|needn't|no longer|nothing (?:is )?(?:needed|waiting|to do))\b"
     r"|\bif you(?:'d| would)? (?:want|like|wish|prefer|need|ever)\b|\bfeel free\b|\bany(?:thing|time)\b"
     r"|\bgerek (?:yok|kalmadi|kalmaz|olmadi)\b|\bgerekmiyor\b|\bgerekmez\b|\bbeklemi?yor (?:degil)\b|\bister(?:sen|seniz)\b|\bdilersen\w*\b|\bihtiyac\w* (?:yok|kalmadi)\b")
@@ -102,24 +110,30 @@ NOT_NEEDED = re.compile(
 
 def wanted(reply: str) -> str:
     """What a finished reply asks you for, in its own words, one line for each ask; "" when it asks nothing, or it is not
-    sure. One that left you a note asks no more than that."""
-    if left(reply):
+    sure. One that left you a note of what it needs asks no more than that."""
+    notes = left(reply)
+    if any(kind == NEEDS for kind, _ in notes):
         return ""
-    said = [part for part in parts(reply) if part.sentences]
+    said = [part for part in parts(reply) if part.sentences and not (notes and _LINE.match(part.words))]
     out: list[str] = []
+    offered = False  # the list being read is of what it could do
     for n, part in enumerate(said):
-        if part.quoted:
-            continue
         sentences = part.sentences
+        if not part.listed:
+            offered = sentences[-1].endswith(":") and bool(OFFERED.search(fold(sentences[-1])))
+        if part.quoted or part.listed and offered:
+            continue
         for k, sentence in enumerate(sentences):
             plain = fold(QUOTED.sub("x", sentence))
-            if POLITE.search(plain):
+            if POLITE.search(plain) or TELLING.search(plain):
                 continue
             if ENDS_ASKING.search(QUOTED.sub("x", sentence).rstrip()):
                 last = k == len(sentences) - 1
+                if not last and ANSWER.search(fold(sentences[k + 1])):
+                    continue
                 if WHY.search(plain) and not (last and n == len(said) - 1):
                     continue  # it goes on to say why
-                if TO_YOU.search(plain) or last and n == len(said) - 1:
+                if TO_YOU.search(plain) or last and (n == len(said) - 1 or WHICH.search(plain)):
                     out.append(sentence)
             elif NEEDED.search(plain) and not NOT_NEEDED.search(plain):
                 out.append(sentence)
@@ -132,6 +146,7 @@ def wanted(reply: str) -> str:
 # --- what it leaves on purpose -----------------------------------------------------------------------------
 
 NEEDS, TELLS = "needs", "tells"
+MARK = f"[inbox {NEEDS}]"  # in TOLD, however it is worded: a prompt with it told its session
 TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
     "The user may be in another tab and not see this one. When you need something from them while you work on, or they "
     "should know something now, write it in your reply, on a line of its own that begins with [inbox needs] or "

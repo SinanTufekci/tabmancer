@@ -92,3 +92,19 @@ def test_the_demo_reads_the_same_on_any_machine(tmp_path, monkeypatch):
     ids = [s.session_id for s in sessions.find_sessions(quick=True) if s.cli == "claude"]
     monkeypatch.setattr(sessions, "_glob", lambda folder, pattern: list(reversed(glob(folder, pattern))))
     assert [s.session_id for s in sessions.find_sessions(quick=True) if s.cli == "claude"] == ids == sorted(ids)
+
+
+def test_the_demos_sessions_left_you_notes_and_reading_them_adds_none(tmp_path, monkeypatch):
+    from tabmancer import inbox, sessions, store
+
+    monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: live)
+    live = demo.prepare(tmp_path / "home")
+    notes = inbox.notes()
+    assert [note.words for note in notes] == [words for _, _, _, words, _ in demo.INBOX]  # whole, the newest first
+    assert [note.kind for note in notes if not (note.read or note.away)] == ["needs", "needs", "needs", "tells"]
+    assert [note.away for note in notes].count(True) == 1 and max(len(note.words) for note in notes) > 400
+    dash = store.DashboardStore()
+    dash.poll()
+    named = {session.session_id: session.title for session in dash.sessions.values()}
+    assert inbox.notes() == notes and all(note.who == (named[note.session_id] if not note.team else note.who) for note in notes)
+    assert {(note.team, note.who) for note in notes if note.team} == {("shop", "tests"), ("shop", "lead")}

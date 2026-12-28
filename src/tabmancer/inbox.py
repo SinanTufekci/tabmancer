@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 FOLDER = "inbox"
 NEEDS, TELLS = asks.NEEDS, asks.TELLS  # it needs something of you, or you should know something
 KINDS = (NEEDS, TELLS)
+CACHE_WARM = 3600  # seconds a session's context stays in the prompt cache after its last use, at most
 MOST = 600  # letters of a note
 AN_HOUR = 10  # notes one session can leave in one; what comes on top shares one note a kind, with the newest words
 HOUR = 3600.0
@@ -228,7 +229,8 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
     return note
 
 
-Whose = Callable[["Session"], tuple[str, str, bool]]  # (its name, its team or "", whether what its turn ends with is for you)
+# (its name, its team or "", whether what its turn ends with is for you); None: no notes of it, no tab shows it
+Whose = Callable[["Session"], "tuple[str, str, bool] | None"]
 TOLD = "inbox-told.md"  # asks.TOLD, for --append-system-prompt-file
 SINCE = "since"  # a file of the folder: when the first tabmancer with an inbox ran here
 _done: set[tuple[str, str]] = set()  # (folder, key): made into a note by this process, or known to be none
@@ -252,13 +254,16 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
             _mark([note], "read", "away")
     since = max(_since(), time.time() - KEEP) if fresh else 0.0
     for session in fresh:
-        who, team, ends_for_you = whose(session)
+        if (named := whose(session)) is None:
+            continue
+        who, team, ends_for_you = named
         for key, at, kind, words, left in session.for_you:
             if (here, key) in _done:
                 continue
             if at >= since and (left or ends_for_you and session.exit.value == "running"):
                 before = [] if left else [note for note in asked if note.session_id == session.session_id]
-                if not any(note.words == clip(plain(words)) for note in before):
+                written = session.prompt_at.timestamp() if session.prompt_at else 0.0  # the same words after it: asked anew
+                if not any(note.words == clip(plain(words)) and note.at >= written for note in before):
                     leave(words, kind, session_id=session.session_id, who=who, team=team, cli=session.cli, cwd=session.cwd,
                           left=left, key=key, at=at)
                     _mark([note for note in before if not note.away], "read", "away")
@@ -272,16 +277,39 @@ def told_file() -> Path:
     return path
 
 
+def may_tell(session_id: str) -> bool:
+    """Whether a session opened now is told how to leave a note. Its system prompt stands before all it has said, so
+    another one has its whole context written into the cache anew. So one opened again is told when it was before (the
+    same prompt then), or when its cache is cold and nothing is lost: last used over an hour ago. "" is a new one, or
+    `claude --continue`, which tabmancer types only where it knows no recent session."""
+    from . import sessions
+
+    path = sessions.transcript_path(session_id) if session_id else None
+    if path is None:
+        return True
+    try:
+        if time.time() - path.stat().st_mtime > CACHE_WARM:
+            return True
+        with open(path, "rb") as f:  # what Claude Code last sent before the talk, kept in the transcript
+            record = sessions._rfind_record(f, path.stat().st_size, b'"type":"prompt_snapshot"')
+    except OSError:
+        return False  # a note less, never a context paid for twice
+    given = ((record or {}).get("attachment") or {}).get("systemPrompt")
+    return any(asks.MARK in part for part in given if isinstance(part, str)) if isinstance(given, list) else False
+
+
 def _since() -> float:
     path = folder() / SINCE
     try:
-        return float(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        now = time.time()
-        folder().mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not path.exists():
-            path.write_text(str(now), encoding="utf-8")
-        return now
+        said = float(path.read_text(encoding="utf-8"))
+        if _is_time(said):
+            return said
+    except (FileNotFoundError, ValueError):  # the first time, or cut short: begun again
+        pass
+    folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    now = time.time()
+    config.write_text(f"{FOLDER}/{SINCE}", str(now))
+    return now
 
 
 def _taken(called: str) -> None:

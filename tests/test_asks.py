@@ -29,6 +29,9 @@ from tabmancer import asks
     ("Bu renk uygun mu, yoksa mavi mi kalsın?", "Bu renk uygun mu, yoksa mavi mi kalsın?"),
     ("Yedeği aldınız mı? Almadıysanız bekleyelim.", "Yedeği aldınız mı?"),
     ("Lütfen anahtarı gönder.", "Lütfen anahtarı gönder."),
+    ("Şunu söyler misin: yenisi daha iyi mi? Evet dersen alırız.", "Şunu söyler misin: yenisi daha iyi mi?"),
+    ("Beş sorunun cevabını bekliyorum.", "Beş sorunun cevabını bekliyorum."),
+    ("Geçen sefer sormuştum: kabloyu taktın mı?", "Geçen sefer sormuştum: kabloyu taktın mı?"),
 ])
 def test_what_waits_for_you(reply, words):
     assert asks.wanted(reply) == words
@@ -46,6 +49,7 @@ def test_what_waits_for_you(reply, words):
     "> Shall I open a pull request?\n\nThat is what it said, and I did.",
     "| Question | Answer |\n|---|---|\n| Shall I? | yes |",
     "## What should we do?\nNothing, it is mended.",
+    "I need one more look at the tests before I'm done.",
     "You don't need to do anything.", "No need for your approval, it is a small one.", "If you want, I can add a test.",
     "Lead'in yanıtını bekliyorum.", "Bu teknik bir karar, sizin onayınızı gerektirmiyor.", "Onayına gerek yok, küçük bir iş.",
     "Bitince haber veririm.", "The API needs a key for each call.", "The form awaits your users' input.",
@@ -73,7 +77,7 @@ def test_words_about_notes_are_none(reply):
 
 def test_what_a_session_is_told_can_stand_on_a_command_line():
     assert not set(asks.TOLD) & set("\"';%&|<>^`$\n") and len(asks.TOLD) < 520
-    assert asks.left(asks.TOLD) == []
+    assert asks.left(asks.TOLD) == [] and asks.MARK in asks.TOLD
 
 
 @pytest.mark.parametrize("piece", ["a. ", "*", "[", "- ", "a\n", "_a", "[inbox needs] a b\n", "you ", "i need ", "'a ", "mi ", "Shall I? ", "senden "])
