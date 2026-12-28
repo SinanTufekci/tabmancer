@@ -1,0 +1,224 @@
+"""What can go wrong with the inbox's notes (inbox.py): files held or half there, a session that floods it, several
+writers of one session, words you have not seen yet, letters of every kind."""
+
+import json
+import os
+import random
+import subprocess
+import sys
+import time
+import unicodedata
+
+import pytest
+
+from tabmancer import inbox
+from tabmancer.inbox import NEEDS, TELLS
+
+
+@pytest.fixture(autouse=True)
+def own_folder(tmp_path, monkeypatch):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
+
+
+def left(words="Which colour for the cart?", session="s1", who="ui", **more):
+    return inbox.leave(words, session_id=session, who=who, team="shop", cwd="C:/demo/shop", **more)
+
+
+def by_id(note):
+    return next((one for one in inbox.notes() if one.id == note.id), None)
+
+
+def another_process(monkeypatch):
+    """From here on nothing is known from before, as in a session's own `tabmancer`, which starts anew for each note."""
+    monkeypatch.setattr(inbox, "_seen", {})
+    monkeypatch.setattr(inbox, "_shown", {})
+
+
+# --- files ----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("problem", [PermissionError, "later version"])
+def test_what_you_did_with_a_note_outlives_a_moment_it_cannot_be_read(monkeypatch, problem):
+    """A scanner or a backup holds the file while a session leaves another note: what you put away stays away."""
+    read, away = left("Read"), left("Away")
+    inbox.mark_read([read.id])
+    inbox.put_away([away.id])
+    another_process(monkeypatch)
+    with monkeypatch.context() as held:
+        def hold(path, name, real=inbox._note):
+            if name in (read.id, away.id):
+                if problem is PermissionError:
+                    raise PermissionError(path)
+                return None  # a kind this version does not know
+            return real(path, name)
+        held.setattr(inbox, "_note", hold)
+        left("New", session="s2")
+    another_process(monkeypatch)
+    assert by_id(read).read and by_id(away).away
+
+
+def test_marks_outlive_a_folder_that_cannot_be_listed(monkeypatch):
+    away = left("Away")
+    inbox.put_away([away.id])
+    another_process(monkeypatch)
+    real, calls = os.scandir, []
+
+    def once(path="."):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError(path)
+        return real(path)
+
+    with monkeypatch.context() as held:
+        held.setattr(inbox.os, "scandir", once)
+        try:
+            left("New", session="s2")
+        except OSError:
+            pass  # not kept, and said so, is as good
+    assert by_id(away).away
+
+
+def test_words_changed_in_one_tick_of_the_clock_are_seen():
+    """A file's time moves in steps: newer words as long as the old ones, written within one, are newer all the same."""
+    now = time.time()
+    for k in range(inbox.AN_HOUR):
+        left(f"Note {k}", at=now + k)
+    for k in range(200):
+        words = f"Over {k:03d}"
+        left(words, at=now + 100 + k / 1000)
+        assert inbox.notes()[0].words == words
+
+
+@pytest.mark.parametrize("at", [-1.0, 1.8e12, float("inf"), float("nan")])
+def test_a_time_that_is_none_is_refused_or_shown(at):
+    """1.8e12: milliseconds, as some records have them. Never a note that is said to be kept and does not show."""
+    try:
+        note = left(at=at)
+    except (ValueError, OverflowError):
+        assert inbox.notes() == []
+        return
+    assert by_id(note) is not None
+
+
+def test_a_folder_of_a_notes_name_is_left_alone():
+    note = left()
+    (inbox.folder() / "a-folder-here.json").mkdir()
+    (inbox.folder() / "b-folder-here.away").mkdir()
+    assert inbox.notes() == [note]
+    left("Another")
+    assert (inbox.folder() / "a-folder-here.json").is_dir() and (inbox.folder() / "b-folder-here.away").is_dir()
+
+
+@pytest.mark.parametrize("cwd", ["C:/demo/two  spaces", "/home/a/" + "deep/" * 120 + "end", "/home/a/می\u200cخواهم"])
+def test_the_folder_of_a_session_is_kept_letter_by_letter(cwd):
+    """Else 'go to' opens a folder that is not there."""
+    note = inbox.leave("Shall I?", session_id="s1", cwd=cwd)
+    assert note.cwd == cwd and by_id(note).cwd == cwd
+
+
+# --- too many ---------------------------------------------------------------------------------------------------
+
+def test_a_new_name_is_no_new_hour():
+    now = time.time()
+    for k in range(3 * inbox.AN_HOUR):
+        left(f"Note {k}", who=f"name {k // inbox.AN_HOUR}", at=now + k)
+    assert len(inbox.notes()) == inbox.AN_HOUR + 1
+
+
+def test_a_flood_from_several_processes_of_one_session_is_counted_whole():
+    code = ("import sys; from tabmancer import inbox\n"
+            "for k in range(10): inbox.leave(f'{sys.argv[1]} {k}', session_id='s1', who='ui')")
+    writers = [subprocess.Popen([sys.executable, "-c", code, name], env=dict(os.environ)) for name in "abc"]
+    assert [w.wait(60) for w in writers] == [0, 0, 0]
+    kept = inbox.notes()
+    shared = [note for note in kept if note.id.startswith(inbox.OVER)]
+    assert len(kept) == inbox.AN_HOUR + 1 and len(shared) == 1
+    assert inbox.AN_HOUR + 1 + shared[0].more == 30  # none unsaid
+
+
+def test_a_note_that_tells_is_not_put_away_as_it_comes(monkeypatch):
+    monkeypatch.setattr(inbox, "STAY", 3)
+    now = time.time()
+    for k in range(3):
+        left(f"Needs {k}", at=now + k)
+    new = left("Know this", kind=TELLS, at=now + 5)
+    assert not by_id(new).away
+
+
+def test_your_window_marks_only_words_it_has_given_you():
+    """The window itself leaves notes too (READ), on a thread of its own: that is no look of yours."""
+    now = time.time()
+    for k in range(inbox.AN_HOUR + 1):
+        left(f"Note {k}", at=now + k)
+    seen = inbox.notes()[0]
+    code = "from tabmancer import inbox; inbox.leave('Newer', session_id='s1', who='ui', team='shop')"
+    subprocess.run([sys.executable, "-c", code], env=dict(os.environ), check=True)
+    left("Shall I?", session="s2", left=False, key="turn-1")
+    inbox.put_away([seen.id])
+    newer = by_id(seen)
+    assert newer.words == "Newer" and not newer.read and not newer.away
+
+
+def test_what_you_put_away_comes_not_back_with_its_reply():
+    """The reply is still the session's last one, at each look and each start."""
+    note = left("Shall I?", left=False, key="turn-1", at=time.time() - 13 * 86_400)
+    inbox.put_away([note.id])
+    for _ in range(3):
+        assert left("Shall I?", left=False, key="turn-1").away
+    assert len(inbox.notes()) == 1
+
+
+# --- letters ------------------------------------------------------------------------------------------------------
+
+ODD = ["<img src=http://127.0.0.1:9/x>", "&amp;", "[red]", "[link=file:///c]x[/link]", "\x1b[31m", "\x1b]8;;http://x\x07", "\x9b1m",
+       "\u202e", "\u2066", "\u200b", "\ufeff", "\x00", "\r", "\n", "\n\n\n", "\t", "\u2028", "\ud83d", "\udc4d", "e\u0301", "👩\u200d🚀",
+       "👍🏽", "🇹🇷", "1\ufe0f\u20e3", "İıŞğ", "漢字", "مرحبا", "می\u200cخواهم", " ", "  ", "word", "x" * 40, "…", "\\n", "`rm -rf /`", "$(x)"]
+
+
+def test_words_of_every_kind_come_out_plain_and_the_same_each_time():
+    chance = random.Random(61)
+    for _ in range(400):
+        words = "".join(chance.choice(ODD) for _ in range(chance.choice((1, 3, 12, 90, 300))))
+        kept = inbox.clip(inbox.plain(words))
+        assert len(kept) <= inbox.MOST and inbox.clip(inbox.plain(kept)) == kept
+        assert not [c for c in kept if c != "\n" and c not in "\u200c\u200d" and unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp")]
+        kept.encode("utf-8")
+
+
+def test_markup_and_commands_are_kept_as_letters():
+    words = "<b>x</b> &amp; [red]y[/red] [a](http://x) $(calc) `rm -rf /`"
+    note = left(words)
+    assert by_id(note).words == words
+
+
+@pytest.mark.parametrize("sign", ["🇹🇷", "👍🏽", "👩\u200d🚀", "1\ufe0f\u20e3", "e\u0301"])
+def test_no_sign_is_cut_in_half(sign):
+    for before in range(inbox.MOST - 2 * len(sign) - 1, inbox.MOST):
+        kept = inbox.clip("y" * before + sign + "z" * 30)
+        rest = kept.rstrip("…").lstrip("y")
+        assert rest in ("", sign) or rest.startswith(sign), (before, rest.encode("unicode_escape"))
+
+
+@pytest.mark.parametrize("words", ["Tamam \U0001fae1", "\U0001fae8", "می\u200cخواهم"])
+def test_letters_this_python_does_not_know_stay(words, monkeypatch):
+    """Python 3.10's tables end with Unicode 13: a later emoji has no kind there (Cn). And the joiner that Persian needs."""
+    real = unicodedata.category
+    monkeypatch.setattr(inbox.unicodedata, "category", lambda c: "Cn" if ord(c) in (0x1FAE1, 0x1FAE8) else real(c))
+    assert inbox.plain(words) == words
+
+
+# --- how long it takes ----------------------------------------------------------------------------------------------
+
+def test_leaving_one_beside_many_holds_the_others_up_only_shortly(monkeypatch):
+    note = left()
+    data = json.loads((inbox.folder() / f"{note.id}.json").read_text(encoding="utf-8"))
+    for k in range(600):
+        name = f"many-{k:05d}"
+        (inbox.folder() / f"{name}.json").write_text(json.dumps(data | {"id": name, "session_id": f"o{k}"}), encoding="utf-8")
+        (inbox.folder() / f"{name}.away").touch()
+    inbox.notes()  # Windows looks through a new file the first time it is opened: 5 ms each, and none of ours
+    another_process(monkeypatch)
+    began = time.perf_counter()
+    left("New", kind=NEEDS, session="s9")
+    took = time.perf_counter() - began
+    print(f"{1000 * took:.0f} ms")
+    assert took < 1.0  # so long another session waits for its turn
