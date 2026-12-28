@@ -103,6 +103,7 @@ class Unread(NamedTuple):
     weight: float
     at: float
     needs: bool = False  # of a note to you: it wants something
+    stands: bool = False  # it is there at once: no message brings it
 
 
 class Note(NamedTuple):

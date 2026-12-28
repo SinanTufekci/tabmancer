@@ -60,6 +60,7 @@ LOOKS = 0.35  # seconds before a message is there its receiver looks at it...
 GLAD = 0.40  # ...and after it, a short glad blink
 LETTER = 5.8  # half as wide as a letter is, in world units (never under LETTER_LEAST pixels)
 LETTER_LEAST = 4.2
+NOTES_FLY = 3  # so many of the notes one reading brings are seen to come, one behind the other
 
 Point = tuple[float, float]
 
@@ -351,6 +352,7 @@ class Flights:
 
     notes: tuple[Note, ...] = ()  # those left for you that you have not dealt with, the oldest first
     notes_met: set[str] | None = None  # those that were here before; None: none was read yet
+    notes_fly: frozenset[str] = frozenset()  # those of the last reading that come as messages
 
     def set_notes(self, notes: Iterable[Note]) -> None:
         """The notes that wait for you. A new one sets out with the reading it came with (notes_leave), so that its session
@@ -366,15 +368,18 @@ class Flights:
     def notes_unread(self, only: set[str] | None = None) -> list[Unread]:
         """They as the mail beside your ring; only: of these."""
         keys = {n.session: n.key for n in self.space.alive() if n.session}
-        return [Unread((note.id, "", 0.0), keys.get(note.session, ""), weighs(note.letters), note.at, note.needs)
+        return [Unread((note.id, "", 0.0), keys.get(note.session, ""), weighs(note.letters), note.at, note.needs, note.id not in self.notes_fly)
                 for note in self.notes if only is None or note.id in only]
 
     def notes_new(self) -> list[Spoken]:
-        """Those that came with this reading, as messages: what needs something goes as a question, what tells as plain words."""
+        """Those that came with this reading, as messages: what needs something goes as a question, what tells as plain words. Of
+        many at once only some fly, those that come to lie on top of what is seen of the stack; the others are there."""
         met, keys = self.notes_met, {n.session: n.key for n in self.space.alive() if n.session}
-        return [] if met is None else [
-            Spoken(keys[note.session], YOU, "question" if note.needs else "plain", weighs(note.letters), note=True)
-            for note in self.notes if note.id not in met and note.session in keys]
+        new = [] if met is None else [(k, note) for k, note in enumerate(self.notes) if note.id not in met and note.session in keys]
+        first = max(0, sum(k < pixelheads.MOST for k, _note in new) - NOTES_FLY)
+        fly = [note for _k, note in new[first:first + NOTES_FLY]]
+        self.notes_fly = frozenset(note.id for note in fly)
+        return [Spoken(keys[note.session], YOU, "question" if note.needs else "plain", weighs(note.letters), note=True) for note in fly]
 
     def notes_leave(self, new: Iterable[Spoken]) -> None:
         for said in new:

@@ -209,7 +209,7 @@ class Flows:
     @staticmethod
     def before(e: Going, g: Going, now: float, heard: float) -> bool:
         """Whether g has to wait for e, that was said before it."""
-        if (e.a, e.b) == (g.a, g.b):
+        if (e.a, e.b) == (g.a, g.b) or e.note and g.note:  # notes to you go one behind the other, whoever they are of
             return e.flow is None or now < e.start + e.flow.passes + BEHIND
         return (e.a, e.b) == (g.b, g.a) and (e.flow is None or e.flow.heard(now) < heard)
 

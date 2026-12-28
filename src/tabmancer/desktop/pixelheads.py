@@ -447,6 +447,9 @@ class Notes(Stack):
 
     def tell(self, unread: Sequence[Unread], colour, now: float, quiet: bool) -> None:
         super().tell(unread, colour, now, quiet)
+        for b in self.blocks:
+            if b.into is None and b.unread.stands:
+                b.into, b.on = now, now + 0.3
         self.end = math.inf if self.blocks else now
 
     def swallow(self, b: Block, now: float) -> None:

@@ -140,6 +140,26 @@ def test_more_than_are_seen_are_told_by_the_dots(space):
     assert len(space.scenes.stacks[YOU].show(space.clock.at, space.scenes.stage).under) == five + 3
 
 
+def test_of_many_at_once_three_come_one_behind_the_other_and_the_rest_stand_there(space):
+    reading(space)
+    names = ["api", "ui", "docs", "c1"]
+    many = [note(f"{i:02}", names[i % 4], needs=i % 2 == 0, at=float(i)) for i in range(12)]
+    going = reading(space, *many)
+    assert [a for a, *_ in going] == ["shop/docs", "/c1", "shop/api"]  # the third to the fifth: the top of what is seen
+    assert [g.how.arrive for g in space.flows.going] == ["beside you 2", "beside you 3", "beside you 4"]
+    fly(space, 0.5)
+    lie = [b.unread.id[0] for b in blocks(space) if b.into is not None and b.on < space.clock.at]
+    assert len(blocks(space)) == 12 and lie == [n.id for n in many[:2] + many[5:]]
+    assert sum(g.begun for g in space.flows.going) == 1
+    starts = []
+    while space.flows.going:
+        fly(space, 1 / 30)
+        starts = [g.flow.start for g in space.flows.going if g.begun and g.flow is not None and g.flow.start not in starts] + starts
+    fly(space, 0.1)
+    assert len(set(starts)) == 3 and all(b.on < space.clock.at for b in blocks(space))
+    assert reading(space, *many) == [] and len(blocks(space)) == 12
+
+
 def test_your_answer_takes_it_along(space):
     reading(space, note("1"), note("2", "ui"))
     space.set_notes([note("2", "ui")])  # put away as the answer is out
