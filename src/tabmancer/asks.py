@@ -132,6 +132,7 @@ def wanted(reply: str) -> str:
 # --- what it leaves on purpose -----------------------------------------------------------------------------
 
 NEEDS, TELLS = "needs", "tells"
+MARK = f"[inbox {NEEDS}]"  # in TOLD, however it is worded: a prompt with it told its session
 TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
     "The user may be in another tab and not see this one. When you need something from them while you work on, or they "
     "should know something now, write it in your reply, on a line of its own that begins with [inbox needs] or "

@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 FOLDER = "inbox"
 NEEDS, TELLS = asks.NEEDS, asks.TELLS  # it needs something of you, or you should know something
 KINDS = (NEEDS, TELLS)
+CACHE_WARM = 3600  # seconds a session's context stays in the prompt cache after its last use, at most
 MOST = 600  # letters of a note
 AN_HOUR = 10  # notes one session can leave in one; what comes on top shares one note a kind, with the newest words
 HOUR = 3600.0
@@ -270,6 +271,27 @@ def told_file() -> Path:
     if not path.is_file() or path.read_text(encoding="utf-8") != asks.TOLD:
         config.write_text(TOLD, asks.TOLD)
     return path
+
+
+def may_tell(session_id: str) -> bool:
+    """Whether a session opened now is told how to leave a note. Its system prompt stands before all it has said, so
+    another one has its whole context written into the cache anew. So one opened again is told when it was before (the
+    same prompt then), or when its cache is cold and nothing is lost: last used over an hour ago. "" is a new one, or
+    `claude --continue`, which tabmancer types only where it knows no recent session."""
+    from . import sessions
+
+    path = sessions.transcript_path(session_id) if session_id else None
+    if path is None:
+        return True
+    try:
+        if time.time() - path.stat().st_mtime > CACHE_WARM:
+            return True
+        with open(path, "rb") as f:  # what Claude Code last sent before the talk, kept in the transcript
+            record = sessions._rfind_record(f, path.stat().st_size, b'"type":"prompt_snapshot"')
+    except OSError:
+        return False  # a note less, never a context paid for twice
+    given = ((record or {}).get("attachment") or {}).get("systemPrompt")
+    return any(asks.MARK in part for part in given if isinstance(part, str)) if isinstance(given, list) else False
 
 
 def _since() -> float:

@@ -565,7 +565,8 @@ def _answerable(launch: Launch) -> Launch:
     if launch.cli != "claude" or launch.mode is Mode.ATTACH or launch.options[:1] == ("auth",) or "--settings" in launch.options:
         return launch
     try:
-        told = () if any(o.startswith("--append-system-prompt") for o in launch.options) else (
+        told = () if (any(o.startswith("--append-system-prompt") for o in launch.options)
+                      or not inbox.may_tell(launch.session_id)) else (
             "--append-system-prompt-file", str(inbox.told_file()))  # a file: many tabs share one command line
         return replace(launch, options=(*launch.options, "--settings", str(asking.settings_file()), *told))
     except OSError:

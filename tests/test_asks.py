@@ -73,7 +73,7 @@ def test_words_about_notes_are_none(reply):
 
 def test_what_a_session_is_told_can_stand_on_a_command_line():
     assert not set(asks.TOLD) & set("\"';%&|<>^`$\n") and len(asks.TOLD) < 520
-    assert asks.left(asks.TOLD) == []
+    assert asks.left(asks.TOLD) == [] and asks.MARK in asks.TOLD
 
 
 @pytest.mark.parametrize("piece", ["a. ", "*", "[", "- ", "a\n", "_a", "[inbox needs] a b\n", "you ", "i need ", "'a ", "mi ", "Shall I? ", "senden "])
