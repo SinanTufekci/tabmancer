@@ -192,6 +192,7 @@ opened() {  # the window as the menu starts it, no shell behind it: up after som
   mkdir -p "$H/bin of mine" "$H.window"; printf '#!/bin/sh\nexit 1\n' > "$H/bin of mine/claude"; chmod +x "$H/bin of mine/claude"
   printf 'export PATH="$HOME/bin of mine:$PATH"\n' > "$H/rc"; [ ! -f "$H/$rc" ] || cat "$H/$rc" >> "$H/rc"; cp "$H/rc" "$H/$rc"
   is "from the menu it finds a claude that only $rc knows" finds_claude
+  if [ -z "$whole" ] && ! py -c 'import PySide6.QtGui' 2> /dev/null; then skip "its window: Qt cannot start without the libraries missing here"; return; fi
   lacks=$(lacking); screen=''
   if [ -z "$mac$lacks" ] && command -v Xvfb > /dev/null && command -v xwininfo > /dev/null; then
     screen=:$((90 + $$ % 900)); Xvfb "$screen" -screen 0 1600x1000x24 > "$T/xvfb" 2>&1 & xvfb=$!; sleep 3
@@ -212,10 +213,13 @@ from_menu() {  # what a desktop hands a program: no TERM, a short PATH, no uv, n
     ${libpath:+"LD_LIBRARY_PATH=$libpath"} perl -MPOSIX -e "$apart" env "$@"
 }
 finds_claude() {
-  from_menu "$H/.local/share/uv/tools/tabmancer/bin/python" -c 'import shutil
+  from_menu "$H/.local/share/uv/tools/tabmancer/bin/python" -c 'import os, shutil, time
 from tabmancer import loginshell
-print(shutil.which("claude")); loginshell.take(loginshell.ask()); print(shutil.which("claude"))' > "$T/found"
-  cat "$T/found"; [ "$(tail -n 1 "$T/found")" = "$H/bin of mine/claude" ]
+print("before:", shutil.which("claude")); began = time.monotonic(); asked = loginshell.ask(); loginshell.take(asked)
+print("asked:", asked and asked.shell and asked.shell.args[0], round(time.monotonic() - began, 1), "s; PATH", os.environ["PATH"])
+print(shutil.which("claude"))' > "$T/found"
+  cat "$T/found"; echo "a new home has: $(ls -A /etc/skel 2>/dev/null | tr '\n' ' ')"; (cd "$H" && grep -n bashrc .bash_profile .bash_login .profile)
+  [ "$(tail -n 1 "$T/found")" = "$H/bin of mine/claude" ]
 }
 up() { ours; [ -n "$(ours)" ] && ls "$H/.config/tabmancer" && ! grep -E 'Traceback|could not|Error' "$T/window"; }
 known() {
