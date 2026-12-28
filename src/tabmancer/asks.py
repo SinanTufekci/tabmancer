@@ -216,6 +216,27 @@ def same_matter(one: str, other: str) -> bool:
 _COMMON = {word[:4] for word in re.findall(r"\w+", (
     "that this with from have what which when would should could your before until then they them there these need needs want "
     "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
+_SMALL = set(re.findall(r"\w+", (  # words that say nothing of what a note is about; a number, a name, a not, a when or a where does
+    "a an the is are was be of for to in on at by and or it its i me my we us our you your do does did can could may shall should would will "
+    "what which that this these there please need needs know have has get got one if so then also still yet now "
+    "bir ve de da ki mi mu ile icin ne nedir hangi hangisi hangisidir bu su o ya veya hem en cok daha hala henuz lazim gerek gerekli "
+    "gerekiyor lutfen bana ben biz siz sen sizin senin bizim misin misiniz musun musunuz var olarak")))
+
+
+def said_again(old: str, new: str) -> bool:
+    """Whether a note only says an earlier one of its session once more in other words, so surely that it may take its
+    place: what each says first is all in the other, and most of whatever else the old one says is in the new one. One
+    word that is another (the header for the footer, plan 2 for plan 1) makes it another matter."""
+    def about(words: str) -> set[str]:
+        return {word[:4] for word in re.findall(r"\w+", fold(words)) if word not in _SMALL}
+
+    of_old, of_new = ([about(one) for one in SENTENCE_END.split(words) if about(one)] for words in (old, new))
+    if not of_old or not of_new or len(of_old[0]) < 3:
+        return False
+    all_old, all_new = set().union(*of_old), set().union(*of_new)
+    return of_old[0] <= all_new and of_new[0] <= all_old and all(2 * len(one & all_new) > len(one) for one in of_old[1:])
+
+
 Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON
 ROWS = 24  # of a session, the last ones
 
