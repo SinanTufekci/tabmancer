@@ -244,6 +244,7 @@ def test_two_thousand_are_read_once(monkeypatch):
     data = json.loads((inbox.folder() / f"{note.id}.json").read_text(encoding="utf-8"))
     for k in range(2000):
         (inbox.folder() / f"many-{k:05d}.json").write_text(json.dumps(data | {"id": f"many-{k:05d}"}), encoding="utf-8")
+    time.sleep(2 * inbox.TICK / 1e9)  # one written just now is read once more
     assert len(inbox.notes()) == 2001
     monkeypatch.setattr(inbox, "_note", None)  # none is opened again
     began = time.perf_counter()
