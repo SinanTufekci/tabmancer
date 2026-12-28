@@ -767,11 +767,10 @@ class House(QDialog):
         told.addWidget(self.now)
         told.addWidget(self.keys)
         told.addStretch(1)
-        self.now.setText("x\nx")  # what they ask for themselves: on a Mac two lines are a pixel more than twice one
-        self.keys.setText("x")
-        self.told.setMinimumHeight(self.now.sizeHint().height() + self.keys.sizeHint().height() + 3)
+        self.now.setText("x\nx")
+        self.two_lines = self.now.sizeHint().height()
         self.now.setText("")
-        self.keys.setText("")
+        self.make_room()
         foot.addWidget(self.told, 1)
         self.acts = QHBoxLayout()
         self.acts.setSpacing(8)
@@ -790,6 +789,11 @@ class House(QDialog):
             made.clicked.connect(lambda: do())
         return made
 
+    def make_room(self) -> None:
+        """The keys' line at its own height: an arrow in it comes from another font, on a Mac a higher one."""
+        keys = max(self.keys.sizeHint().height(), self.keys.fontMetrics().lineSpacing())
+        self.told.setMinimumHeight(self.two_lines + keys + 3)
+
     def tell(self, text: str, ink: str = look.GREEN, keys: str | None = None) -> None:
         """What will happen now, or (in another ink) what is still needed; keys: the quiet line under it."""
         self.now.setText(text)
@@ -798,6 +802,7 @@ class House(QDialog):
         if keys is not None:
             self.keys.setText(keys)
             self.keys.setVisible(bool(keys))
+            self.make_room()
 
     def fit(self) -> None:
         """As high as it needs at its width, and never larger than its screen: its lists give way first."""

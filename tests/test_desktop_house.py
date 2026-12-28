@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QEvent, QPoint, QSize, Qt
 from PySide6.QtGui import QKeyEvent, QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from tabmancer.desktop import house, look, teamgraph
 from tabmancer.desktop.house import Card, Cell, Col, Face, Field, House, Line, Pick, Rows, entry
@@ -248,7 +248,16 @@ def test_bit_moves_only_in_sight_and_with_motion_on(window, monkeypatch) -> None
     assert not dialog.bit.clock.isActive() and not dialog.bit.grab().isNull()
 
 
-def test_its_height_stays_when_the_foot_has_more_to_say(window) -> None:
+@pytest.mark.parametrize("higher", [0, 5])  # the arrows' line on a Mac: from another font, higher than the rest
+def test_its_height_stays_when_the_foot_has_more_to_say(window, monkeypatch, higher) -> None:
+    class Keys(QLabel):
+        def sizeHint(self) -> QSize:
+            return super().sizeHint() + QSize(0, higher * ("↑" in self.text()))
+
+        def heightForWidth(self, wide: int) -> int:
+            return super().heightForWidth(wide) + higher * ("↑" in self.text())
+
+    monkeypatch.setattr(house, "QLabel", Keys)
     dialog, _ = rows_in(window)
     before = dialog.height()
     dialog.tell("Takes the place of the Morning you have, which opens 3 tabs, " + "and more " * 8)
