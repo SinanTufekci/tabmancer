@@ -66,10 +66,11 @@ _ALONE = re.compile(r"""  # in one part of it
       \b(?:rmdir|rd|del|erase|shred|sdelete|truncate|mkfs|diskpart|vssadmin|bcdedit)\b | \bformat\s+[a-z]:
     | \b(?:remove-item|ri|clear-content|remove-itemproperty|clear-disk|format-volume|clear-recyclebin)\b
     | \b(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|taskkill|pkill|killall|stop-process)\b
-    | (?:rmtree|\bos\.(?:remove|unlink|rmdir|removedirs)|\bfs\.(?:promises\.)?(?:rm|unlink|rmdir)(?:sync)?|::delete)\s*\(
+    | (?:rmtree|\bos\.remove(?:dirs)?|\.(?:rm|unlink|rmdir)(?:sync)?|\.delete|::delete)\s*\( | \b(?:rimraf|trash(?:-\w+)?)\s
+    | \b(?:set-executionpolicy|setx|netsh|register-scheduledtask)\b | \$profile\b | \bcrontab\s+(?!-l\b|\s|$)
     | \bsc(?:\.exe)?\s+(?:delete|stop)\b | \bnet\s+stop\b | \bflush(?:all|db)\b
     | \s--remove-files\b | \s-verb\s+runas\b | \s--(?:allow-)?dangerously-[\w-]+ | \bbypasspermissions\b
-    | \bkill\s+- | \b(?:icacls|takeown|cacls)\b | \b(?:sudo|doas|runas|su)\s | \breg(?:\.exe)?\s+delete\b
+    | \bkill\s+- | \b(?:icacls|takeown|cacls)\b | \b(?:sudo|doas|runas|su)\s | \breg(?:\.exe)?\s+(?:delete|add|import)\b
     | \b(?:iex|invoke-expression)\b | \beval\s | \bdelete\s+from\b
     | \b(?:drop|truncate)\s+(?:table|database|schema)\b | \b(?:dropdb|dropuser)\b
     | (?<![\w.-])(?:rm|unlink)(?=[\s"')]|$) | \bscriptblock\]::create\b | \bstop-service\b
@@ -82,12 +83,15 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
      r"(?:[<$]\(|`)\s*(?:curl|wget)\b"),
     (r"\brsync\b", r"\s--(?:del\b|delete|remove-source-files)"),
     (r"\brobocopy\b", r"\s/(?:mir|purge|move?)\b"),
-    (r"\bcrontab\b", r"\s-\w*r"),
+    (r"\b(?:mv|move)\b", r"(?<![>\s])\s+/dev/null\b"),
+    (r"\bgit\b", r"\bconfig\b", r"\s--(?:global|system)\b"),
+    (r"\bgh\b", r"\b(?:release\s+(?:create|upload|edit)|pr\s+merge|repo\s+(?:edit|rename|archive))\b"),
+    (r"\b(?:vercel|netlify|firebase|wrangler|flyctl|fly|surge)\b", r"\bdeploy\b|\s--prod\b"),
     (r"\bdd\b", r"\bof="),
     (r"\b(?:curl|irm|iwr|invoke-(?:restmethod|webrequest))\b", r"\s(?:-x|--request|-method)[\s=]*[\"']?delete\b"),
     (r"\b(?:pwsh|powershell)\b", r"\s-e(?:c|n\w*)?\s"),
     (r"\bwsl\b", r"\s--unregister\b"),
-    (r"\bschtasks\b", r"\s/delete\b"),
+    (r"\bschtasks\b", r"\s/(?:create|change|delete)\b"),
     (r"\bfind\b", r"\s-(?:delete|exec|execdir)\b"),
     (r"\b(?:chmod|chown|chgrp)\b", r"\s-{1,2}\w*r"),
     (r"\bgit\b", r"\bpush\b", r"\s-\w*[fd]\b|\s--(?:force|delete|mirror|prune)|\s[+:]"),
@@ -95,17 +99,22 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
     (r"\bgit\b", r"\b(?:checkout|switch)\b", r"\s(?:--|\.|-f|--force|--discard-changes)(?:\s|$)"),
     (r"\bgit\b", r"\b(?:branch|tag|update-ref)\b", r"\s(?:-\w*d|--delete)\b"),
     (r"\bgit\b", _DROPS),
-    (r"\b(?:docker|podman)\b", r"\s(?:prune|rm|rmi)\b|\bdown\b"),
+    (r"\b(?:docker|podman)\b", r"\s(?:prune|rm|rmi|push)\b|\bdown\b"),
     (r"\b(?:kubectl|gh|helm|gcloud|az)\b", r"\b(?:delete|uninstall)\b"),
     (r"\baws\b", r"\s(?:rb|delete-|terminate-)|\s--delete\b"),
     (r"\b(?:terraform|tofu|pulumi)\b", r"\bdestroy\b"))]
 
 
-def _destructive(command: str) -> bool:
+def _ways(command: str) -> set[str]:
+    """A command as it stands, and as a shell takes it: PowerShell and cmd read r`m and r^m as rm, Bash r\\m, r""m and
+    rm${IFS}-r."""
     said = command.lower().replace("\\\n", " ").replace("`\n", " ")
-    # PowerShell and cmd take r`m and r^m for rm, Bash r\m, r""m and rm${IFS}-r
-    bare = re.sub(r"\"\"|''|\\(?=\w)", "", re.sub(r"\$(?:\{ifs\}|ifs\b)", " ", said))
-    for way in {said, re.sub(r"[`^]", "", said), bare}:
+    bare = re.sub(r"[\"'`^]", "", re.sub(r"\$(?:\{ifs\}|ifs\b)", " ", said))
+    return {said, re.sub(r"[`^]", "", said), bare, re.sub(r"\\(?=\S)", "", bare)}
+
+
+def _destructive(ways: set[str]) -> bool:
+    for way in ways:
         if _ENDS.search(way):
             return True
         for part in re.split(r"[;|&\n]+", way):
@@ -132,9 +141,10 @@ def left(event: dict, own: Path) -> str:
         said = given["command"]
         if not said.strip():
             return "It asks for something tabmancer does not know."
-        if _destructive(said):
-            return "The command may delete or stop something for good."
-        return _guarded(said, own) or _guarded(str(event.get("cwd") or ""), own)
+        ways = _ways(said)
+        if _destructive(ways):
+            return "The command may delete, publish or set something for good."
+        return next(filter(None, (_guarded(way, own) for way in sorted(ways))), "") or _guarded(str(event.get("cwd") or ""), own)
     path = file_of(tool, given)
     if not path.strip() or path.startswith(("\\\\", "//")):  # looking at one on the network may sign in there
         return "The file is not on this computer."

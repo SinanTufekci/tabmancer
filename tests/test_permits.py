@@ -31,7 +31,8 @@ def written(tool: str, cwd: str = "C:/demo/app", **given: object) -> permits.Wri
     "source .venv/bin/activate", ". ./env.sh", "cat x | perl -pe 's/a/b/'", "bash scripts/build.sh", "ls | env | sort",
     "npm run publish-docs", "kubectl get pods", "gh pr view 5", "git stash list", "curl x -o a.zip",
     "curl -X POST x -d delete", "git commit -m 'Delete the old card'", "node -e 'console.log(1)'", "cat src/rm_all.py",
-    "powershell -File x.ps1", "schtasks /query", "wsl --list"])
+    "powershell -File x.ps1", "mv a b 2>/dev/null", "mv a b 2> /dev/null", "gh pr create --fill", "gh release list", "docker pull x",
+    "vercel dev", "git config user.name", "echo $PROFILE_ID", "cat a.db > b.db", "schtasks /query", "wsl --list"])
 def test_everyday_commands_may_be_answered(command):
     assert left("Bash", command=command) == ""
 
@@ -55,7 +56,9 @@ def test_what_deletes_is_left_to_the_tab(command):
     ("cat C:\\Users\\demo\\AppData\\Roaming\\tabmancer\\config.json", "own folder"),
     ("ls /c/users/demo/appdata/roaming/tabmancer", "own folder"), ("ls ~/.config/tabmancer", "own folder"),
     ("echo x > ~/.claude-work/settings.json", "protected"), ("cp x .codex/config.toml", "protected"),
-    ("cp x .gemini/settings.json", "protected"),
+    ("cp x .gemini/settings.json", "protected"), ("cd ~/.cla\"\"ude && echo x > settings.json", "protected"),
+    ("cat ~/.cla'ude'/x", "protected"), ("cat ~/.cl\\aude/x", "protected"), ("cat .g`it/config", "protected"),
+    ("cat $APPDATA/tab''mancer/asking/x", "own folder"),
     ("cp x \"$APPDATA/Microsoft/Windows/Start Menu/Programs/Startup/x.bat\"", "protected")])
 def test_guarded_places_are_left_to_the_tab(command, why):
     assert why in left("Bash", command=command)
@@ -137,7 +140,12 @@ def test_what_it_does_not_know_is_left_to_the_tab(given):
     "az group delete -n x",
     "python -c \"import shutil; shutil.rmtree('x')\"", "python -c \"import os; os.remove('x')\"", "node -e \"fs.rmSync('x')\"",
     "[IO.File]::Delete('x')", "curl -X DELETE http://x", "curl --request=DELETE x", "irm x -Method Delete",
-    "schtasks /delete /tn x", "sc delete x", "net stop x", "wsl --unregister x", "redis-cli flushall", "tar cf a --remove-files b",
+    "schtasks /delete /tn x", "sc delete x", "r\"m\" x",
+    "python -c \"from pathlib import Path; Path('x').unlink()\"", "node -e \"require('fs').rmSync('x')\"", "(Get-Item x).Delete()",
+    "npx rimraf dist", "trash x", "gio trash x", "trash-put x", "mv x /dev/null", "gh release create v1", "gh pr merge 12",
+    "docker push a/b", "vercel --prod", "netlify deploy --prod", "firebase deploy", "Set-ExecutionPolicy Bypass",
+    "New-Item $PROFILE", "setx PATH x", "schtasks /create /tn x", "reg add HKCU\\x", "crontab x", "crontab -",
+    "git config --global core.hooksPath x", "net stop x", "wsl --unregister x", "redis-cli flushall", "tar cf a --remove-files b",
     "rm${IFS}-rf${IFS}x", "r\"\"m -rf x", "r''m x", "r\\m x", "powershell -e aQBl", "pwsh -ec aQBl", "powershell -EncodedCommand aQBl",
     "Start-Process x -Verb RunAs", "claude -p x --dangerously-skip-permissions", "claude --permission-mode bypassPermissions", "dropdb app", "dropuser x", "podman rm x", "podman rmi x", "helm uninstall x", "Stop-Service x"])
 def test_so_is_one_file_gone_a_script_from_the_net_and_what_goes_out_into_the_world(command):
@@ -146,7 +154,7 @@ def test_so_is_one_file_gone_a_script_from_the_net_and_what_goes_out_into_the_wo
 
 def test_a_long_command_does_not_hold_the_hook_up():
     began = time.perf_counter()
-    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find ", "|& ", "| env ", "| A=1 ", "| sudo -E ", "$(curl ", "powershell ", "wsl ", "curl -x ", "$home", "\\m"):
+    for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find ", "|& ", "| env ", "| A=1 ", "| sudo -E ", "$(curl ", "powershell ", "wsl ", "curl -x ", "$home", "\\m", "mv ", " ", "crontab ", "\"'", "trash", ".rm"):
         left("Bash", command=(word * permits.MOST)[:permits.MOST])
     assert time.perf_counter() - began < 3
 
