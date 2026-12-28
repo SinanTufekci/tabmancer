@@ -284,6 +284,17 @@ def test_a_handed_over_team_answers_for_what_the_one_before_it_asked(win):
     assert inboxdesk.whose(note, win.snap).session is now
 
 
+def test_an_opened_note_says_which_account_its_session_is_under(qapp, win):
+    """With two accounts, as a session's node in Space does."""
+    session = lone(win, "Rate limiting")
+    inbox.leave("60 a minute?", session_id=session.session_id, who="api-server")
+    read(qapp, win)
+    win.snap.sessions[session.session_id].account = "work-account"
+    win.inbox.refresh(win.snap)
+    win.canvas.inbox_hud.notes.open(win.canvas.inbox_hud.slips[0].note.id)
+    assert "work-account" in str(win.canvas.inbox_hud.notes.whole.source.shown)
+
+
 def test_two_hundred_notes_open_and_read_again_soon(qapp, win):
     data = [(f"Note {k}: " + "a few words of it " * 12, f"other-{k}") for k in range(inbox.STAY)]
     for k, (words, sid) in enumerate(data):
