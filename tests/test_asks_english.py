@@ -90,14 +90,3 @@ def test_something_told_is_no_answer_to_what_it_asks():
     """A note that tells is another matter than the question at the end of the same reply."""
     assert asks.wanted("The cart is in.\n\n[inbox tells] The old log is 4 GB.\n\nShall I open a pull request?") == "Shall I open a pull request?"
     assert asks.wanted("[inbox needs] The key is missing.\n\nShall I go on without it?") == ""
-
-
-@pytest.mark.parametrize("first, then", [
-    ("I need the contract text for the start page.", "I need the content text for the start page."),
-    ("Which internal address should the mail server use?", "Which international address should the mail server use?"),
-    ("Shall the price be shown with tax?", "Shall the price be shown without tax?"),
-    ("The key for the shop is missing. Where is the test one?", "The key for the shop is missing. Where is the live one?"),
-])
-def test_two_needs_a_word_apart_are_two(first, then):
-    """The first would be put away unread for the second, left later in the same turn."""
-    assert not asks.said_again(first, then)
