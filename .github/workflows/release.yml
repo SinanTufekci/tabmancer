@@ -75,6 +75,6 @@ jobs:
         run: |
           printf '\n`tabmancer-setup.exe` SHA-256: `%s`\n' "$(sha256sum tabmancer-setup.exe | cut -d' ' -f1)" >> notes.md
       - name: A release on GitHub
-        run: gh release create "$GITHUB_REF_NAME" tabmancer-setup.exe --verify-tag --title "tabmancer ${GITHUB_REF_NAME#v}" --notes-file notes.md
+        run: gh release create "$GITHUB_REF_NAME" tabmancer-setup.exe packaging/unix/install.sh --verify-tag --title "tabmancer ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

@@ -39,6 +39,26 @@ for who has no Python or would rather not type. It carries [uv](https://docs.ast
   stay; what tabmancer added to Codex or Antigravity goes, unless another tabmancer is there to use it.
 - `tabmancer-setup.exe /S` installs without a window. Installed with uv or pipx already? You do not need it.
 
+### One line on macOS and Linux
+
+```sh
+curl -LsSf https://github.com/SinanTufekci/tabmancer/releases/latest/download/install.sh | sh
+```
+
+It needs no administrator and asks nothing. The script is
+[packaging/unix/install.sh](../packaging/unix/install.sh), short enough to read first. In this order it
+
+- takes the [uv](https://docs.astral.sh/uv/) you have, or fetches one with uv's own installer, checked against a SHA-256
+  written in the script;
+- has uv install tabmancer with both dashboards, about 130 MB, on a Python 3.13 (uv brings one where there is none);
+- puts tabmancer into your menu, on macOS into `Applications` in your home folder, and its command on your PATH.
+
+On a Linux with few packages the window can lack some of the system's libraries. The script then names them and the line
+that brings them; it never uses `sudo` itself. Run again, it brings the newest version. A tabmancer from pipx or from a
+folder of its source is left as it is.
+
+To take tabmancer away: `curl -LsSf https://github.com/SinanTufekci/tabmancer/releases/latest/download/install.sh | sh -s -- --remove`. Your sessions, teams and tabmancer's settings stay, and so does uv.
+
 ## Updating
 
 In the window, press **Update** on the card that says a newer version is out, or click the note on your desktop. The new

@@ -41,7 +41,14 @@ Every key works in the demo, but nothing opens and no model is asked. Then insta
 and open it: no terminal, no Python and no administrator needed. It is not signed yet, so Windows may say
 "unknown publisher": More info, then Run anyway ([what it does](docs/setup.md#the-windows-setup)).
 
-**From a terminal,** on any system:
+**macOS and Linux:** one line in a terminal brings everything, a Python included, and puts tabmancer into your menu
+([what it does](docs/setup.md#one-line-on-macos-and-linux)):
+
+```sh
+curl -LsSf https://github.com/SinanTufekci/tabmancer/releases/latest/download/install.sh | sh
+```
+
+**With uv or pipx,** on any system:
 
 ```sh
 uv tool install "tabmancer[desktop]"            # the window (or: pipx install "tabmancer[desktop]")
@@ -59,7 +66,7 @@ how to add one.
 Coming from 0.1.x, where the terminal dashboard came by itself:
 `uv tool install "tabmancer[desktop,terminal]"` brings it back; later upgrades keep the extras.
 
-It needs Claude Code's `claude` on your PATH, and Python 3.10+ (the Windows setup brings its own). When a
+It needs Claude Code's `claude` on your PATH, and Python 3.10+ (the Windows setup and the line for macOS and Linux bring their own). When a
 newer version is out the window says so, and **Update** does the rest; from a terminal it is
 `uv tool upgrade tabmancer` or `pipx upgrade tabmancer` ([updating](docs/setup.md#updating)). `?` lists every key and `Enter` runs the
 one you pick; in the window `Ctrl+K` runs any of them by a few words. The window's key bar shows

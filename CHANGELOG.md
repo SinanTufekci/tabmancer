@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **One line installs tabmancer on macOS and Linux.** It needs no Python, no uv and no administrator, puts tabmancer into the
+  menu and takes it away again with `--remove` ([the line](README.md#try-it)).
 - **Allow or refuse a permission from the List and from Space.** Off until you switch it on in `Settings > Allow or refuse from here`,
   which tells its risk first. The row of a Claude Code session that needs your OK shows the command with `Allow once` and `Refuse`;
   what is too long to read there opens with `Look`. One request at a time, and only the mouse allows.
