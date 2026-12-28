@@ -86,7 +86,7 @@ TELLING = re.compile(r"\b(?:ask(?:s|ed|ing)|sa(?:ys|id)|wr(?:ites|ote)|sormus(?!
 OFFERED = re.compile(r"\bif you(?:'d| would)? (?:want|like|wish)\b|\b(?:ister|diler)sen(?:iz)?\b")
 WHY = re.compile(r"^(?:\W|and |so |but |peki |ama )*(?:why|how come|what (?:happened|changed|was|is|are|does|did|went)|who|neden|niye|niçin|nicin|ne oldu|ne degisti|nedir|bu ne)\b")
 NEEDED = re.compile(  # no question, and yet it waits for you
-    r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run(?! before| after| first)|test|publish|push|deploy|move)|before (?:i|we|going)|from you|so (?:that )?i can)\b"
+    r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run(?! before| after| first)|test|publish|push|deploy|move)|before (?:i(?!'m| am)|we|going)|from you|so (?:that )?i can)\b"
     r"|\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|from you)\b"
     r"|\b(?:needs?|requires?|awaits?|wait(?:s|ing)? (?:for|on)) your (?:\w+ )?(?:ok|okay|answer|approval|decision|confirmation|input|go(?:-ahead)?|yes|call|choice|review|sign-?in|login|password|reply|word)\b(?= (?:on|to|for|before|about|first|and|here)\b|\W*$|[.,;:!)])"
     r"|\bi(?:'ll| will| can)\b.*\b(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b"

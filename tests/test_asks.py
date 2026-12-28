@@ -49,6 +49,7 @@ def test_what_waits_for_you(reply, words):
     "> Shall I open a pull request?\n\nThat is what it said, and I did.",
     "| Question | Answer |\n|---|---|\n| Shall I? | yes |",
     "## What should we do?\nNothing, it is mended.",
+    "I need one more look at the tests before I'm done.",
     "You don't need to do anything.", "No need for your approval, it is a small one.", "If you want, I can add a test.",
     "Lead'in yanıtını bekliyorum.", "Bu teknik bir karar, sizin onayınızı gerektirmiyor.", "Onayına gerek yok, küçük bir iş.",
     "Bitince haber veririm.", "The API needs a key for each call.", "The form awaits your users' input.",

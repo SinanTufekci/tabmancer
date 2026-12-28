@@ -325,6 +325,34 @@ def build_team(home: Path):
     return team, live
 
 
+INBOX = [  # what they left you: (minutes ago, session, needs or tells, words, what you did with it: "", read or away)
+    (3, "shop-tests-id", "needs", ("The webhook test needs a Stripe test key, and I may not make one. Could you add it to the test "
+     "settings as STRIPE_TEST_KEY? The other tests go on without it."), ""),
+    (6, "api-server", "needs", "Should paid keys get more than 60 requests a minute? For now the limit is the same for all.", ""),
+    (9, "shop-lead-id", "needs", ("Three things in the checkout are yours to decide. First, may a guest pay without an account? The form can "
+     "do both, and a guest gets the receipt by mail. Second, what happens to a cart when a payment fails: keep it for a day, or empty "
+     "it at once? I would keep it. Third, the old order page still has links from the newsletter: shall it stay, or lead to the new "
+     "one? Until you say otherwise I build it with guests allowed, the cart kept and the old page left as it is."), ""),
+    (12, "cli-tool", "tells", ("list printed the size and the date in the wrong columns. I put them right along the way; a script that reads "
+     "them by position may notice."), ""),
+    (16, "nightly", "tells", "Yesterday had 412 errors, 380 of them from billing between two and three at night.", "read"),
+    (26 * 60, "web-app", "tells", "The login cookie is now set for the whole site, so everyone has to sign in once more.", "away"),
+]
+
+
+def fill_inbox() -> None:
+    """The made-up notes, into the inbox of the folder that stands in for tabmancer's."""
+    from . import inbox
+
+    titles = {sid: (title, f"{ROOT}{os.sep}{project}") for sid, project, title, *_ in SESSIONS}
+    for minutes, sid, kind, words, done in INBOX:
+        who, cwd = titles.get(sid) or (sid.split("-")[1], f"{ROOT}{os.sep}shop")
+        note = inbox.leave(words, kind, session_id=sid, who=who, team="" if sid in titles else "shop", cwd=cwd,
+                           key=f"demo-{sid}", at=time.time() - 60 * minutes)
+        if done:
+            (inbox.mark_read if done == "read" else inbox.put_away)([note.id])
+
+
 def _ago(minutes: float) -> str:
     return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
 
@@ -369,6 +397,7 @@ def prepare(home: Path) -> list[dict]:
     build_home(home / "claude")
     _, team_live = build_team(home / "claude")
     made_up_limits()
+    fill_inbox()
     pcb = next((home / "claude").glob("projects/*/pcb-router.jsonl"))
     summarize._store("pcb-router", {"summary": SUMMARY, "size": pcb.stat().st_size, "model": "haiku"})
     left = time.time() - 18 * 60  # you wrote to them, then you were away till now: Live tells what you missed
