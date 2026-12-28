@@ -354,6 +354,9 @@ Claude Code session that needs your OK for a command or a change to a file can b
 - Only the mouse allows, no key does, and never several at once; in what `Look` opens, `Enter` refuses. For a blink after a row
   came or moved its buttons take no click. The session's own tab asks as well, and the first answer counts.
 
+A session in auto mode, in plan mode or with its permissions bypassed shows nothing here: there Claude Code decides by itself, and
+the little it still asks is asked in the tab. `Shift+Tab` in the tab changes the mode.
+
 Codex, Antigravity, the helpers a session started, the sessions you opened by hand and those that an older tabmancer opened are
 still answered in the tab. So is much of what deletes, publishes or changes settings, but a command does not always show that:
 read before you allow.

@@ -14,7 +14,8 @@ TIP = ("A command or a file's change that a Claude Code session needs your OK fo
        "in Space, not only in its tab. Off unless you switch it on: it has a risk, told before it goes on")
 DEMO = "Not in the demo: its sessions are made up"
 DOES = ("When a Claude Code session needs your OK, its row in the List and the bubble at its head in Space let you allow that "
-        "one request or refuse it. Only the mouse allows, and only once all of it was there to read; what is long opens first.")
+        "one request or refuse it. Only the mouse allows, and only once all of it was there to read; what is long opens first. "
+        "In auto or plan mode Claude Code decides by itself, so nothing shows here.")
 RISK = ("Your answer goes to the session as a small file on this computer. A program that runs as you could write one too, and "
         "so could a session that may already run commands: it could allow its own requests or another's.")
 LEFT = ("Much of what deletes, publishes or changes settings is still answered in the tab, and so are Codex, Antigravity, the "
