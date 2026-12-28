@@ -2,11 +2,12 @@
 # Tries install.sh as somebody new: homes of its own, a PATH without uv, the script piped into sh as people run it. Then what
 # goes wrong on the way: no curl, no network, a download or the script itself cut in the middle, a library missing.
 #
-#   try.sh [--wheel FILE] [--uv FILE] [--libs FOLDER] [case...]      the cases: see CASES; none named, all of them
+#   try.sh [--wheel FILE] [--uv FILE] [--libs FOLDER] [--whole] [case...]      the cases: see CASES; none named, all of them
 #
 # --wheel  what is installed: this checkout's; else what PyPI has       --uv    a uv for "there already"; else PATH's
 # --libs   Qt's system libraries, unpacked, for a machine without them (never installed); there the case "new" is the one with
 #          a library missing
+# --whole  this machine has all of Qt's libraries, and Linux an Xvfb: one that is missing is a fault, not a case
 #
 # It installs for real, so only in CI, or with TABMANCER_TRY_HOME, an empty folder under /tmp: all homes are made in there. It
 # deletes nothing, not even that folder: its last line says where it is. Ends with 1 where anything was not as it should be.
@@ -16,7 +17,7 @@ CASES="half new again uvthere had foreign pipx source libs dash wget nofetch off
 die() { echo "try.sh: $*" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd) || exit 2
 script=${TABMANCER_TRY_SCRIPT:-$here/install.sh}
-wheel='' uv='' libs='' cases=''
+wheel='' uv='' libs='' whole='' cases=''
 while [ $# -gt 0 ]; do
   case $1 in
     --wheel | --uv)
@@ -25,6 +26,7 @@ while [ $# -gt 0 ]; do
       if [ "$1" = --uv ]; then uv=$file; else wheel=$file; fi
       shift 2 ;;
     --libs) [ -d "${2:-}" ] || die "$1 needs a folder"; libs=$(cd "$2" && pwd); shift 2 ;;
+    --whole) whole=1; shift ;;
     -*) die "no such option: $1" ;;
     *) case " $CASES " in *" $1 "*) cases="$cases $1" ;; *) die "no such case: $1 (there are: $CASES)" ;; esac; shift ;;
   esac
@@ -148,6 +150,7 @@ lacking() {  # the system's libraries that Qt's window and its way to the screen
   for part in QtWidgets.abi3.so Qt/plugins/platforms/libqxcb.so; do clean ldd "$qt/$part"; done 2>/dev/null |
     awk '/not found/ && !seen[$1]++ { print $1 }'
 }
+lacks_none() { echo "missing: $lacks"; [ -z "$lacks" ]; }
 named() { for one in $lacks; do grep -qF -- "$one" "$said" || { echo "not named: $one"; return 1; }; done; }
 
 there() {  # tabmancer is, whole and of the right version, and a new terminal finds it
@@ -157,6 +160,7 @@ there() {  # tabmancer is, whole and of the right version, and a new terminal fi
   [ -z "$wheel" ] || is "of the version given" version_is "${number%%-*}"
   is "the terminal dashboard's code" py -c 'import tabmancer.app'
   lacks=$(lacking)
+  [ -z "$whole" ] || is "no library is missing here" lacks_none
   if [ -n "$lacks" ]; then
     is "Qt lacks $(echo "$lacks" | grep -c .) libraries here: each is named" named
     is "...and what brings them" words 'sudo (apt-get|dnf|pacman) .*lib|your system.s packages'
@@ -192,6 +196,7 @@ opened() {  # the window as the menu starts it, no shell behind it: up after som
   if [ -z "$mac$lacks" ] && command -v Xvfb > /dev/null && command -v xwininfo > /dev/null; then
     screen=:$((90 + $$ % 900)); Xvfb "$screen" -screen 0 1600x1000x24 > "$T/xvfb" 2>&1 & xvfb=$!; sleep 3
   fi
+  [ -z "$whole" ] || [ -n "$mac" ] || is "there is a screen to show it on" test -n "$screen"
   (cd / && if [ -n "$screen" ]; then from_menu DISPLAY="$screen" "$program"; else from_menu QT_QPA_PLATFORM=offscreen "$program"; fi) > "$T/window" 2>&1 &
   sleep 15; cp "$T/window" "$said"
   is "its window is up after 15 seconds (${screen:-offscreen})" up
