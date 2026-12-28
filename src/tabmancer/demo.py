@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import tempfile
@@ -361,6 +362,10 @@ def _ago(minutes: float) -> str:
 
 NOTE = ("These sessions are made up. Try any key: in the demo nothing opens, no model is asked, and "
         "nothing of yours is read or changed. q quits.")
+HELLO = "These sessions are made up: try anything. Press j, or click a face."  # Bit's first words in the window
+IMPROVED = ("\nLeave the rest as it is, add a test for it, and run the tests.\n"
+            "At the end say what you changed and what is still open.")  # what Improve adds to what was typed
+NO_MODEL = "No model is asked in the demo: a ready answer stands in for it."
 SUMMARY_ANSWER = ("Made up for the demo. For real, Claude Code reads the session and says in a few "
                   "sentences what it was about and where it stopped, on your own plan.")
 HANDOVER_ANSWER = ("A made-up handover. For real it holds the goal, the decisions and why, what is done, "
@@ -420,6 +425,8 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         agy,
         bgjobs,
         browsers,
+        card,
+        claudeupdate,
         focus,
         gitstate,
         handover,
@@ -449,11 +456,15 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         app_module = teamview = None  # a core install (the desktop window's demo): no dashboard copies
     from .launch import shell_line
 
-    def opened(launches: list) -> list[str]:
+    def opened(launches: list, *_window) -> list[str]:
         first = launches[0]
-        line = shell_line(first)
+        if first.options[:2] == ("auth", "login"):  # A: its command is long, and says nothing to who reads it
+            tell("Nothing opens in the demo. For real, a new tab opens with Claude Code's own sign-in, and its page in the browser you picked.")
+            return []
+        line = re.sub(r""" --[\w-]+[ =]('[^']*'|"[^"]*"|\S+)""",  # a file in the demo's own folder says nothing
+                      lambda option: "" if home.name in option[0] else option[0], shell_line(first))
         if first.directory != first.cwd:  # its made-up folder is on no machine: the line went to your home
-            line = line.replace(first.directory, first.cwd or "~")  # where it would be, never your own
+            line = line.replace(first.directory, first.cwd or "~", 1)  # where it would be, never your own
         line = line if len(line) <= 160 else line[:159] + "…"
         more = f" (and {len(launches) - 1} more)" if len(launches) > 1 else ""
         tell(f"Nothing opens in the demo. For real, a new tab would run: {line}{more}")
@@ -479,12 +490,20 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         if prompt.startswith(report.INSTRUCTIONS):
             return DEMO_REPORT
         if prompt.startswith(SUGGEST_START):  # the new-team dialog's Ctrl+R
+            tell(NO_MODEL)
             return DEMO_LINEUP
+        if typed := re.search(r"<(goal|message)>\n(.*)\n</\1>\Z", prompt, re.DOTALL):
+            tell(NO_MODEL)  # Improve (improve.goal_prompt, session_prompt: there each line stays one)
+            more = IMPROVED if typed[1] == "goal" else IMPROVED.replace("\n", " ")
+            return "\n".join(line + more for line in ([typed[2]] if typed[1] == "goal" else typed[2].splitlines()) if line.strip())
         if prompt.startswith(router.PROMPT_START):  # the new-session dialog's router
+            tell(NO_MODEL)
             return DEMO_ROUTE
         from . import unirouter
         if prompt.startswith(unirouter.PROMPT_START):  # the unified desktop dialog's Ctrl+R
-            return DEMO_UNIFIED_TEAM if len(prompt.split("<task>", 1)[-1].split("</task>", 1)[0].split()) >= 8 else DEMO_UNIFIED_SINGLE
+            tell(NO_MODEL)
+            task = prompt.split("<task>", 1)[-1].split("</task>", 1)[0].replace(IMPROVED, "")
+            return DEMO_UNIFIED_TEAM if "checkout" in task.lower() or len(task.split()) >= 20 else DEMO_UNIFIED_SINGLE
         return HANDOVER_ANSWER if prompt.startswith(handover.INSTRUCTIONS) else SUMMARY_ANSWER
 
     def git(folder: str):
@@ -502,6 +521,8 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
               browsers.Place("chrome:Default", "Chrome · Personal", ("chrome",), "you@example.com"),
               browsers.Place("chrome:Profile 1", "Chrome · Work", ("chrome",), "you@work.example.com"),
               browsers.Place("chrome:private", "Chrome · private window", ("chrome", "--incognito"))]
+    mine = home / "the demo's own folder"  # so that what is saved says where it went; it goes with the demo
+    mine.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
     limits = [usage.Limit("session", 34, now + timedelta(hours=2, minutes=10), ""),
               usage.Limit("week", 61, now + timedelta(days=2, hours=5), "")]
@@ -530,6 +551,13 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         (shutdowns, "recent_shutdowns", lambda limit=30: [SHUTDOWN]),  # the desktop window's, which looks it up
         (focus, "focus_tab", lambda title: False),
         (focus, "close_tab", lambda title: False),
+        (teams, "project_files", lambda folder, *_most: ""),  # should there be a folder of that name here: it is not read
+        (teams, "repository_root", lambda folder: False),
+        (claudeupdate, "installed", lambda: ""),  # a team's settings ask for its version
+        (agy, "_captured", lambda argv, timeout, env=None: None),  # no real agy is started for its quota or its models
+        (updates, "check_now", lambda *args, **kwargs: (None, None, False)),
+        (card, "downloads", lambda: mine),
+        (share, "film_refusal", lambda: "No film is made in the demo. For real, it is in your Downloads a minute later."),
         (actions, "close_tabs", would_close),  # the desktop window's x twice, which looks it up when it closes
         (toast, "show", lambda title, body, dashboard: toast.FAILED),
         (typein, "write_keys", lambda pid, text: False),
@@ -547,6 +575,34 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         # The made-up week is not posted anywhere: the page that would open is only named.
         (share, "open_page", lambda address: tell(f"Nothing opens in the demo. For real, this would: {address[:120]}")),
         (share, "reveal", lambda path: None),
+    ]
+
+
+def as_found() -> list[tuple[object, str, object]]:
+    """What else the demo itself puts in place, over stand_ins (which the tests of the real window use too): its tabs are
+    found, its projects are there to start in, and nothing opened is waited for."""
+    from . import actions, alerts, openings, workspaces
+    from .sessions import folder_key
+
+    folders = {folder_key(f"{ROOT}{os.sep}{name}") for name in ("shop", *(project for _, project, *_ in SESSIONS))}
+
+    def to_the_front(session) -> actions.Note:
+        """Enter, j or a click on an open one, as if its tab was found."""
+        who = session.title if session.title.startswith(f"{session.project}-") else session.project  # a member by its own name
+        return actions.Note(f"Nothing opens in the demo. For real, this brings the tab of {who} to the front.", seconds=8)
+
+    def tell_lead(team, members, note: str, done: str) -> actions.Told:
+        """A team changed: what its lead would hear, and nothing on the viewer's clipboard."""
+        return actions.Told(f"{done} For real, {'the team' if team.lead is None else 'its lead'} is told so.", seconds=8)
+
+    return [
+        (actions, "go_to_tab", to_the_front),
+        (actions, "tell_lead", tell_lead),
+        # Nothing opened, so nothing is opening, nor did it fail to come up.
+        (actions, "came_up_missing", lambda ids, came_up, sessions: None),
+        (alerts, "came_up_missing", lambda ids, came_up, sessions: None),
+        (openings, "still_opening", lambda opening, now: set()),
+        (workspaces, "is_folder", lambda path: folder_key(str(path)) in folders),  # its own projects, and none of yours
     ]
 
 
@@ -587,7 +643,7 @@ def run(days: float = 14) -> None:
     try:
         live = prepare(home)
         demo = picker(days)
-        for module, name, value in stand_ins(home, live, demo.told):
+        for module, name, value in [*stand_ins(home, live, demo.told), *as_found()]:
             setattr(module, name, value)
         demo.run()
     finally:

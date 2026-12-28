@@ -137,6 +137,7 @@ from .. import (
 from .. import viewmodel as VM
 from ..bgjobs import Job
 from ..config import NOT_SAVED, UI_TRIES, Busy
+from ..demo import HELLO as DEMO_HELLO
 from ..keys import KEYS, MONITOR_KEYS
 from ..launch import Mode
 from ..sessions import Exit, Session, Status, folder_key, unreadable_words
@@ -673,7 +674,7 @@ class MainWindow(QMainWindow):
         self.door.newConnection.connect(self.answer_door)
         frame.listen(self.door, door())
         self.setStyleSheet(look.sheet(self.accent))
-        self.setWindowTitle("tabmancer")
+        self.setWindowTitle("tabmancer demo" if demo else "tabmancer")
         self.resize(QSize(1500, 950).boundedTo(screen_room(self)))  # a small screen, or one of 150 %: all of it in sight
         self.build()
         self.drawer.modes = self.table.modes = self.board.modes = self.opener.modes  # m: what the preview and Open as say
@@ -1441,7 +1442,9 @@ class MainWindow(QMainWindow):
             self.limits_read = snap.limits_read
             self.engine.usage(snap.limits, snap.agy_bar)
         self.show_top()
-        if starting and self.preselected:
+        if starting and self.demo and self._tour is None:
+            self.say(DEMO_HELLO, 15)
+        elif starting and self.preselected:
             self.say(VM.shutdown_hello(len(self.preselected)), 6, kind=bitsays.TIPS)
         elif not self.said_timer.isActive():
             self.show_bit()
@@ -3350,6 +3353,9 @@ class MainWindow(QMainWindow):
         snap = self.snap
         session = snap.sessions.get(session.session_id, session) if snap is not None else session
         if session.exit is Exit.RUNNING:
+            if self.demo:
+                self.say(f"Nothing is renamed in the demo. For real, /rename is ready to paste in the tab of {session.project}.", 8)
+                return
             told = rename.open_told(session, name)
             QApplication.clipboard().setText(told.clipboard)
             self.opener.go_to(session)
@@ -3824,6 +3830,9 @@ class MainWindow(QMainWindow):
         or ready: its card again."""
         if self.updater is not None and self.updater.progress.stage not in updatecard.OVER:
             self.open_update_card()
+            return
+        if self.demo:
+            self.say("Not in the demo: PyPI is not asked.", 5)
             return
         if self._update_checker is not None and self._update_checker.is_alive():
             self.say("Already checking PyPI for updates…", 3)
@@ -5286,9 +5295,11 @@ class MainWindow(QMainWindow):
                 threading.Thread(target=_send_live, daemon=True, name="tabmancer-quick-reply").start()
                 self.say(f"Sending prompt to {session.project}…", 3)
                 return
-            QApplication.clipboard().setText(words)
             if self.demo:
                 self.teams.space.shoot_to_session(session.session_id, words)
+                self.say(f"Nothing is typed in the demo. For real, this goes into the tab of {session.project}.", 8)
+                return
+            QApplication.clipboard().setText(words)
             self.opener.go_to(session)
             self.say(f"Copied prompt and focused {session.project} — press Ctrl+V, Enter.", 5)
             return

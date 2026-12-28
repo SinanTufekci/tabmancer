@@ -31,6 +31,11 @@ class Entry:
     mode: str = CONTINUE
 
 
+def is_folder(path: str | os.PathLike[str]) -> bool:
+    """Whether a session could start there. Asked by name (workspaces.is_folder): the demo's projects are on no disk."""
+    return Path(path).is_dir()
+
+
 @dataclass
 class Workspace:
     name: str
@@ -159,7 +164,7 @@ def resolve(workspace: Workspace, sessions: list[Session]) -> tuple[list[Launch]
     for key, entries in folders.items():
         cwd = entries[0].cwd
         name = Path(cwd).name or cwd
-        if not Path(cwd).is_dir():
+        if not is_folder(cwd):
             notes.append(f"{name}: folder not found ({cwd})")
             continue
         here = [s for s in sessions if s.cwd and _folder_key(s.cwd) == key]
