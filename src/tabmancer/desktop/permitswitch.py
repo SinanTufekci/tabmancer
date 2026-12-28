@@ -17,7 +17,7 @@ DOES = ("When a Claude Code session needs your OK, its row in the List and the b
         "one request or refuse it. Only the mouse allows, and only once all of it was there to read; what is long opens first.")
 RISK = ("Your answer goes to the session as a small file on this computer. A program that runs as you could write one too, and "
         "so could a session that may already run commands: it could allow its own requests or another's.")
-LEFT = ("What plainly deletes, publishes or changes settings is still answered in the tab, and so are Codex, Antigravity, the "
+LEFT = ("Much of what deletes, publishes or changes settings is still answered in the tab, and so are Codex, Antigravity, the "
         "sessions you opened by hand or with an older tabmancer. If an answer was not yours, tabmancer says so in red.")
 
 

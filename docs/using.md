@@ -354,8 +354,9 @@ Claude Code session that needs your OK for a command or a change to a file can b
 - Only the mouse allows, no key does, and never several at once; in what `Look` opens, `Enter` refuses. For a blink after a row
   came or moved its buttons take no click. The session's own tab asks as well, and the first answer counts.
 
-What plainly deletes, publishes or changes settings is still answered in the tab, and so are Codex, Antigravity, helpers a session
-started, the sessions you opened by hand and those that an older tabmancer opened.
+Codex, Antigravity, the helpers a session started, the sessions you opened by hand and those that an older tabmancer opened are
+still answered in the tab. So is much of what deletes, publishes or changes settings, but a command does not always show that:
+read before you allow.
 
 **The risk:** your answer goes to the session as a small file. A program that runs as you could write one too, and so could a
 session that may already run commands: it could allow its own requests or another's. tabmancer says so in red when an answer was
