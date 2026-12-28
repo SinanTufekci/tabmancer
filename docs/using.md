@@ -185,7 +185,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `[` | in the window: fold the projects and the tokens away, or bring them back |
 | `↑` `↓`, `Home`, `End` | the row or card above or below, the first, the last; `←` `→` on the Board: from the bands to To continue and Done |
 | `Space`, click `[ ]` | tick / untick a session; on a closed team's row, all its members |
-| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team at work, its tab in the Team panel; on a closed team in the Table or on the Board, `Enter` twice opens all of it (the first says how many, and what it costs where their cache is gone; another key, a click or a few seconds take it back). The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
+| `Enter` | open the ticked sessions (or the picked one if none are ticked); on a team at work, its tab in the Team panel; on a closed team, in Space too, `Enter` twice opens all of it (the first says how many, and what it costs where their cache is gone; another key, a click or a few seconds take it back). The ones ticked by themselves after a restart are there for `Enter` and `w` alone: until you tick one yourself, every other key is for the row you are on |
 | `j` | go to the next open session that needs you (a question, a permission), the one that has waited longest first, again for the one after; when none does, the ones waiting for you |
 | `m` | cycle how it opens: resume → auto-continue → fork → new |
 | `a` | tick / untick everything visible (not in Space, which shows no ticks); on a team's row, add members |
@@ -363,7 +363,8 @@ not yours. If that is too much for you, leave it off: nothing else depends on it
 
 ### Messages in Space
 
-Space shows a message as it goes from one session to another, once tabmancer has read it:
+Space shows a message as it goes from one session to another, once tabmancer has read it. With the pointer on a link a small note says
+what was last said on it, and a click there opens all that the two said to each other in the side panel.
 
 - **It is a body of small squares** in its sender's colour that runs along the link. It gathers at the head that speaks, and the
   one that listens turns to it and takes it in. The more there is to say, the fuller it is.
