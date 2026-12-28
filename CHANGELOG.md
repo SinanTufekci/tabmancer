@@ -12,6 +12,7 @@
 - Sessions that tabmancer opens are told how to leave a note, in about 120 tokens a session. One you open again is told only
   when that writes no context into the cache anew. Reading a note off a turn costs nothing.
 - After a handover a note goes on to the session or the team that took over.
+- From the classic panels back to Space the window no longer stands empty until you resize it.
 
 ## 0.6.1
 
