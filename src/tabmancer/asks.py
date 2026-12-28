@@ -83,7 +83,8 @@ WHICH = re.compile(  # ...and one that a text also puts to its reader, to answer
     r"(?:which (?:one|of|\w+)\b.*\b(?:you|i|we)\b|(?:what|how|where|when) (?:\w+ ){0,3}(?:do|would|should|shall) (?:you|i|we)\b)")
 ANSWER = re.compile(r"^\W*(?:yes|no|nope|not|never|evet|hayir|yok)\b(?! (?:der\w+|ise|means)\b)")  # what the next sentence begins with when it answers itself
 TELLING = re.compile(r"\b(?:ask(?:s|ed|ing)|sa(?:ys|id)|wr(?:ites|ote)|sormus(?!tum)\w*|sord\w+|soruyor\w*|dedi\w*|diyor\w*)\b[^?]*:")  # somebody's question
-OFFERED = re.compile(r"\bif you(?:'d| would)? (?:want|like|wish)\b|\b(?:ister|diler)sen(?:iz)?\b")
+OFFERED = re.compile(  # what the list after it holds is not asked now: it could be done, or it was written somewhere
+    r"^(?:\w+ ){0,3}?(?:added|wrote|covers?|answers?|explains?|includes?|lists?|ekledim|eklendi|yazdim|yanitliyor|anlatiyor)\b|\bif you(?:'d| would)? (?:want|like|wish)\b|\b(?:ister|diler)sen(?:iz)?\b")
 WHY = re.compile(r"^(?:\W|and |so |but |peki |ama )*(?:why|how come|what (?:happened|changed|was|is|are|does|did|went)|who|neden|niye|niçin|nicin|ne oldu|ne degisti|nedir|bu ne)\b")
 NEEDED = re.compile(  # no question, and yet it waits for you
     r"\bi(?:'ll| will)?(?: still| only| just| also)? need (?:you to|your|the|an?|one|two|access|from you)\b.*?\b(?:to (?:go|continue|proceed|finish|start|run(?! before| after| first)|test|publish|push|deploy|move)|before (?:i(?!'m| am)|we|going)|from you|so (?:that )?i can)\b"
@@ -92,8 +93,9 @@ NEEDED = re.compile(  # no question, and yet it waits for you
     r"|\bi(?:'ll| will| can)\b.*\b(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b"
     r"|^(?:once|after|as soon as|when) you (?:confirm|approve|decide|choose|pick|reply|answer|sign in|log in|say (?:so|yes|go))\b.*\bi(?:'ll| will| can(?! see))\b"
     r"|\byou(?:'ll| will)? need to\b.*\b(?:then|so) i can\b|\bplease run\b.*\b(?:tell|send|paste|show|share)\b|\bsay the word\b"
-    r"|^(?:(?:then|and|so) )?tell me (?:when|if)\b|\b(?:open|left|waiting) (?:on|at) your (?:side|end)\b|^your (?:turn|call)\b|^(?:pick|choose) (?:one|which)\b"
-    r"|\bplease (?:confirm|choose|pick|decide|approve|send|provide|paste|share|reply|answer|sign in|log in|tell me|let me know (?:which|whether|if you (?:want|prefer|agree)|how you|what you))\b"
+    r"|^(?:(?:then|and|so) )?tell me (?:when|if)\b|\b(?:open|left|waiting) (?:on|at) your (?:side|end)\b|^your (?:turn|call)\b|\bis your call\b|\bi(?:'d| would) like your (?:ok|okay|approval|decision|answer|go-ahead)\b"
+    r"|^to (?!be\b)[^,.]{3,80},? i(?:'ll)? need (?!to\b)(?!.*\bso i\b)|^(?:pick|choose) (?:one|which)\b"
+    r"|\bplease (?:give me|confirm|choose|pick|decide|approve|send|provide|paste|share|reply|answer|sign in|log in|tell me|let me know (?:which|whether|if you (?:want|prefer|agree)|how you|what you))\b"
     r"|^(?:tell me|let me know) (?:which|whether|if i should|how you|what you (?:want|prefer|decide))\b"
     r"|\bi (?:can't|cannot|can not) (?:go on|continue|proceed|finish|do (?:it|this|that)) (?:without|until|before)\b"
     r"|\b(?:karar|cevab|yanit|onay|secim|donus)[iu]n[iu]z[iu]\w* (?:\w+ )?(?:bekliyor\w*|gerekiyor|gerek|lazim)\b|\b(?:onayi|girisi|izni|imza|sifre|parola)n(?:[iu]z)? (?:gerekiyor|gerek|lazim)\b"
@@ -119,6 +121,14 @@ MISSING = re.compile(  # it went on without something only you have, or leaves y
 IN_CASE = re.compile(  # what would have to be done, or each time
     r"\b(?:if|unless|when(?:ever)?|in case|eger|ise|every|each|her|to do (?:that|so|this))\b|\b\w+(?:[aeiu]r|[ae]c[ae]k)s[ae](?:n|niz|k|lar|ler)?\b|\byetki\w* bende\b")
 OPEN_POINTS = 8  # paragraphs and items from the reply's end where such a point counts
+
+
+SHORT = 5  # words: "Shall I?" says nothing by itself; one below this has the sentence before it along
+BEFORE = 160  # letters of that, at most
+
+
+def _whole(asked: str, before: str) -> str:
+    return f"{before} {asked}" if before and len(before) <= BEFORE and len(re.findall(r"\w+", asked)) < SHORT else asked
 
 
 def wanted(reply: str) -> str:
@@ -147,7 +157,8 @@ def wanted(reply: str) -> str:
                 if WHY.search(plain) and not (last and n == len(said) - 1):
                     continue  # it goes on to say why
                 if TO_YOU.search(plain) or last and (n == len(said) - 1 or WHICH.search(plain)):
-                    out.append(sentence)
+                    before = sentences[k - 1] if k else said[n - 1].sentences[-1] if n and not part.listed else ""
+                    out.append(_whole(sentence, before if before not in out else ""))
             elif not NOT_NEEDED.search(plain) and (NEEDED.search(plain) or (
                     n >= len(said) - OPEN_POINTS and MISSING.search(plain) and not IN_CASE.search(plain))):
                 out.append(sentence)
@@ -216,25 +227,35 @@ def same_matter(one: str, other: str) -> bool:
 _COMMON = {word[:4] for word in re.findall(r"\w+", (
     "that this with from have what which when would should could your before until then they them there these need needs want "
     "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
-_SMALL = set(re.findall(r"\w+", (  # words that say nothing of what a note is about; a number, a name, a not, a when or a where does
-    "a an the is are was be of for to in on at by and or it its i me my we us our you your do does did can could may shall should would will "
-    "what which that this these there please need needs know have has get got one if so then also still yet now "
-    "bir ve de da ki mi mu ile icin ne nedir hangi hangisi hangisidir bu su o ya veya hem en cok daha hala henuz lazim gerek gerekli "
-    "gerekiyor lutfen bana ben biz siz sen sizin senin bizim misin misiniz musun musunuz var olarak")))
+_SMALL = set(re.findall(r"\w+", (  # the few words that change no sense: any other that differs makes it another need
+    "a an the s is are of what which do does have has please bir ve da de ne nedir hangi hangisi lazim gerek gerekli gerekiyor lutfen")))
+_ENDINGS = set(re.findall(r"\w+", "s es i u a e yi yu ya ye ni nu na ne si su da de ta te"))
+
+
+def _same_word(one: str, other: str) -> bool:
+    """The same word whole, or a longer one with a plain ending (yanit, yaniti; service, services)."""
+    short, long = sorted((one, other), key=len)
+    return short == long or len(short) > 4 and long.startswith(short) and long[len(short):] in _ENDINGS
 
 
 def said_again(old: str, new: str) -> bool:
     """Whether a note only says an earlier one of its session once more in other words, so surely that it may take its
-    place: what each says first is all in the other, and most of whatever else the old one says is in the new one. One
-    word that is another (the header for the footer, plan 2 for plan 1) makes it another matter."""
-    def about(words: str) -> set[str]:
-        return {word[:4] for word in re.findall(r"\w+", fold(words)) if word not in _SMALL}
+    place: what each says first is all in the other, in the same order, and most of whatever else the old one says is in
+    the new one. One word that is another (the header for the footer, plan 2 for plan 1) makes it another matter."""
+    def about(words: str) -> list[list[str]]:
+        found = ([word for word in re.findall(r"\w+", fold(one)) if word not in _SMALL] for one in SENTENCE_END.split(words))
+        return [one for one in found if one]
 
-    of_old, of_new = ([about(one) for one in SENTENCE_END.split(words) if about(one)] for words in (old, new))
+    def places(words: list[str], among: list[str]) -> list[int]:
+        return [next((n for n, other in enumerate(among) if _same_word(word, other)), -1) for word in words]
+
+    of_old, of_new = about(old), about(new)
     if not of_old or not of_new or len(of_old[0]) < 3:
         return False
-    all_old, all_new = set().union(*of_old), set().union(*of_new)
-    return of_old[0] <= all_new and of_new[0] <= all_old and all(2 * len(one & all_new) > len(one) for one in of_old[1:])
+    all_old, all_new = ([word for one in words for word in one] for words in (of_old, of_new))
+    there, back = places(of_old[0], all_new), places(of_new[0], all_old)
+    return (min(*there, *back) >= 0 and there == sorted(there) and back == sorted(back)
+            and all(2 * sum(n >= 0 for n in places(one, all_new)) > len(one) for one in of_old[1:]))
 
 
 Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON

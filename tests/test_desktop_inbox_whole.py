@@ -385,3 +385,25 @@ def test_two_hundred_notes_open_and_read_again_soon(qapp, win):
         qapp.processEvents()
     again = (time.perf_counter() - began) / 5
     assert again < 0.1, f"{1000 * again:.0f} ms"
+
+
+@pytest.mark.parametrize("closed_too", (True, False))
+def test_the_classic_panels_have_no_inbox_and_show_no_note_beside_your_ring(qapp, win, monkeypatch, closed_too):
+    monkeypatch.setattr(frame, "load_canvas_scope", lambda: closed_too)  # shown with the closed ones, or without
+    space = win.teams.space
+    says(member(win, "ui"), "[inbox needs] May the old page go?", works_on=True)
+    read(qapp, win)
+    assert len(space.notes) == 1
+    win.apply_workspace("classic", save=False)
+    assert not space.notes
+    says(member(win, "api"), "[inbox needs] Which port?", works_on=True)
+    read(qapp, win)
+    assert not space.notes and not win.inbox.callers()
+    win.apply_workspace("canvas", save=False)
+    assert win.canvas.size() == win.size() and not space.isHidden()  # it stood empty here till the window was resized
+    read(qapp, win)
+    assert space.isVisible() and len(space.notes) == 2 and len(win.inbox.callers()) == 2
+    says(member(win, "lead"), "[inbox needs] Shall it go out today?", works_on=True)
+    read(qapp, win)
+    flown = [going.a for going in space.flows.going if going.note]
+    assert "shop/lead" in flown and "shop/api" not in flown  # what came meanwhile stands there, the new one comes flying
