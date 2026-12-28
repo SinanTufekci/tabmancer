@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QTextOption
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QTextLayout, QTextOption
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -166,8 +166,10 @@ class NoteRow(Painted):
             self.setAccessibleName(f"{slip.who} {SAYS[slip.note.kind]}, {self.when}{fresh}: {slip.note.words}")
 
     def tall(self, width: int) -> float:
-        line = QFontMetricsF(look.ui_font(WORDS)).lineSpacing()
-        return self.LOW if self.low else self.TOP + 18 + self.LINES * line + 8
+        if self.low or self.slip is None:
+            return self.LOW
+        lines = lines_of(self.slip.note.words, look.ui_font(WORDS), width - INDENT - 8, self.LINES)[0]
+        return self.TOP + 18 + len(lines) * QFontMetricsF(look.ui_font(WORDS)).lineSpacing() + 8
 
     def tip_at(self, at: QPointF) -> str:
         return self.slip.note.words if self.slip is not None else ""
@@ -249,6 +251,21 @@ class Said(QPlainTextEdit):
         if words != self.toPlainText():
             self.setPlainText(words)
             self.fit()
+
+    def tall_at(self, width: int) -> int:
+        """How high it will be at a width it does not have yet."""
+        lines = 0
+        for words in self.toPlainText().split("\n"):
+            laid = QTextLayout(words, self.font())
+            option = QTextOption()
+            option.setWrapMode(self.wordWrapMode())
+            laid.setTextOption(option)
+            laid.beginLayout()
+            while (line := laid.createLine()).isValid():
+                line.setLineWidth(max(1, width))
+                lines += 1
+            laid.endLayout()
+        return min(self.most, lines * self.fontMetrics().lineSpacing() + 2)
 
     def fit(self) -> None:
         """As high as its lines are, `most` at most. Its scroll bar comes by our word alone: one that Qt brings as the
@@ -629,4 +646,7 @@ class Notes(QWidget):
 
     def tall(self, width: int) -> int:
         """How high all of it is at this width."""
-        return self.col.totalHeightForWidth(width)
+        whole = self.col.totalHeightForWidth(width)
+        if self.open_id:  # its words are as high as at the width they have now
+            whole += self.whole.said.tall_at(width - INDENT - 8) - self.whole.said.height()
+        return whole

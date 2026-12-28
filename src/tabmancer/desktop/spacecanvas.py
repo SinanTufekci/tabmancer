@@ -114,6 +114,8 @@ def session_project_name(cwd: str, *, team_project: str = "", fallback_title: st
 class GlassCard(QFrame):
     """Crisp Look 2 flat matte carbon surface (4px corners, 1px hairline border) with Bit perch registration."""
 
+    over_words = False  # it lies over the list, whose words must not show through
+
     def __init__(self, radius: float = float(look.RADIUS), border_colour: QColor | None = None,
                  bit_perch: bool = True, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -130,7 +132,7 @@ class GlassCard(QFrame):
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         rad = min(self._radius, r.height() / 2.0)
         p.setPen(QPen(self._border_colour, 1.0))
-        p.setBrush(QColor(20, 20, 23, 244))  # look.CARD (#141417), flat matte carbon
+        p.setBrush(QColor(20, 20, 23, 255 if self.over_words else 244))  # look.CARD (#141417), flat matte carbon
         p.drawRoundedRect(r, rad, rad)
         p.end()
 
@@ -723,12 +725,13 @@ class InboxHud(GlassCard):
     it is one line with the newest note's words, and over the list a button; either opens it, and it folds again."""
 
     layout_changed = Signal()
+    undo_wanted = Signal()  # what was put away a moment ago, back
 
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__(radius=float(look.RADIUS), parent=parent)
         self.setObjectName("canvas-inbox-hud")
         self.slips: list[Slip] | None = None  # None: not read yet
-        self.collapsed = self.short = self.insists = self.cramped = self.button = self.bin = False
+        self.collapsed = self.short = self.insists = self.cramped = self.button = self.bin = self.undoes = False
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -814,7 +817,7 @@ class InboxHud(GlassCard):
         self.gist.say("" if not folded or self.button else "Nothing left for you." if newest is None
                       else f"{newest.who}: {' '.join(newest.note.words.split())}", newest is not None and not newest.note.read)
         for button, words, shown in ((self.new_btn, f"{waiting} new", bool(waiting) and not folded and not self.bin),
-                                     (self.bin_btn, "back" if self.bin else f"{away} put away", bool(away) and not folded)):
+                                     (self.bin_btn, "undo" if self.undoes else "back" if self.bin else f"{away} put away", bool(away) and not folded)):
             if words != button.words:
                 button.words = words
                 button.setText(words)
@@ -832,17 +835,15 @@ class InboxHud(GlassCard):
         if (short, button) != (self.short, self.button):
             self.insists = self.insists and short and self.short and button == self.button
             self.short, self.button = short, button
+            self.over_words = button
             self.tell()
 
     def tall(self, most: int, width: int) -> int:
         """How high it is, `most` pixels at most."""
         if self.folded:
             return LINE_TALL
-        whole = 36 + self.notes.tall(width - 16) + 8
-        if whole > most:  # its scroll bar takes a little of the width
-            whole = max(whole, 36 + self.notes.tall(width - 16 - 6) + 8)
         self.notes.whole.set_most(max(90, min(330, most - 36 - 150)))
-        return min(most, whole)
+        return min(most, 36 + self.notes.tall(width - 16) + 8)
 
     def toggle(self) -> None:
         if self.short:
@@ -857,7 +858,14 @@ class InboxHud(GlassCard):
         if self.folded:
             self.toggle()
 
+    def offer_undo(self, on: bool) -> None:
+        self.undoes = on and not self.bin
+        self.tell()
+
     def toggle_bin(self) -> None:
+        if self.undoes:
+            self.undo_wanted.emit()
+            return
         self.bin = not self.bin
         self.notes.order.ids.clear()  # other notes: none of them stood there before
         self.show_slips()
@@ -870,8 +878,15 @@ class InboxHud(GlassCard):
         self.tell()
 
     def bring_in_sight(self, _one: str) -> None:
-        whole = self.notes.whole
-        QTimer.singleShot(0, whole, lambda: self.scroll.ensureWidgetVisible(whole, 0, 8) if whole.isVisible() else None)
+        """The note just opened: all of it, or from its top where there is no room for all."""
+        whole, bar = self.notes.whole, self.scroll.verticalScrollBar()
+
+        def look() -> None:
+            if whole.isVisible():
+                self.scroll.ensureWidgetVisible(whole, 0, 8)
+                bar.setValue(min(bar.value(), whole.y()))
+
+        QTimer.singleShot(0, whole, look)
 
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() < self.head.height() and self.folded:
@@ -1631,7 +1646,7 @@ class SpaceCanvas(QWidget):
 
     def bit_perches(self) -> tuple[QWidget, ...]:
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
-        return (self.left_hud, self.activity_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
+        return (self.left_hud, self.activity_hud, self.inbox_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
 
     def panels(self) -> list[QRect]:
         """What lies over the space now, on the screen: the panels, the actions at a head, the open question."""
