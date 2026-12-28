@@ -158,7 +158,7 @@ def test_the_panel_says_what_the_ok_is_for_over_its_last_words(qapp, win):
 
 
 def test_the_panel_says_whose_it_is_then_what_it_wants_then_the_acts_then_the_rest(qapp, win):
-    win.resize(1660, 920)
+    win.resize(1660, 962)  # the inbox's line takes 42 of it
     side = win.drawer
     win.snap.sessions[member(win, "tests")].context = 900_000
     win.pick_member("shop", member(win, "tests"))
@@ -180,7 +180,7 @@ def test_the_panel_says_whose_it_is_then_what_it_wants_then_the_acts_then_the_re
 
 
 def test_the_details_stay_open_wherever_there_is_room(qapp, win):
-    win.resize(1660, 920)
+    win.resize(1660, 962)  # the inbox's line takes 42 of it
     lone = [titled(win, words) for words in ("Summarise yesterday", "Rate limiting")]
     for team, key in (("shop", member(win, "tests")), *(("", key) for key in lone), ("shop", member(win, "lead")),
                       *(("", key) for key in reversed(lone))):  # whichever was shown before it

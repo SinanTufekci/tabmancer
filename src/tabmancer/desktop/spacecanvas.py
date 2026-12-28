@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStackedWidget,
     QToolButton,
@@ -33,8 +34,9 @@ from PySide6.QtWidgets import (
 from .. import clis
 from . import bars, bitpet, faces, look, signs
 from .barstrip import Strip
+from .inboxnotes import Notes, Slip, unread
 from .paint import ASK
-from .panelparts import Act, Face, draw_face, write
+from .panelparts import Act, Face, Painted, draw_face, write
 from .panelslide import Slide
 from .rail import COUNTING, Rail
 from .spaceacts import ActButton, Ground, best_way
@@ -60,6 +62,10 @@ ACTIVITY_WIDTH = 296
 RIGHT_WIDTH = 376
 CLOSE = 24  # the inspector's ×
 LEAST_INSPECTOR = 372  # lower than this, Up next over it folds to its button, and then goes
+LINE_TALL = 34  # a panel folded to its line or its button
+LEFT_INSPECTOR = 268  # what an inbox opened over the inspector leaves of it, in a low window; in a high one a part
+LEAST_INBOX = 110  # with less room than this under Up next it is its line
+INBOX_BUTTON = 126  # over the list, folded
 
 
 @dataclass(frozen=True)
@@ -108,6 +114,8 @@ def session_project_name(cwd: str, *, team_project: str = "", fallback_title: st
 class GlassCard(QFrame):
     """Crisp Look 2 flat matte carbon surface (4px corners, 1px hairline border) with Bit perch registration."""
 
+    over_words = False  # it lies over the list, whose words must not show through
+
     def __init__(self, radius: float = float(look.RADIUS), border_colour: QColor | None = None,
                  bit_perch: bool = True, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -124,7 +132,7 @@ class GlassCard(QFrame):
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         rad = min(self._radius, r.height() / 2.0)
         p.setPen(QPen(self._border_colour, 1.0))
-        p.setBrush(QColor(20, 20, 23, 244))  # look.CARD (#141417), flat matte carbon
+        p.setBrush(QColor(20, 20, 23, 255 if self.over_words else 244))  # look.CARD (#141417), flat matte carbon
         p.drawRoundedRect(r, rad, rad)
         p.end()
 
@@ -696,6 +704,194 @@ class ActivityHud(GlassCard):
             self.layout_changed.emit()
             return
         self.set_collapsed(not self.collapsed)
+
+
+class Gist(Painted):
+    """The newest note you have not read, in what is left of the folded inbox's line."""
+
+    def say(self, words: str, fresh: bool) -> None:
+        self.told((words, fresh))
+
+    def tall(self, width: int) -> float:
+        return 20
+
+    def draw(self, p: QPainter, width: int) -> None:
+        words, fresh = self.shown or ("", False)
+        write(p, words, look.ui_font(9.0), look.TEXT if fresh else look.MUTED, 0, 1, width)
+
+
+class InboxHud(GlassCard):
+    """The inbox, under Up next: the notes your sessions left you, till you have dealt with them. Over an open inspector
+    it is one line with a note's words, and over the list a button; either opens it, and it folds again."""
+
+    layout_changed = Signal()
+    undo_wanted = Signal()  # what was put away a moment ago, back
+
+    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+        super().__init__(radius=float(look.RADIUS), parent=parent)
+        self.setObjectName("canvas-inbox-hud")
+        self.slips: list[Slip] | None = None  # None: not read yet
+        self.collapsed = self.short = self.insists = self.cramped = self.button = self.bin = self.undoes = False
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.head = QWidget()
+        self.head.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(self.head)
+        row.setContentsMargins(14, 0, 8, 0)
+        row.setSpacing(6)
+        name = QLabel("INBOX")
+        name.setFont(look.font(8.2, bold=True))
+        name.setStyleSheet(f"color: {look.MUTED}; letter-spacing: 0.7px; background: transparent;")
+        self.badge = QLabel("0")
+        self.badge.setFont(look.font(8.0, bold=True))
+        self.badge.setStyleSheet(f"color: {look.TEXT}; background: transparent; padding: 1px 2px;")
+        self.gist = Gist()
+        self.new_btn, self.bin_btn = Act("", slim=True, quiet=True), Act("", slim=True, quiet=True)
+        self.fold_btn = QToolButton()
+        self.fold_btn.setFont(look.font(9.5))
+        self.fold_btn.setFixedSize(24, 22)
+        self.fold_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.fold_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.fold_btn.setStyleSheet(
+            f"QToolButton {{ background: transparent; color: {look.MUTED}; border: none;"
+            f" border-radius: {look.RADIUS_SMALL}px; }}"
+            f"QToolButton:hover {{ background: {look.LIFTED}; color: {look.TEXT}; }}")
+        for part in (name, self.badge, self.new_btn):
+            row.addWidget(part)
+        row.addSpacing(2)
+        row.addWidget(self.gist, 1)
+        row.addWidget(self.bin_btn)
+        row.addWidget(self.fold_btn)
+        root.addWidget(self.head)
+        self.notes = Notes(accent)
+        inside = QWidget()
+        inside.setStyleSheet("background: transparent;")
+        under = QVBoxLayout(inside)
+        under.setContentsMargins(8, 0, 8, 8)
+        under.setSpacing(0)
+        under.addWidget(self.notes)
+        under.addStretch(1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }" + SCROLLBAR_CSS)
+        self.scroll.setWidget(inside)
+        self.scroll.viewport().setStyleSheet("background: transparent;")
+        root.addWidget(self.scroll, 1)
+        self.new_btn.clicked.connect(self.show_new)
+        self.bin_btn.clicked.connect(self.toggle_bin)
+        self.fold_btn.clicked.connect(self.toggle)
+        self.notes.resized.connect(self.layout_changed)
+        self.notes.opened.connect(self.bring_in_sight)
+        self.notes.waits.connect(lambda _count: self.tell())
+        self.tell()
+
+    @property
+    def folded(self) -> bool:
+        """Its line or its button alone: folded by hand, or for want of room."""
+        return self.collapsed if not self.short else not self.insists
+
+    def set_slips(self, slips: list[Slip]) -> None:
+        """All the notes there are, the ones put away too."""
+        first, self.slips = self.slips is None, list(slips)
+        self.show_slips()
+        if first:
+            self.layout_changed.emit()
+
+    def show_slips(self) -> None:
+        slips = self.slips or []
+        if self.bin and not any(slip.note.away for slip in slips):
+            self.bin = False
+        self.notes.set([slip for slip in slips if slip.note.away == self.bin])
+        self.tell()
+
+    def tell(self) -> None:
+        """Its first line: how many you have not read, and what there is room for beside that."""
+        notes = [slip.note for slip in self.slips or []]
+        away, waiting, folded = sum(note.away for note in notes), self.notes.order.waiting, self.folded
+        self.badge.setText(str(unread(notes)))
+        stand = [slip for slip in self.slips or [] if not slip.note.away]
+        newest = next((slip for slip in stand if not slip.note.read), stand[0] if stand else None)
+        self.gist.say("" if not folded or self.button else "Nothing left for you." if newest is None
+                      else f"{newest.who}: {' '.join(newest.note.words.split())}", newest is not None and not newest.note.read)
+        for button, words, shown in ((self.new_btn, f"{waiting} new", bool(waiting) and not folded and not self.bin),
+                                     (self.bin_btn, "undo" if self.undoes else "back" if self.bin else f"{away} put away", bool(away) and not folded)):
+            if words != button.words:
+                button.words = words
+                button.setText(words)
+                button.updateGeometry()
+            button.setVisible(shown)
+        self.fold_btn.setText("«" if folded else "»")
+        self.fold_btn.setToolTip("Open the inbox" if folded else "Fold the inbox")
+        self.setAccessibleName(f"Inbox, {self.badge.text()} not read")
+        self.head.setFixedHeight(LINE_TALL if folded else 36)
+        self.head.setCursor(Qt.CursorShape.PointingHandCursor if folded else Qt.CursorShape.ArrowCursor)
+        self.scroll.setVisible(not folded)
+
+    def stand(self, short: bool, button: bool) -> None:
+        """short: a line, or (button) a button, until it is opened by hand there."""
+        if (short, button) != (self.short, self.button):
+            self.insists = self.insists and short and self.short and button == self.button
+            self.short, self.button = short, button
+            self.over_words = button
+            self.tell()
+
+    def tall(self, most: int, width: int) -> int:
+        """How high it is, `most` pixels at most."""
+        if self.folded:
+            return LINE_TALL
+        self.notes.whole.set_most(max(90, min(330, most - 36 - 150)))
+        return min(most, 36 + self.notes.tall(width - 16) + 8)
+
+    def toggle(self) -> None:
+        if self.short:
+            self.insists = not self.insists
+        else:
+            self.collapsed = not self.collapsed
+        self.notes.hold(False)
+        self.tell()
+        self.layout_changed.emit()
+
+    def unfold(self) -> None:
+        if self.folded:
+            self.toggle()
+
+    def offer_undo(self, on: bool) -> None:
+        self.undoes = on and not self.bin
+        self.tell()
+
+    def toggle_bin(self) -> None:
+        if self.undoes:
+            self.undo_wanted.emit()
+            return
+        self.bin = not self.bin
+        self.notes.order.ids.clear()  # other notes: none of them stood there before
+        self.show_slips()
+
+    def show_new(self) -> None:
+        """The ones that came while the pointer was on the list."""
+        self.notes.order.ids.clear()
+        self.notes.show_them()
+        self.scroll.verticalScrollBar().setValue(0)
+        self.tell()
+
+    def bring_in_sight(self, _one: str) -> None:
+        """The note just opened: all of it, or from its top where there is no room for all."""
+        whole, bar = self.notes.whole, self.scroll.verticalScrollBar()
+
+        def look() -> None:
+            if whole.isVisible():
+                self.scroll.ensureWidgetVisible(whole, 0, 8)
+                bar.setValue(min(bar.value(), whole.y()))
+
+        QTimer.singleShot(0, whole, look)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < self.head.height() and self.folded:
+            self.toggle()
 
 
 class RightHud(GlassCard):
@@ -1396,6 +1592,7 @@ class SpaceCanvas(QWidget):
         # Floating frosted-glass HUD overlays (with Bit roofs!)
         self.left_hud = LeftHud(accent, self)
         self.activity_hud = ActivityHud(accent, self)
+        self.inbox_hud = InboxHud(accent, self)
         self.right_hud = RightHud(accent, self)
         self.bottom_hud = bars.Dock(self)
         self.top_hud = bars.Top(accent, self.bottom_hud, self)
@@ -1405,13 +1602,15 @@ class SpaceCanvas(QWidget):
         self.many_hud = ManyHud(accent, self)
         self._minimap_wanted = False
         self.right_hud.hide()
+        self.inbox_hud.hide()  # till the notes are read
         self.slides = {self.left_hud: Slide(self.left_hud, -1), self.activity_hud: Slide(self.activity_hud, 1),
-                       self.right_hud: Slide(self.right_hud, 1)}
+                       self.inbox_hud: Slide(self.inbox_hud, 1), self.right_hud: Slide(self.right_hud, 1)}
         self._folds: dict[QWidget, bool] = {}  # a panel folded to its button, or not, when it was placed last
 
         self.left_hud.layout_changed.connect(self.layout_huds)
         self.left_hud.stats_requested.connect(self.stats_requested)
         self.activity_hud.layout_changed.connect(self.layout_huds)
+        self.inbox_hud.layout_changed.connect(self.layout_huds)
         self.activity_hud.team_start_requested.connect(self.team_start_requested)
         self.activity_hud.more_requested.connect(lambda: self.set_mode("list"))
         self.top_hud.mode_picked.connect(self.set_mode)
@@ -1448,7 +1647,7 @@ class SpaceCanvas(QWidget):
 
     def bit_perches(self) -> tuple[QWidget, ...]:
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
-        return (self.left_hud, self.activity_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
+        return (self.left_hud, self.activity_hud, self.inbox_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
 
     def panels(self) -> list[QRect]:
         """What lies over the space now, on the screen: the panels, the actions at a head, the open question."""
@@ -1511,7 +1710,8 @@ class SpaceCanvas(QWidget):
         left, right = MARGIN, self.width() - MARGIN
         if not self.left_hud.collapsed:
             left = self.left_hud.geometry().right() + 1 + 8
-        for hud, open_ in ((self.right_hud, self.preview_open), (self.activity_hud, not self.activity_hud.folded)):
+        for hud, open_ in ((self.right_hud, self.preview_open), (self.activity_hud, not self.activity_hud.folded),
+                           (self.inbox_hud, not self.inbox_hud.folded)):
             if open_ and not (hud.isHidden() or self.slides[hud].leaving):
                 right = min(right, self.slides[hud].at.x() - 8)
         return left, right
@@ -1562,7 +1762,8 @@ class SpaceCanvas(QWidget):
                 return
             changed = slide.put(rect) or changed
             folded = bool(getattr(widget, "folded", getattr(widget, "collapsed", False)))
-            if folded != self._folds.get(widget, folded) and widget.isVisibleTo(self) and not slide.leaving:
+            if (folded != self._folds.get(widget, folded) and widget.isVisibleTo(self) and not slide.leaving
+                    and widget is not self.inbox_hud):  # that one opens where its line is
                 slide.come(slide.whole())  # folded to its button, or opened again: in from its edge
             self._folds[widget] = folded
 
@@ -1597,6 +1798,15 @@ class SpaceCanvas(QWidget):
         self.left_hud.setProperty(bitpet.ROOM_RIGHT, lw)
         open_to = w - MARGIN - (round(bars.wide(limits.parts)) + 4 if self.top_hud.rows else 0)
 
+        # The inbox stands under Up next; over an open inspector as a line, opened there it takes room from both
+        notes, least = self.inbox_hud, LEFT_INSPECTOR if h < 900 else 400
+        has_inbox = notes.slips is not None
+        notes.stand(self.preview_open or self.mode != "space", self.mode != "space" and not self.preview_open)
+        if self.mode == "space" and not self.preview_open:
+            notes.stand(notes.cramped, False)
+        line = LINE_TALL + 8 if has_inbox else 0
+        in_box = QRect()
+
         # Top-Right Up Next Activity HUD (y=SKY_TOP Bit runway!); while the inspector is open one line each, over it
         aw, act_rect = 0, QRect()
         rw = min(RIGHT_WIDTH, max(296, int(w * 0.30))) if self.preview_open else 0
@@ -1606,7 +1816,7 @@ class SpaceCanvas(QWidget):
             up = self.activity_hud
             up.set_low(self.preview_open)
             tall = up.expanded.sizeHint().height()
-            up.set_short(self.preview_open and room - tall - 8 < LEAST_INSPECTOR)
+            up.set_short(self.preview_open and room - tall - 8 - line < (LEAST_INSPECTOR if notes.folded or not has_inbox else LEAST_INSPECTOR + 150))
             if up.folded:
                 aw, ah = up.folded_width(), 34
             else:
@@ -1617,10 +1827,45 @@ class SpaceCanvas(QWidget):
             show_if(self.activity_hud, True)
             if self.preview_open:
                 right_top = act_rect.bottom() + 1 + 8
+            if has_inbox:
+                wide, y = rw or min(ACTIVITY_WIDTH, max(244, int(w * 0.24))), act_rect.bottom() + 1 + 8
+                if not self.preview_open:
+                    cramped = h - y - 76 < LEAST_INBOX
+                    if cramped != notes.cramped:
+                        notes.cramped = cramped
+                        notes.stand(cramped, False)
+                    if notes.collapsed and up.folded:  # both are buttons, and leave the space alone
+                        wide = INBOX_BUTTON
+                    in_box = QRect(w - wide - MARGIN, y, wide, notes.tall(max(LINE_TALL, h - y - 76), wide))
+                elif up.folded and notes.folded:  # one line for the two of them
+                    in_box = QRect(w - rw - MARGIN, right_from, rw - aw - 8, LINE_TALL)
+                else:
+                    in_box = QRect(w - rw - MARGIN, y, rw, notes.tall(max(LEAST_INBOX, h - y - 76 - 8 - least), rw))
+                    right_top = in_box.bottom() + 1 + 8
             self.activity_hud.setProperty(bitpet.ROOM_LEFT, 0)
             self.activity_hud.setProperty(bitpet.ROOM_RIGHT, max(0, min(aw, open_to - act_rect.left())))
         else:
             show_if(self.activity_hud, False)
+
+        # Over the list: a button beside the limits, else under them; opened it lies over the list, or on the inspector
+        self.inbox_under = False
+        if has_inbox and self.mode != "space":
+            if self.preview_open:
+                in_box = QRect(w - rw - MARGIN, right_from, rw, notes.tall(max(LEAST_INBOX, room - 8 - least), rw))
+                right_top = in_box.bottom() + 1 + 8
+            else:
+                limits_wide = round(bars.wide(limits.parts)) if self.top_hud.rows else -8
+                x = w - MARGIN - limits_wide - 8 - INBOX_BUTTON
+                self.inbox_under = x < w / 2 + bars.wide(self.top_hud.parts) / 2 + 12
+                if notes.folded:
+                    in_box = QRect(w - MARGIN - INBOX_BUTTON, right_from, INBOX_BUTTON, LINE_TALL) if self.inbox_under else QRect(
+                        x, 10, INBOX_BUTTON, 36)
+                else:
+                    wide = min(ACTIVITY_WIDTH, max(244, int(w * 0.24)))
+                    in_box = QRect(w - wide - MARGIN, right_from, wide, notes.tall(room, wide))
+        if not in_box.isNull():
+            place(notes, in_box)
+        show_if(notes, not in_box.isNull())
 
         # Right contextual Preview drawer (starts at SKY_TOP for Bit roof!)
         if self.preview_open:
@@ -1629,7 +1874,8 @@ class SpaceCanvas(QWidget):
             place(self.right_hud, right_rect)
             self.right_hud.setProperty(bitpet.ROOM_LEFT, 0)
             # with Up next on it Bit has the room beside that alone
-            self.right_hud.setProperty(bitpet.ROOM_RIGHT, max(0, min(rw, open_to - right_rect.left()) if right_top == right_from else rw - aw - 8))
+            self.right_hud.setProperty(bitpet.ROOM_RIGHT, max(0, min(rw, open_to - right_rect.left()) if right_top == right_from
+                                                                    else 0 if not in_box.isNull() else rw - aw - 8))
 
         # Bottom action bar (wide central Bit runway!)
         bw = min(w - MARGIN * 2, round(bars.wide(self.bottom_hud.parts) + bars.comes_out(self.bottom_hud.parts)))  # with a word out
@@ -1665,6 +1911,8 @@ class SpaceCanvas(QWidget):
             occ_right = float(aw + MARGIN * 2)
         else:
             occ_right = 0.0
+        if not (in_box.isNull() or self.preview_open or notes.folded):
+            occ_right = float(in_box.width() + MARGIN * 2)
         occ_wanted = self.minimap_hud.set_occlusion(occ_left, float(SKY_TOP), occ_right, float(bh + MARGIN * 2), w, h)
         if self.minimap_hud._has_data:
             self._minimap_wanted = occ_wanted
@@ -1678,6 +1926,8 @@ class SpaceCanvas(QWidget):
             taken = [left_rect, QRect(bx, h - bh - MARGIN, bw, bh)]
             if self.activity_hud.isVisibleTo(self):
                 taken.append(act_rect)
+            if not in_box.isNull():
+                taken.append(in_box)
             if rw:
                 taken.append(right_rect)
             over = 0  # on the right it stands over the zoom
@@ -1708,12 +1958,16 @@ class SpaceCanvas(QWidget):
                     hud_right = float(aw + MARGIN * 2)
                 else:
                     hud_right = 0.0
+                if not (in_box.isNull() or self.preview_open or notes.folded):
+                    hud_right = float(in_box.width() + MARGIN * 2)
                 graph.set_hud_margins(hud_left, hud_right)
 
         # List page padding so table frames cleanly between HUDs (clearing collapsed LeftHud pill too)
         if self.mode == "list":
             left_pad = (lw + MARGIN * 2) if not self.left_hud.collapsed else MARGIN
             top_pad = (SKY_TOP + lh + 8) if self.left_hud.collapsed else right_from
+            if self.inbox_under:
+                top_pad = max(top_pad, right_from + LINE_TALL + 8)
             right_pad = (rw + MARGIN * 2) if self.preview_open else MARGIN
             cur_m = self.list_layout.contentsMargins()
             if (cur_m.left(), cur_m.top(), cur_m.right(), cur_m.bottom()) != (left_pad, top_pad, right_pad, bh + MARGIN * 2):
@@ -1721,7 +1975,7 @@ class SpaceCanvas(QWidget):
                 changed = True
 
         if changed:
-            for hud in (self.left_hud, self.top_hud, self.top_hud.left, self.top_hud.right, self.activity_hud, self.right_hud, self.bottom_hud,
+            for hud in (self.left_hud, self.top_hud, self.top_hud.left, self.top_hud.right, self.activity_hud, self.right_hud, self.inbox_hud, self.bottom_hud,
                         self.zoom_hud, self.minimap_hud, self.many_hud, self.action_pill):
                 if hud.isVisible():
                     hud.raise_()

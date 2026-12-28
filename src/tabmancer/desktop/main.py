@@ -191,6 +191,7 @@ from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
 from .hourfeed import HourFeed
+from .inboxdesk import InboxDesk
 from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
@@ -907,6 +908,13 @@ class MainWindow(QMainWindow):
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
+        self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, lambda: self.front.types(), demo=self.demo)
+        self.inbox.changed.connect(self.tell_sign)
+        self.inbox.changed.connect(self.sync_counts)
+        self.inbox.said.connect(self.say_note)
+        self.inbox.sent.connect(self.teams.space.shoot_to_session)
+        self.inbox.tab_wanted.connect(lambda session: self.opener.go_to(session))
+        self.inbox.open_wanted.connect(lambda session: self.open_all([session], self.snap))
         self.canvas.preview_closed.connect(self.talk_closed)
         self.teams.space.set_guests(self.bit_over_space)
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
@@ -1394,6 +1402,8 @@ class MainWindow(QMainWindow):
         starting, before, self.snap, self.agy_first = self.snap is None, self.snap, snap, first
         facemarks.meet(snap.team_states.values(), keep=not self.demo)
         self.pet.set_wanting(bitpet.wanting(snap.sessions.values(), snap.hidden))
+        self.inbox.seen = self.workspace_mode == "canvas"
+        self.inbox.refresh(snap)
         self.tell_sign()
         if starting:  # the ones open at the last shutdown come ticked, as in the terminal dashboard
             if self.loading is not None:
@@ -3628,9 +3638,10 @@ class MainWindow(QMainWindow):
         self.tell_sign()
 
     def tell_sign(self) -> None:
-        """How many need you, whatever the list shows: on the taskbar's button and in the tray."""
+        """How many need you, whatever the list shows, in the inbox too: on the taskbar's button and in the tray."""
         snap = self.snap
-        count = 0 if snap is None else sum(VM.needs_attention(s) for sid, s in snap.sessions.items() if sid not in snap.hidden)
+        count = 0 if snap is None else len({sid for sid, s in snap.sessions.items() if VM.needs_attention(s) and sid not in snap.hidden}
+                                           .union(self.inbox.callers()))
         self.sign.tell(self, count)
         if self.tray is not None:
             self.tray.tell(count)
@@ -3864,8 +3875,10 @@ class MainWindow(QMainWindow):
                 if bar.isVisibleTo(canvas) and bar.x() < right and bar.geometry().right() > right - wide:
                     floor = min(floor, bar.y() - MARGIN)
             up = canvas.activity_hud
+            if canvas.inbox_hud.isVisibleTo(canvas) and canvas.mode == "space":
+                up = canvas.inbox_hud  # it stands under Up next
             if up.isVisibleTo(canvas) and not canvas.preview_open and up.geometry().right() > right - wide:
-                top = up.geometry().bottom() + 1 + MARGIN
+                top = min(floor, up.geometry().bottom() + 1 + MARGIN)
             if canvas.mode != "space":
                 top = floor
             return at.x() + right, at.y() + floor, at.y() + top
@@ -4021,6 +4034,7 @@ class MainWindow(QMainWindow):
             self._classic_hidden = {name for name, d in self.docks.items() if d.isHidden()}
         self.row_card_away()
         self.workspace_mode = mode
+        self.inbox.seen = mode == "canvas"
         if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
             self.workspace_actions[mode].setChecked(True)
         if mode == "canvas":
@@ -4260,6 +4274,19 @@ class MainWindow(QMainWindow):
         elif inside is not None:
             inside.setMaximumHeight(0 if folded else ANY_HEIGHT)
 
+    def sync_counts(self, shown: list[Session] | None = None) -> None:
+        """How many need you, are open and stand at a limit, on the bar."""
+        snap = self.snap
+        if snap is None:
+            return
+        shown = self.shown() if shown is None else shown
+        calling = set(self.inbox.callers())  # a session is counted once, whether it waits in its tab or left you a note
+        needs = [s for s in shown if VM.needs_attention(s) or s.session_id in calling]
+        self.canvas.top_hud.set_counts(
+            len(needs), sum(1 for s in shown if s.exit is Exit.RUNNING),
+            sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT), len(shown),
+            [face for s in sorted(needs, key=VM.in_turn)[:5] for face in panelpeople.faces_for(self.teams.space, snap, s.session_id)])
+
     def sync_canvas_hud(self, shown: list[Session] | None = None) -> None:
         """Push live project, token, open, needs-you, and limit counts into Canvas floating HUDs."""
         if not hasattr(self, "canvas"):
@@ -4268,13 +4295,9 @@ class MainWindow(QMainWindow):
         projects = sum(1 for row in self.rail.projects.rows if row.key != VM.ALL_PROJECTS)
         shown = self.shown() if shown is None else shown
         waiting = sum(1 for s in shown if VM.needs_attention(s))
-        open_now = sum(1 for s in shown if s.exit is Exit.RUNNING)
-        limited = sum(1 for s in shown if VM.at_limit(s) or s.status is Status.LIMIT)
         self.canvas.left_hud.set_summary(projects, self.token_panel.count, waiting=waiting,
                                          summary=self.token_panel.summary)
-        crew = sorted((s for s in shown if VM.needs_attention(s)), key=VM.in_turn)[:5] if snap is not None else []
-        self.canvas.top_hud.set_counts(waiting, open_now, limited, len(shown), [
-            face for s in crew for face in panelpeople.faces_for(self.teams.space, snap, s.session_id)])
+        self.sync_counts(shown)
         self.canvas.zoom_hud.set_percent(self.teams.space.zoom_percent())
         if snap is not None:
             items: list[ActivityItem] = []
@@ -5115,9 +5138,13 @@ class MainWindow(QMainWindow):
         menu.popup(at)
 
     def jump_needs_you_canvas(self) -> None:
-        """A click on the top bar's 'needs you': focus the waiting node in Space and open its Preview."""
+        """A click on the top bar's 'needs you': focus the waiting node in Space and open its Preview; with none but in the
+        inbox, that."""
         snap = self.snap
         if snap is None:
+            return
+        if not any(VM.needs_attention(s) for s in self.shown()) and (calls := self.inbox.callers()):
+            self.inbox.show(calls[0])
             return
         waiting = min((s for s in self.shown() if VM.urgency(s) < 2), key=VM.in_turn, default=None)
         if waiting is None:
