@@ -51,7 +51,7 @@ from test_desktop_main import (
     world,  # noqa: F401  (a fixture)
 )
 
-from tabmancer import marks
+from tabmancer import actions, marks
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import banddraw, bands, listdraw, teamgraph
 from tabmancer.launch import Mode
@@ -327,6 +327,49 @@ def test_enter_twice_opens_a_closed_team_from_the_board_too(shown, on, monkeypat
     assert opened == [] and shown.bit_line.text().startswith("Enter again opens the 2 of site.")
     press(shown, "Enter")
     assert opened == [("site", 2)]
+
+
+@pytest.fixture
+def in_space(shown, monkeypatch):
+    """Space with the closed team "site" picked; what opens."""
+    opened = []
+    shown.apply_workspace("canvas", save=False)
+    monkeypatch.setattr(shown.front, "open_team", lambda team, launches: opened.append((team.name, len(launches))))
+    with_site(shown)
+    taking(shown)
+    shown.show_teams()
+    shown.pick_team("site")
+    assert shown.in_canvas_space() and shown.picked_team() == "site"
+    return opened
+
+
+def test_enter_twice_opens_a_closed_team_in_space_too_and_the_first_says_so(shown, in_space):
+    press(shown, "Enter")
+    assert in_space == [] and shown.bit_line.text().startswith("Enter again opens the 2 of site.") and shown.in_canvas_space()
+    press(shown, "Enter")
+    assert in_space == [("site", 2)]
+    press(shown, "Enter")
+    assert len(in_space) == 1  # a first one again
+
+
+def test_in_space_the_first_enter_says_what_a_cold_team_costs(shown, in_space, monkeypatch):
+    monkeypatch.setattr(actions, "cold", lambda *_: actions.Cold(2, 340_000, 280_000, datetime.now()))
+    press(shown, "Enter")
+    assert "writes 340k of conversation again" in shown.bit_line.text() and in_space == []
+    press(shown, "Enter")
+    assert in_space == [("site", 2)]
+
+
+@pytest.mark.parametrize("between", ["f", "click"])
+def test_in_space_another_key_or_a_click_takes_the_first_enter_back(shown, in_space, between):
+    press(shown, "Enter")
+    if between == "click":
+        QTest.mouseClick(shown.teams.space, Qt.MouseButton.LeftButton, pos=QPoint(4, 4))
+    else:
+        press(shown, between)
+    shown.pick_team("site")
+    press(shown, "Enter")
+    assert in_space == []
 
 
 # --- the keys -----------------------------------------------------------------------------------------
