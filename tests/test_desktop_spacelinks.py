@@ -381,6 +381,33 @@ def test_slowly_and_with_a_detour_the_line_is_still_there_and_opens(quiet, over)
     assert asked and k in asked[0]
 
 
+@pytest.mark.parametrize("off", [0.0, 5.0])
+def test_a_long_line_has_the_pointer_all_along(quiet, off):
+    space, k, nodes = quiet, ("docs", "shop"), quiet.space.nodes
+    leads = {name: (nodes[f"{name}/lead"].x, nodes[f"{name}/lead"].y) for name in k}
+    for n in nodes.values():  # the two far from each other, the rest out of the way
+        x, y = leads.get(n.team, (0.0, -9000.0))
+        n.x, n.y = n.x - x + (480.0 if n.team == "shop" else -480.0), n.y - y
+    space.fitting, space.cam, space.aim = False, G.Camera(0.0, 0.0, 1.0), G.Camera(0.0, 0.0, 1.0)
+    space.space.rest = lambda: None
+    space.bows.clear()
+    space.bring_lines("team:shop")
+    space.grab()
+    way = space.thread_between(k).path()
+    long = round(way.length())
+    spots = [space.to_screen(at.x(), at.y()) for at in (way.pointAtPercent(i / long) for i in range(long + 1))]
+    assert long > 500
+    tried = 0
+    for one, two in pairwise(spots):  # each pixel of it
+        along = two - one
+        spot = one + QPointF(-along.y(), along.x()) * (off / math.hypot(along.x(), along.y()))
+        if space.node_at(spot) is None and space.team_at(spot) is None:
+            move(space, spot)
+            assert space.thread_over == k and space.talk_over, spot
+            tried += 1
+    assert tried > 450
+
+
 def test_a_line_left_is_gone_a_moment_after(quiet):
     space = quiet
     move(space, head(space, "shop/api"))

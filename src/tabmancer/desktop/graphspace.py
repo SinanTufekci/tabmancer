@@ -2374,14 +2374,11 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def thread_at(self, point: QPointF) -> tuple[str, str] | None:
         """The line between two teams the pointer is on, of those that are there."""
-        best, near = None, THREAD_HAS
+        best, near, at = None, THREAD_HAS, QPointF(*self.to_world(point))
         for k in self.brought_lines()[0]:
             path = self.thread_between(k).path()
-            for i in range(25):
-                spot = path.pointAtPercent(i / 24)
-                at = self.to_screen(spot.x(), spot.y())
-                if (off := math.hypot(at.x() - point.x(), at.y() - point.y())) < near:
-                    best, near = k, off
+            if (off := near_path(at, [path.pointAtPercent(i / 24) for i in range(25)]) * self.cam.s) < near:
+                best, near = k, off
         return best
 
     def _draw_ticks(self, p: QPainter, path: QPainterPath, onward: bool, colour: str, alpha: float, width: float,
