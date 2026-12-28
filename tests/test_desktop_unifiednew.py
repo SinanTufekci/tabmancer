@@ -24,7 +24,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -1126,4 +1126,57 @@ def test_the_account_picked_when_the_folders_change_under_it(qapp, world, opened
     dialog.accounts_changed()
     assert row.words_ == [""] and row.shown("") == "deniz@example.com" and row.door
     key(row, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
+
+
+@pytest.fixture
+def two_seen(world, tmp_path, monkeypatch):
+    """One folder, and two accounts seen in it: the row says the one signed in now and has the door."""
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+
+    def sign_in(email: str) -> None:
+        (home / ".claude.json").write_text(json.dumps({"oauthAccount": {
+            "emailAddress": email, "accountUuid": email, "organizationUuid": email, "organizationType": "claude_max"}}), encoding="utf-8")
+
+    monkeypatch.setattr(accounts, "known", lambda: [
+        (accounts.Account("claude", email, "Max", email, email), "") for email in ("deniz@example.com", "deniz@example-labs.com")])
+    sign_in("deniz@example.com")
+    return SimpleNamespace(home=home, sign_in=sign_in)
+
+
+def test_signed_in_with_another_meanwhile_the_row_says_that_one(qapp, world, opened, two_seen, monkeypatch):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    assert dialog.account.shown("") == "deniz@example.com" and dialog.account.door
+    two_seen.sign_in("deniz@example-labs.com")  # from the accounts window over it, or in a terminal
+    monkeypatch.setattr(dialog, "isActiveWindow", lambda: True)
+    qapp.sendEvent(dialog, QEvent(QEvent.Type.ActivationChange))
+    assert dialog.account.shown("") == "deniz@example-labs.com"
+
+
+def test_a_folder_added_and_forgotten_again_leaves_the_row_as_it_was(qapp, world, opened, two_seen):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    before = list(dialog.account.words_), dialog.account.door
+    accounts.save_claude_profiles([accounts.ClaudeProfile("Work", two_seen.home / ".claude-work")])
+    dialog.accounts_changed()
+    assert not dialog.account.door and len(dialog.account.words_) == 2
+    accounts.save_claude_profiles([])
+    dialog.accounts_changed()
+    assert (list(dialog.account.words_), dialog.account.door) == before
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a folder's name in other letters is another one there")
+def test_the_usual_folder_given_a_name_in_other_letters(qapp, world, opened, two_seen):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    work = accounts.ClaudeProfile("Work", two_seen.home / ".claude-work")
+    for there in ([work], [work, accounts.ClaudeProfile("Main", Path(str(two_seen.home / ".claude").upper()))]):
+        accounts.save_claude_profiles(there)
+        dialog.accounts_changed()
+        assert dialog.account.value in dialog.accounts and len(dialog.account.words_) == 2
+    key(dialog.prompt, Qt.Key.Key_S, CTRL)
     assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
