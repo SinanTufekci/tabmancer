@@ -91,6 +91,8 @@ installed (`tabmancer doctor` says when).
   Claude Code, Codex and Antigravity.
 - Messages run from one to the other as small squares, between teams too, each kind in its own way; what you write is cream.
   They leave no lines behind: point at a session or a team's name to see who it talked with, how much and when.
+- One that needs something of you leaves a note in the **Inbox** at the right and works on. It comes to you like any message, and
+  you answer it right there ([how](docs/using.md#the-inbox)).
 - Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
   tokens, who is up next, and the session you picked with a box to write to it.
 
@@ -247,11 +249,12 @@ the team), a report (`r` in the stats), the unified router (`Ctrl+R` in `n` or `
 the prompt/goal, the project's file names and its README's start, active teams in that project,
 and enabled CLIs/quotas to pick a single session or team line-up), and `Ctrl+E` there, which sends
 the prompt or goal (with the folders' names) to Sonnet to have it rewritten clearer. It types into
-an open session only what you send: your own words from the box in Space, the continue prompt for the ones
+an open session only what you send: your own words from the box in Space, your answer to a note in the inbox, the continue prompt for the ones
 stopped at a usage limit (`c`), the message `Ctrl+R` wrote for a team's lead (`Ctrl+S`), and, when you press
 **Wake**, one line that tells a member of its unread mail. Your answer to a question or a permission is not
 typed: a hook in the settings file tabmancer gives the sessions it opens takes it from a file on your machine.
-Sharing your week's picture (`P` on it) opens the platform's own page for a new post in your
+The inbox's notes are small files in tabmancer's own folder (`inbox`), gone 14 days after you put them away; they are read from
+the sessions' replies on your machine, by rules, not by a model. Sharing your week's picture (`P` on it) opens the platform's own page for a new post in your
 browser, with the words written in: you post it, or not.
 Nothing is sent anywhere else, and there is no telemetry.
 
