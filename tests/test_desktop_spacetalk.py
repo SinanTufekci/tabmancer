@@ -194,6 +194,40 @@ def test_the_note_leaves_the_squares_on_its_link_in_sight(space, share):
     assert not any(note.adjusted(-16, -16, 16, 16).contains(on(space, "shop/api", "shop/lead", i / 40)) for i in range(41))
 
 
+def wants_ok(space, name):
+    """That one stops at a permission that can be given from here: a red bubble at its head."""
+    space.set_permits({f"shop-{name}-id": "rm -rf build && npm run build"} if name else {})
+    space.set_members([G.Member("shop", n, n == "lead", "needs" if n == name else "idle", session=f"shop-{n}-id") for n in ("lead", "api", "ui", "tests")],
+                      {("shop/api", "shop/lead"): ("lead", 2, space.clock() - 60, "shop/api")})
+    space.grab()
+
+
+@pytest.mark.parametrize("name", ["lead", "api", "ui", "tests"])
+def test_the_note_and_a_permissions_bubble_are_clear_of_each_other_whichever_comes_first(space, name):
+    for first in (True, False):
+        wants_ok(space, name if first else "")
+        pointer(space, on(space, "shop/api", "shop/lead"))
+        noted(space)
+        if not first:
+            wants_ok(space, name)
+            noted(space)  # the bubble came: the note makes room
+        (bubble,) = space.bubbles.values()
+        assert space.note.isVisible() and not QRectF(space.note.geometry()).intersects(bubble.box)
+        pointer(space, QPointF(5, 5))
+
+
+def test_a_bubble_under_the_pointer_brings_no_note_and_has_the_click(space):
+    wants_ok(space, "api")
+    asked, talks = [], []
+    space.answer_asked.connect(lambda *who: asked.append(who))
+    space.talk_picked.connect(talks.append)
+    at = space.bubbles["shop/api"].box.center()
+    pointer(space, at)
+    assert not space.talk_over and not space.noting.isActive()
+    click(space, at)
+    assert asked == [("shop", "shop-api-id")] and not talks
+
+
 def test_a_note_stays_inside_the_open_sky():
     sky = QRectF(100, 50, 400, 300)
     for point in (QPointF(101, 51), QPointF(499, 349), QPointF(300, 200)):
@@ -345,4 +379,10 @@ def test_no_key_acts_on_a_team_or_a_session_while_a_talk_is_shown(sky, monkeypat
 
 def test_bit_is_told_to_the_space_where_it_stands(sky, monkeypatch):
     monkeypatch.setattr(sky.pet, "at", QRect(300, 200, 48, 48))
-    assert sky.teams.space.guests_now() == [QRect(sky.mapToGlobal(QPoint(300, 200)), QSize(48, 48))]
+    bit = QRect(sky.mapToGlobal(QPoint(300, 200)), QSize(48, 48))
+    assert sky.teams.space.guests_now() == [bit]
+    for card in (sky.answer_card, sky.permit_card):  # an open question's or permission's too
+        card.setGeometry(500, 300, 320, 180)
+        card.show()
+        assert sky.teams.space.guests_now() == [bit, QRect(card.mapToGlobal(QPoint(0, 0)), card.size())]
+        card.hide()

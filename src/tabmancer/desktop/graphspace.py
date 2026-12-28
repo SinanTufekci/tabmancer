@@ -2797,7 +2797,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         at, s = self.pointer, self.cam.s
         two = {key for ends in self.talk_over for key in ends}
         lit = self.neighbours(self.hovered) if self.hovered else set()  # the rest is dim: rather over that
-        taken = [(spot, 0.6) for spot in (*self.said_at, *self.labels.values())] + [(bubble.box, 1.0) for bubble in self.bubbles.values()]
+        taken = [(spot, 0.6) for spot in (*self.said_at, *self.labels.values())] + [(bubble.reach(), 8.0) for bubble in self.bubbles.values()]
         taken += [(QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())), 8.0) for box in self.guests_now()]
         for n in self.space.alive():
             spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * s
@@ -3013,7 +3013,10 @@ class GraphSpace(Flights, Arranged, QWidget):
         said = [spot for _, _, spot, _ in spots]
         if self.hovered and self.dragging is None:
             said += self.draw_talk(p, self.hovered, said)
+        had = self.bubbles
         self.place_bubbles(said)
+        if self.note.isVisible() and any(key not in had or bubble.box != had[key].box for key, bubble in self.bubbles.items()):
+            self.noting.start()  # one came, or moved: the note makes room
         self.draw_words(p, spots)
         if self.dragging and self.drop_target:
             tgt = self.space.nodes.get(self.drop_target)
@@ -3401,7 +3404,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.thread_over = thread
             self.redraw()
         on_link = self.talk_at(point) if key is None and team is None and tied is None else ()
-        self.hover_talk(on_link or self.just_talked(key), point, bool(on_link))
+        self.hover_talk(on_link or (self.just_talked(key) if asker is None else ()), point, bool(on_link))  # a bubble has its own tip
         self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied or on_link
                        else Qt.CursorShape.ArrowCursor)
         tip = (LINK_TIP if tied else "") if asker is None else look.tip(
