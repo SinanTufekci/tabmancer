@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -357,3 +358,27 @@ def test_the_lifted_modules_work_without_textual_or_qt(home):
     done = run(home, tail=LIFTED)
     assert done.returncode == 0, done.stderr[-3000:]
     assert "LIFTED ok" in done.stdout
+
+
+@pytest.mark.parametrize("monitor", [False, True])
+def test_a_library_qt_misses_is_named_not_a_traceback(monitor, monkeypatch, capsys) -> None:
+    """A Linux with few packages: Qt is installed, and cannot be loaded."""
+    class Lacks(types.ModuleType):
+        says = "libEGL.so.1: cannot open shared object file: No such file or directory"
+
+        def __getattr__(self, name):
+            raise ImportError(self.says)
+
+    from tabmancer import cli, desktop, loginshell
+
+    monkeypatch.setitem(sys.modules, "tabmancer.desktop.main", Lacks("tabmancer.desktop.main"))
+    monkeypatch.setattr(desktop, "available", lambda: True)
+    monkeypatch.setattr(cli, "on_its_own", lambda: None)
+    monkeypatch.setattr(loginshell, "ask", lambda: None)
+    monkeypatch.setattr(cli, "has_textual", lambda: True)
+    assert cli.desktop_window(monitor, "", demo=True) == 1
+    said = capsys.readouterr().err
+    assert "libEGL.so.1" in said and cli.LIBRARIES_URL in said and "--terminal" in said and "Traceback" not in said
+    Lacks.says = "cannot import name 'run'"  # a fault of ours stays one
+    with pytest.raises(ImportError):
+        cli.desktop_window(monitor, "", demo=True)

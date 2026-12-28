@@ -178,7 +178,7 @@ def moved(folder: Path, environments: Iterable[Path], say: Callable[[str], None]
         if busy := _in_use(one):
             say(f"Still running: {busy}")
             return RUNS
-    going = _Aside(part for one in old for part in (one.env, *one.commands))
+    going = _Aside(part for one in old for part in (*one.commands, one.env))
     if stuck := going.go():
         say(f"Windows does not let go of {stuck}. Nothing was changed.")
         return STAYS
@@ -215,7 +215,8 @@ def _in_use(one: installs.Install) -> str:
 
 
 class _Aside:
-    """Files and folders out of the way, each under another name where it is: all of them, or none."""
+    """Files and folders out of the way, each under another name where it is: all of them, or none. A launcher may be a link
+    (pipx makes links where Windows lets it): it is there even when what it points at is not (lexists)."""
 
     def __init__(self, parts: Iterable[Path]) -> None:
         self.parts, self.gone = list(parts), []
@@ -223,10 +224,10 @@ class _Aside:
     def go(self) -> str:
         """All of them aside. Else none, and the one that would not go."""
         for part in self.parts:
-            if not part.exists():
+            if not os.path.lexists(part):
                 continue
             names = (f"{OLD}{n}" if part.is_dir() else f"{part.name}.old-{n}" for n in itertools.count(1))
-            there = next(at for at in map(part.with_name, names) if not at.exists())
+            there = next(at for at in map(part.with_name, names) if not os.path.lexists(at))
             for wait in (0.3, 1, 2, 0):  # a virus scanner has its hands on it for a moment
                 try:
                     part.rename(there)
@@ -257,7 +258,7 @@ class _Aside:
             for launcher in part.parent.glob(f"{part.name}.old-*"):  # and those an update left (updates.ASIDE)
                 with contextlib.suppress(OSError):
                     launcher.unlink()
-        return [there for _, there in self.gone if there.exists()]
+        return [there for _, there in self.gone if os.path.lexists(there)]
 
 
 # --- what has a path of it in it ---

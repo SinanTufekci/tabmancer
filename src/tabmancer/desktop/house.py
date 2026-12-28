@@ -767,7 +767,11 @@ class House(QDialog):
         told.addWidget(self.now)
         told.addWidget(self.keys)
         told.addStretch(1)
-        self.told.setMinimumHeight(2 * self.now.fontMetrics().lineSpacing() + self.keys.fontMetrics().lineSpacing() + 3)
+        self.now.setText("x\nx")  # what they ask for themselves: on a Mac two lines are a pixel more than twice one
+        self.keys.setText("x")
+        self.told.setMinimumHeight(self.now.sizeHint().height() + self.keys.sizeHint().height() + 3)
+        self.now.setText("")
+        self.keys.setText("")
         foot.addWidget(self.told, 1)
         self.acts = QHBoxLayout()
         self.acts.setSpacing(8)

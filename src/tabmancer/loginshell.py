@@ -22,6 +22,15 @@ SECONDS = 5.0  # a shell that takes longer (it waits for a key, say) is ended, a
 # the terminal's.
 FOLDERS = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "TABMANCER_CONFIG_DIR", "XDG_CONFIG_HOME")
 PLACES = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin")  # where they mostly are, should the shell say nothing
+ENV = "/usr/bin/env"  # a program by its path: fish and the others have a syntax of their own
+# A terminal on Linux starts bash as no login shell: it reads .bashrc, which a .bash_profile of somebody's (nvm's or
+# rustup's, say) need not. So bash prints what its login files said, then reads .bashrc unless they name it, and prints
+# again: the later one counts, and the first is there should .bashrc take too long.
+BASH = f"""{ENV}
+for _tabmancer in ~/.bash_profile ~/.bash_login ~/.profile; do [ ! -r "$_tabmancer" ] || break; done
+_tabmancer=$(<"$_tabmancer")
+case $_tabmancer in *.profile*) _tabmancer+=$(<~/.profile) ;; esac
+case $_tabmancer in *bashrc*) ;; *) builtin source ~/.bashrc; {ENV} ;; esac"""
 _asked = False  # once is enough for a process
 
 
@@ -41,10 +50,12 @@ def ask() -> Asked | None:
         return None
     _asked = True
     # A file, no pipe: what the shell's files start in the background would hold a pipe open. Interactive too: most
-    # write their PATH in .zshrc or .bashrc. A program by its path: fish and the others have a syntax of their own.
+    # write their PATH in .zshrc or .bashrc.
     says = tempfile.TemporaryFile()  # noqa: SIM115 - take() closes it
+    yours = your_shell()
+    prints = BASH if sys.platform == "linux" and os.path.basename(yours) == "bash" else ENV
     try:
-        shell = subprocess.Popen([your_shell(), "-i", "-l", "-c", "/usr/bin/env"], stdin=subprocess.DEVNULL, stdout=says,
+        shell = subprocess.Popen([yours, "-i", "-l", "-c", prints], stdin=subprocess.DEVNULL, stdout=says,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         shell = None
