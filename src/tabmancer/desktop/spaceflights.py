@@ -28,7 +28,19 @@ from typing import TYPE_CHECKING, NamedTuple
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 
-from . import faces, flowing, jobgear, look, pixelflow, pixelheads, pixelown, poses, reacts, spacepixels
+from . import (
+    faces,
+    flowing,
+    jobgear,
+    look,
+    pixelflow,
+    pixelheads,
+    pixelown,
+    poses,
+    reacts,
+    spacepixels,
+    traces,
+)
 from .paint import clamp, ease_out, mixed, tinted
 from .pixelflow import weighs
 from .spacemessages import Spoken, pair, yours
@@ -227,7 +239,7 @@ class Flights:
         self.talk = reacts.Talk()  # what the heads still feel of them
         self.scenes = getattr(self, "scenes", None) or pixelheads.Scenes(self)  # type: ignore[arg-type]
         self.scenes.clear()
-        self.flows.scenes.append(self.scenes)
+        self.flows.scenes += [traces.Traces(self), self.scenes]  # type: ignore[arg-type]  # what the messages leave lies under the rest
         self.flows.pickers.insert(0, self.scenes.pick)
         self.flows.telling.update(pixelheads.TELLING)
         self.user_shots: list[UserShot] = []  # your answers as pictures, on their way or being taken in
