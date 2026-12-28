@@ -90,6 +90,28 @@ def test_words_changed_in_one_tick_of_the_clock_are_seen():
         assert inbox.notes()[0].words == words
 
 
+def test_words_written_twice_within_one_step_of_a_files_time_are_seen():
+    """The same with the time held still, as Linux has it for 4 ms: same time, same length, other words."""
+    note = left("Over 000")
+    path = inbox.folder() / f"{note.id}.json"
+    was = path.stat()
+    assert inbox.notes()[0].words == "Over 000"
+    path.write_text(path.read_text(encoding="utf-8").replace("Over 000", "Over 001"), encoding="utf-8")
+    os.utime(path, ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert (path.stat().st_mtime_ns, path.stat().st_size) == (was.st_mtime_ns, was.st_size)
+    assert inbox.notes()[0].words == "Over 001"
+
+
+def test_a_file_that_has_settled_is_read_once(monkeypatch):
+    note = left()
+    path = inbox.folder() / f"{note.id}.json"
+    long_ago = time.time_ns() - 10 * inbox.TICK
+    os.utime(path, ns=(long_ago, long_ago))
+    inbox.notes()
+    monkeypatch.setattr(inbox, "_note", lambda *_: pytest.fail("read again"))
+    assert [one.id for one in inbox.notes()] == [note.id]
+
+
 @pytest.mark.parametrize("at", [-1.0, 1.8e12, float("inf"), float("nan")])
 def test_a_time_that_is_none_is_refused_or_shown(at):
     """1.8e12: milliseconds, as some records have them. Never a note that is said to be kept and does not show."""

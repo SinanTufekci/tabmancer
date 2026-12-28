@@ -43,6 +43,7 @@ AN_HOUR = 10  # notes one session can leave in one; what comes on top shares one
 HOUR = 3600.0
 KEEP = 14 * 86_400.0
 STAY = 200  # notes not put away
+TICK = 100_000_000  # nanoseconds: a file's time moves in steps (4 to 16 ms), so two writings within one look alike
 OVER = "m-"  # how the id of a shared one begins
 JOINS = "\u200c\u200d"  # signs without a shape that stay: Persian needs the one, an emoji the other
 UNSEEN = ("Cc", "Cf", "Cs")  # the rest of those: controls, what turns the text round, half a letter
@@ -74,7 +75,8 @@ class Note:
 
 
 _TYPES = {f.name: {"str": str, "bool": bool, "int": int, "float": (int, float)}[str(f.type)] for f in fields(Note)}
-_seen: dict[str, tuple[tuple[int, int], Note | None]] = {}  # a file as it was -> what it held; replaced, never changed
+# a file as it was (None: written a moment ago, read again next time) -> what it held; replaced, never changed
+_seen: dict[str, tuple[tuple[int, int] | None, Note | None]] = {}
 _shown: dict[str, Note] = {}  # what notes() gave last: what you marked is what you saw
 
 
@@ -144,7 +146,8 @@ def _look() -> list[Note]:
             as_it_was = (info.st_mtime_ns, info.st_size)
             kept = before.get(entry.path)
             if kept is None or kept[0] != as_it_was:
-                kept = (as_it_was, _note(entry.path, entry.name[:-5]))
+                settled = time.time_ns() - info.st_mtime_ns > TICK  # else it can change once more and look the same
+                kept = (as_it_was if settled else None, _note(entry.path, entry.name[:-5]))
         except OSError:  # held or replaced just now: as it was, and the next look reads it
             kept = before.get(entry.path)
         if kept is not None:
