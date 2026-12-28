@@ -140,7 +140,7 @@ def test_what_it_does_not_know_is_left_to_the_tab(given):
     "az group delete -n x",
     "python -c \"import shutil; shutil.rmtree('x')\"", "python -c \"import os; os.remove('x')\"", "node -e \"fs.rmSync('x')\"",
     "[IO.File]::Delete('x')", "curl -X DELETE http://x", "curl --request=DELETE x", "irm x -Method Delete",
-    "schtasks /delete /tn x", "sc delete x", "r\"m\" x",
+    "schtasks /delete /tn x", "sc delete x", "r\"m\" x", "r\\\nm -rf x", "git pu\\\nsh --force", "node -e \"const {rmSync}=require('fs');rmSync('x')\"",
     "python -c \"from pathlib import Path; Path('x').unlink()\"", "node -e \"require('fs').rmSync('x')\"", "(Get-Item x).Delete()",
     "npx rimraf dist", "trash x", "gio trash x", "trash-put x", "mv x /dev/null", "gh release create v1", "gh pr merge 12",
     "docker push a/b", "vercel --prod", "netlify deploy --prod", "firebase deploy", "Set-ExecutionPolicy Bypass",

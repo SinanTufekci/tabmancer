@@ -66,7 +66,7 @@ _ALONE = re.compile(r"""  # in one part of it
       \b(?:rmdir|rd|del|erase|shred|sdelete|truncate|mkfs|diskpart|vssadmin|bcdedit)\b | \bformat\s+[a-z]:
     | \b(?:remove-item|ri|clear-content|remove-itemproperty|clear-disk|format-volume|clear-recyclebin)\b
     | \b(?:shutdown|reboot|halt|poweroff|stop-computer|restart-computer|taskkill|pkill|killall|stop-process)\b
-    | (?:rmtree|\bos\.remove(?:dirs)?|\.(?:rm|unlink|rmdir)(?:sync)?|\.delete|::delete)\s*\( | \b(?:rimraf|trash(?:-\w+)?)\s
+    | (?:rmtree|\bos\.remove(?:dirs)?|\.(?:rm|unlink|rmdir)|\b(?:rm|unlink|rmdir)sync|\.delete|::delete)\s*\( | \b(?:rimraf|trash(?:-\w+)?)\s
     | \b(?:set-executionpolicy|setx|netsh|register-scheduledtask)\b | \$profile\b | \bcrontab\s+(?!-l\b|\s|$)
     | \bsc(?:\.exe)?\s+(?:delete|stop)\b | \bnet\s+stop\b | \bflush(?:all|db)\b
     | \s--remove-files\b | \s-verb\s+runas\b | \s--(?:allow-)?dangerously-[\w-]+ | \bbypasspermissions\b
@@ -108,7 +108,7 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
 def _ways(command: str) -> set[str]:
     """A command as it stands, and as a shell takes it: PowerShell and cmd read r`m and r^m as rm, Bash r\\m, r""m and
     rm${IFS}-r."""
-    said = command.lower().replace("\\\n", " ").replace("`\n", " ")
+    said = command.lower().replace("\\\n", "").replace("`\n", " ")  # Bash joins what stands round its line's end
     bare = re.sub(r"[\"'`^]", "", re.sub(r"\$(?:\{ifs\}|ifs\b)", " ", said))
     return {said, re.sub(r"[`^]", "", said), bare, re.sub(r"\\(?=\S)", "", bare)}
 
