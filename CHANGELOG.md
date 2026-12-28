@@ -13,6 +13,9 @@
   when that writes no context into the cache anew. Reading a note off a turn costs nothing.
 - After a handover a note goes on to the session or the team that took over.
 - From the classic panels back to Space the window no longer stands empty until you resize it.
+- **The demo works like the real thing.** Going to a session's tab says what it would do instead of failing, a new session or team
+  finds the demo's projects, and Improve and Route answer without asking a model. It starts none of your programs, asks nothing
+  of the web and leaves your Downloads alone, which before it did not everywhere.
 
 ## 0.6.1
 
