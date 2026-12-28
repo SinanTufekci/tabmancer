@@ -17,7 +17,7 @@ import sys
 from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import QApplication
 
-from .. import bithead
+from .. import appmenu, bithead
 
 APP_ID = bithead.APP_ID  # the taskbar's name for the app; the desktop shortcut carries it too (shortcuts)
 
@@ -71,6 +71,7 @@ def use(app: QApplication) -> None:
     the dashboard and of the monitor, call it once the application is made, before a window is shown). If a
     desktop shortcut's .ico is in the config folder, refresh it in place when the icon changes."""
     set_app_id()
+    app.setDesktopFileName(appmenu.ENTRY)  # Linux: the dock has the window under the menu's entry
     if sys.platform == "win32":
         try:
             bithead.refresh_icos()

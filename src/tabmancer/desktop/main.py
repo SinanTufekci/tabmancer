@@ -349,7 +349,7 @@ SHORTCUT = "Desktop shortcut"
 SHORTCUT_TIP = ("Put tabmancer's shortcut on the desktop, or make it again, as tabmancer shortcut does: Bit's head on "
                 "it, and pinned to the taskbar it is this window's button")
 SHORTCUT_DEMO = "Not in the demo: it writes to your desktop"
-SHORTCUT_ELSEWHERE = "Windows only for now"
+SHORTCUT_ELSEWHERE = "Windows only: elsewhere `tabmancer shortcut`, typed, puts tabmancer into the applications menu"
 SHORTCUT_MADE = "The desktop shortcut is there: Bit's head on it, and pinned it is this window's taskbar button."
 SHORTCUT_AGAIN = "The desktop shortcut is made again: Bit's head on it, and pinned it is this window's taskbar button."
 SHORTCUT_FAILED = "Could not make the desktop shortcut: {error}"
