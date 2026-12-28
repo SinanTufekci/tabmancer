@@ -909,7 +909,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
-        self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, self.types_now, demo=self.demo)
+        self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
         self.inbox.changed.connect(self.notes_to_space)
@@ -3640,9 +3640,6 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         self.peek_now()
         self.tell_sign()
-
-    def types_now(self) -> bool:
-        return self.front.types()
 
     def note_to_tab(self, session: Session) -> None:
         self.opener.go_to(session)

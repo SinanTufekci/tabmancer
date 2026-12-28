@@ -10,7 +10,6 @@ from __future__ import annotations
 import contextlib
 import sys
 import threading
-from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -20,7 +19,7 @@ from .. import accounts, agy, inbox, prompting, sessions, teambus, teams, typein
 from .. import viewmodel as VM
 from ..actions import clip
 from ..sessions import Exit, Session, Status
-from . import panelpeople
+from . import front, panelpeople
 from .inboxnotes import Inbox, Slip, calling, owner
 from .panelparts import Face
 
@@ -74,10 +73,9 @@ class InboxDesk(QObject):
     open_wanted = Signal(object)  # the closed one that is to open
     typed = Signal(str, str, object, str, str)  # from the thread that types: note, who, session, words, why not
 
-    def __init__(self, panel: InboxHud, space: GraphSpace, types: Callable[[], bool], *, demo: bool = False) -> None:
-        """types: whether tabmancer may type into a tab (a setting)."""
+    def __init__(self, panel: InboxHud, space: GraphSpace, *, demo: bool = False) -> None:
         super().__init__(panel)
-        self.panel, self.space, self.types, self.demo = panel, space, types, demo
+        self.panel, self.space, self.demo = panel, space, demo
         self.box = Inbox(self)
         self.snap: DashSnapshot | None = None
         self.seen = True  # the window has a place for it: the classic panels have none, and it calls nobody there
@@ -211,6 +209,10 @@ class InboxDesk(QObject):
         else:
             threading.Thread(target=self.type_it, args=(one, name, replace(who.session), words), daemon=True,
                              name="tabmancer-inbox-answer").start()
+
+    def types(self) -> bool:
+        """Whether tabmancer types into tabs (WindowFront.types)."""
+        return front.TYPES_INTO_TABS
 
     def busy(self, session: Session) -> bool:
         return VM.state_of(session)[2] > 1
