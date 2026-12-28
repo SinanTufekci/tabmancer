@@ -87,6 +87,7 @@ class Going:
     many: int = 1
     special: str = ""  # the special way it goes, and how
     how: Kind | None = None
+    note: bool = False  # it is left for you: in its session's colour all the way
     begun: bool = False  # its turn has come
     seed: float = 0.5
     flow: Flow | None = None
@@ -147,7 +148,7 @@ class Flows:
         special = self.special(a, b, said, now)
         if not self.room(a, b, kind, many):
             return None
-        g = Going(a, b, kind, weight, start, self.said, many, *(special or ()), seed=pixelflow.chance(self.said))
+        g = Going(a, b, kind, weight, start, self.said, many, *(special or ()), note=said is not None and said.note, seed=pixelflow.chance(self.said))
         if special and a != YOU:
             self.gone[frozenset((a, b)), special[0]] = self.seen_last[special[0]] = now
         self.going.append(g)
@@ -166,7 +167,7 @@ class Flows:
         found = [way for pick in self.pickers if (way := pick(a, b, said, now)) is not None]
         pair = frozenset((a, b))
         # A plain one with others still waiting between the two goes plainly: the last word is not kept long.
-        taken = any({g.a, g.b} == pair and (g.special or (said.kind == "plain" and not g.begun)) for g in self.going)
+        taken = not said.note and any({g.a, g.b} == pair and (g.special or (said.kind == "plain" and not g.begun)) for g in self.going)
         if not found or taken or not self.space.lively() or not specials_on():
             return None
         way = next((way for way in found if way[0] in self.telling or (now - self.gone.get((pair, way[0]), -AGAIN) >= AGAIN
@@ -224,7 +225,7 @@ class Flows:
             spots = pixelown.rounded(spots)
         one, g.zoom = sp.space.nodes.get(g.a), sp.cam.s
         rims = (one.radius if one is not None else 8.0) * g.zoom, to.radius * g.zoom
-        mine = sp.colour_of(to)
+        mine = sp.colour_of(one if g.note and one is not None else to)
         g.corner, g.ends = sp.to_world(QPointF(0, 0)), (way[0], way[-1])
         g.flow = Flow(g.kind, spots, rims, (sp.colour_of(one) if one is not None else mine, mine), g.start, weight=g.weight,
                       own=g.kind == "own", many=g.many, seed=g.seed, still=not sp.lively(),
@@ -277,6 +278,13 @@ class Flows:
         g.nose = g.flow.nose(now, view) if g.broken is None else None
         if g.broken is not None:
             g.frame = pixelflow.apart(g.frame, now - g.broken)
+
+    def along(self, g: Going, t: float) -> Spot:
+        """Where on the screen its way is, so long after its nose has set out."""
+        assert g.flow is not None
+        k, corner = self.space.cam.s / g.zoom, self.space.to_screen(*g.corner)
+        x, y = g.flow.bodies[0].path.at(t)[:2]
+        return x * k + corner.x(), y * k + corner.y()
 
     def busy(self) -> bool:
         """Something moves. A still body does not."""
