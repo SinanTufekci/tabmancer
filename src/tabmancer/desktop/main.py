@@ -161,6 +161,7 @@ from . import (
     panelpeople,
     peek,
     peeknews,
+    permitswitch,
     taskbar,
     teamgraph,
     teamkeysdialogs,
@@ -1261,6 +1262,14 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.permitting = QAction(permitswitch.SWITCH, self)
+        self.permitting.setCheckable(True)
+        self.permitting.setChecked(not self.demo and asking.permits_on())
+        self.permitting.setEnabled(not self.demo)
+        self.permitting.setToolTip(permitswitch.DEMO if self.demo else permitswitch.TIP)
+        self.permitting.setStatusTip(self.permitting.toolTip())
+        self.permitting.triggered.connect(self.set_permitting)
+        settings.addAction(self.permitting)
         self.specials = QAction(SPECIALS, self)
         self.specials.setCheckable(True)
         self.specials.setChecked(flowing.specials_on())
@@ -4431,6 +4440,27 @@ class MainWindow(QMainWindow):
         day = wrapdays.days().day if wrapped.enabled() else None
         for one in self.wrapped_days.actions():
             one.setChecked(one.data() == day)
+
+    def set_permitting(self, on: bool) -> None:
+        """Settings ▸ Allow or refuse from here: off at once, on only after its risk was told (PermitSwitch)."""
+        if not on:
+            self.permitting_is(False)
+            return
+        self.permitting.setChecked(False)  # till you said so there
+        asked = permitswitch.PermitSwitch(self, self.accent)
+        asked.accepted.connect(self.permitting_on)
+        asked.open()
+
+    def permitting_on(self) -> None:
+        self.permitting_is(True)
+
+    def permitting_is(self, on: bool) -> None:
+        saved = asking.switch_permits(on)
+        self.permitting.setChecked(asking.permits_on())
+        self.permits_switched()
+        self.say(NOT_SAVED if not saved else
+                 "A Claude Code session that needs your OK can be answered in the List and in Space now." if on else
+                 "Permissions are answered in the session's own tab again.", 8 if not saved else 7)
 
     def set_specials(self, on: bool) -> None:
         """Settings ▸ Special message animations: read anew for each message (flowing.specials_on)."""
