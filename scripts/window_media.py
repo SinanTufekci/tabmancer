@@ -5,8 +5,9 @@ dialog); with every scene asked for, demo.webp is the window scene after scene, 
 
 usage: python scripts/window_media.py <out dir> [--scale 1.1] [--only picker,team,...] [--size 1500x900]
 --size is the picture's, whatever the scale: at 1.1 all in it is a tenth larger. The ones in docs/ were made one at
-a time: --only canvas --size 1660x920 --scale 1.1 (canvas-space.png), --only new --scale 1.25 (new-dialog.png), and
-picker, team, team-rows, live and board as they come.
+a time: --only canvas --size 1660x920 --scale 1.1 (canvas-space.png), --only new --scale 1.25 (new-dialog.png),
+--only picker,team-rows,live,board --size 1500x860 --scale 1.1, as one sees them who comes from Space, and team as it
+comes: the List's own layout, with its panels.
 Needs the desktop extra and pillow (uv run --with pillow --extra desktop python scripts/window_media.py out).
 Windows' own fonts are found through QT_QPA_FONTDIR (look.fonts_for_offscreen); the clock is the real one
 (the demo's times are relative to now), so the day names in the pictures change with the day.
@@ -181,23 +182,26 @@ STANDS = {
 }
 
 
-def scene_canvas(shown) -> None:
-    """Space over the whole window, a message in a team and one of yours on their way, Claude's and Antigravity's
-    limits in the bar."""
+def in_canvas(shown, view: str = "") -> None:
+    """The window as it opens, three small bars above, all sessions and both CLIs' limits in it; on one of the views
+    behind Space, if named."""
     shown.apply_workspace("canvas", save=False)
     shown.canvas_scope_changed(True)  # all of them: the closed ones too
     now = datetime.now()
-    agy_limits = [
-        usage.Limit("Antigravity 5h", 18, now + timedelta(hours=3, minutes=40), "3h40m"),
-        usage.Limit("Antigravity week", 26, now + timedelta(days=5), "5d"),
-    ]
+    limits = [usage.Limit("Antigravity 5h", 18, now + timedelta(hours=3, minutes=40), "3h40m"),
+              usage.Limit("Antigravity week", 26, now + timedelta(days=5), "5d")]
     if shown.snap is not None:
-        shown.take(
-            shown.store,
-            replace(shown.snap, agy_bar={"limits": agy_limits, "parts": [], "all_out": None, "said": ""}),
-            False,
-            "",
-        )
+        shown.take(shown.store, replace(shown.snap, agy_bar={"limits": limits, "parts": [], "all_out": None, "said": ""}), False, "")
+    if view:
+        shown.view_actions[view].trigger()
+        settle(1.0)
+
+
+def scene_canvas(shown) -> None:
+    """Space over the whole window, a message in a team and one of yours on their way, Claude's and Antigravity's
+    limits in the bar."""
+    in_canvas(shown)
+    now = datetime.now()
     space = shown.teams.space
     space.set_motion("full")
     spots = {}
@@ -244,12 +248,11 @@ def as_table(shown, wide: tuple[int, int, int] = (200, 930, 370), teams: int = 3
 
 
 def scene_picker(shown) -> None:
-    """The table with a session picked that a reboot cut off, and its Preview with the AI summary."""
-    as_table(shown, teams=280)
+    """The table with a session picked that a reboot cut off."""
+    in_canvas(shown, "table")
     shown.table.show_key(next(k for k in shown.table.keys if k.endswith("pcb-router")))
-    shown.teams.space.focus(shown.snap.view.teams[0].name)  # a low panel here: one team in it, large
     settle(1.0)
-    bit_on(shown, "dock-sessions", 0.62, "coffee", 40)
+    bit_on(shown, "canvas-bottom-hud", 0.72, "coffee", 40)
     frame_of(grab(shown), "a session cut off by a reboot  ·  Enter calls it back")
     still("picker", grab(shown))
 
@@ -272,11 +275,11 @@ def scene_team(shown) -> None:
 
 def scene_team_rows(shown) -> None:
     """The same team unfolded: its members under its row, each with its latest message."""
-    as_table(shown, teams=290)
+    in_canvas(shown, "table")
     pick_team(shown)
     key(shown, "e")
     settle(0.8)
-    bit_on(shown, "dock-sessions", 0.62, "think", 40)
+    bit_on(shown, "window", 0.9, "think", 40)  # clear of the last rows
     frame_of(grab(shown), "a team on one row  ·  e unfolds its members")
     still("team-rows", grab(shown))
     key(shown, "e")
@@ -284,20 +287,18 @@ def scene_team_rows(shown) -> None:
 
 def scene_live(shown) -> None:
     """The live view: what each open session is doing now."""
-    as_table(shown)
-    key(shown, "l")
+    in_canvas(shown, "live")
     settle(1.2)  # Bit stands in the line of what you missed
     frame_of(grab(shown), "l  ·  the live view: what each one is doing")
     still("live", grab(shown))
-    key(shown, "l")
+    shown.view_actions["table"].trigger()
 
 
 def scene_board(shown) -> None:
     """The Board, and Bit on its way across it."""
-    as_table(shown)
-    shown.view_actions["board"].trigger()
+    in_canvas(shown, "board")
     pick_team(shown)
-    bit_flies(shown, ("dock-sessions", 0.3), (round(shown.width() * 0.42), round(shown.height() * 0.78)), 140, "figure8")  # under the bands
+    bit_flies(shown, ("canvas-bottom-hud", 0.3), (round(shown.width() * 0.42), round(shown.height() * 0.72)), 140, "figure8")  # under the bands
     frame_of(grab(shown), "the Board  ·  who needs you, who works, what waits to go on")
     still("board", grab(shown))
     shown.view_actions["table"].trigger()

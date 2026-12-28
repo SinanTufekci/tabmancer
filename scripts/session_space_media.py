@@ -153,7 +153,7 @@ EVENTS: list[tuple[float, str, tuple]] = [
     (21.2, "read", ()),
     (22.0, "state", ("docs-site/examples", "idle")),
 ]
-CAPTIONS = [(0.0, "In a team, a message runs along the link"), (2.2, "To another team, along their line: a question turns back and waits"),
+CAPTIONS = [(0.0, "In a team, a message runs along the link"), (2.2, "To another team: a question turns back and waits"),
             (4.9, "...and its answer comes back"), (6.9, "A session asks you..."), (7.9, "...a click on its bubble, and you answer right there"),
             (9.7, "Your answer goes to it, and it works on"), (13.0, "Your word to one long asleep wakes it"),
             (18.5, "Mail to one at work stands beside it..."), (21.1, "...until it is read")]

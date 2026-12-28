@@ -2,7 +2,7 @@
 
 [← tabmancer](../README.md)
 
-![The table: projects, open and earlier sessions, how each one ended, and a Preview with the AI summary](picker.png)
+![The Table: your projects and the week's tokens, open sessions with a team among them, and earlier ones with how each ended](picker.png)
 
 - **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
   and teams as faces that stay where you put them, and round it your projects, the week's tokens
@@ -12,6 +12,13 @@
   First-time users (and `Help ▸ Quick Tour…`) get five short cards, each with a small moving picture of what it tells. The terminal
   dashboard (the `terminal` extra, kept as it is) has live counters over one list, a project
   sidebar with a 14-day token chart, and colour themes (`t` cycles them).
+- **Messages you can watch.** In Space each one runs from sender to listener as a body of small squares, in the way of its kind:
+  a question, an answer, work that is done. What it lays on its way crumbles within seconds. Who talked with whom, how much and
+  when shows while you point at a session or a team's name; a line tells the last message, and a click on it opens them all.
+- **Everything in order at once.** `Arrange the space` shows eight small maps of your own space to pick from; nobody is pinned
+  by it, and Ctrl+Z brings back what was.
+- **Your OK without going to the tab.** A command that waits for it can be allowed or refused from the List and from Space. Off
+  until you switch it on, with its risk told first; one request at a time ([how](using.md#allowing-or-refusing-from-the-list-and-space)).
 - **A List that tells you what each one is at.** A session is its face, a team one block with its members' faces side
   by side. Under a title stands what is worth a second line: what a session wants your OK for, the question it asks,
   the last sentence of one that waits for you, the command of one at work. A simple question has its answers there as
@@ -43,8 +50,9 @@
   Counted from the session files on disk; no model call.
 - **A report to share.** Claude writes up what got done and what is open in each
   project over the week, with the numbers, as Markdown you can paste anywhere.
-- **tabmancer Wrapped.** Your finished week, or the last four, as a little film you click through: a flight through its
-  sky, a game Bit runs through, posters or a collector's card, one after another from week to week. A title for the week,
+- **tabmancer Wrapped.** On the day of the week you choose, your finished week as a little film you click through, and every fourth
+  week your month too. Seven films take turns: a flight through its sky, a game Bit runs through, posters, a collector's card,
+  a newspaper, a cassette and a match. A title for the week,
   the picture to save (wide or tall), the film, and `P` to share it on X, Bluesky, Threads or Instagram. Names of teams
   and projects only when you turn them on.
 - **Find any conversation.** `/` finds a session by anything you or Claude said in it,
@@ -84,9 +92,9 @@
   orchestrator, or none: peers on related topics, each in its tab. They message each other, and
   you watch it happen: the team is one card on the board, its members as chips, and the Team
   panel shows who talks to whom: the lead in the middle and the members around it, every
-  message flying along its wire, and the conversation drawn as arrows between the members'
+  message running from one to the other, and the conversation drawn as arrows between the members'
   lanes. A closed team comes back as
-  a team: `s` on its row resumes every member as itself. `T` lists your teams and starts new ones;
+  a team: `Enter` twice, or `s` on its row, resumes every member as itself. `T` lists your teams and starts new ones;
   in its form `Ctrl+R` has Claude suggest the line-up for the goal and how many it needs, and,
   with a team at work in the project, whether the goal is that team's (members added to it, or
   the goal sent to its lead) or a team's of its own.

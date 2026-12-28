@@ -41,8 +41,8 @@ written to `errors.log` in tabmancer's own folder instead of closing the dashboa
 
 ## Status
 
-Early (0.2). It is built and used daily on Windows 11 with Windows Terminal, and the
-tests run on Windows and Linux.
+It is built and used daily on Windows 11 with Windows Terminal. The tests run on Windows, Linux and
+macOS at every change, the window's among them (without a screen).
 
 On macOS and Linux it has not been used day to day yet. What is known:
 
@@ -52,15 +52,17 @@ On macOS and Linux it has not been used day to day yet. What is known:
 - In tmux on Debian (under WSL), the terminal dashboard (0.1) was installed with pipx and run
   for real: `Enter` opened the ticked sessions in tmux windows, each with the right
   `claude --resume`, and a cut-off session carried on with an auto-continue prompt full of
-  quotes, `$(...)` and `%`, which arrived whole. `tabmancer --demo` ran there too; the window
-  has not been run there yet. Opening tabs in WezTerm, kitty,
+  quotes, `$(...)` and `%`, which arrived whole. `tabmancer --demo` ran there too, and the window
+  on a virtual screen. Opening tabs in WezTerm, kitty,
   iTerm2, Terminal.app, GNOME Terminal and Konsole is covered by unit tests but has not been
   tried by hand.
 - The shutdown times (the journal, wtmp) and focusing a session's pane in a real tmux server
   run for real in the Linux tests. Start at login writes its autostart entry in the tests
   too, but neither the entry nor the window it opens has been tried at an actual
   desktop login, nor have the desktop notifications (`notify-send`).
-- Nothing has been tried on a real Mac: the LaunchAgent, `last`'s output there, the
+- The one-line install runs from start to end on a Mac and an Ubuntu machine of GitHub's at every change: it installs, starts
+  tabmancer, puts it into the menu and takes it away again. Fedora and Arch have not been tried.
+- Nobody has sat at a Mac with it yet: the LaunchAgent, `last`'s output there, the
   AppleScript that finds a tab in iTerm2 or Terminal, and the notifications through
   `osascript` are written to their documentation and unit-tested with the commands stubbed.
 - Closing a session's tab (for a handover of an open session) is Windows Terminal only.

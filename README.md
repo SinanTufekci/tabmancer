@@ -90,6 +90,7 @@ installed (`tabmancer doctor` says when).
 - Under a face stands what its session is doing, over it how full its context is. The bar above shows your plan limits for
   Claude Code, Codex and Antigravity.
 - Messages run from one to the other as small squares, between teams too, each kind in its own way; what you write is cream.
+  They leave no lines behind: point at a session or a team's name to see who it talked with, how much and when.
 - Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
   tokens, who is up next, and the session you picked with a box to write to it.
 
@@ -98,7 +99,8 @@ installed (`tabmancer doctor` says when).
 Beside Space there are three more views, a click each in the bar above (`v` goes to the last one and back):
 
 - **Table.** A team is one block of faces, and a second line says what each one wants, asks or runs. A simple question has
-  its answers there as buttons.
+  its answers there as buttons. A command that waits for your OK has them too, there and in Space, once you switch it on in
+  `Settings > Allow or refuse from here` ([how](docs/using.md#allowing-or-refusing-from-the-list-and-space)).
 - **Board.** A band for each team across *Waiting for you* and *Open now*: a member walks over when it needs you.
 - **Live.** What each open session did in the last hour, who told whom, and what you missed while you were away.
 
@@ -113,7 +115,7 @@ or the agent said in it.
 
 - **Sessions come back.** Closed before they were done, by you, a reboot or a crash, they say how they ended and wait
   under *To continue*. `Enter` opens them where they left off, each in its own tab and folder, and the ones cut off
-  mid-task are told to carry on. After a reboot the ones that were open are ticked already: one `Enter` brings them all back.
+  mid-task are told to carry on. `Enter` twice brings a closed team back whole. After a reboot the ones that were open are ticked already: one `Enter` brings them all back.
 - **Past a usage limit.** Sessions stopped at a limit say when it lifts. `c` continues them all then, or right away
   once you have switched to another account (`A`).
 - **Two accounts side by side**, if you have them: each with its own limits in the bar, a new session opens in the one you
@@ -127,7 +129,7 @@ Codex: its members message each other over tabmancer's own bus, with a lead or a
 
 ![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
 
-![The Table: a team on one row, its picture with a message on its way, and in the Preview who needs you, what for, and its members](docs/team.png)
+![The Table: a team unfolded, each member with its latest message, what it is at and how full its context is](docs/team-rows.png)
 
 ### Easy on your plan
 
@@ -207,7 +209,8 @@ start at login, desktop notifications and a desktop shortcut. The window's tabs 
 Windows Terminal window of their own: a team's members in their team's, any other session in its
 project's (`--tabs-window` puts them all in one). On Linux, tabs open in tmux (tried for real, with the terminal
 dashboard), WezTerm, kitty, GNOME Terminal and Konsole; on macOS in iTerm2 and Terminal.app,
-which have not been tried on a real Mac yet. The window, started outside a terminal, opens its
+which nobody has tried by hand on a Mac yet. The tests, the window's among them, run on Windows, Linux
+and macOS at every change. The window, started outside a terminal, opens its
 tabs in Terminal.app on macOS and in GNOME Terminal on Linux, not tried yet either. Where no
 terminal opens tabs, the window puts the commands to run on your clipboard and the terminal
 dashboard prints them.
@@ -244,8 +247,10 @@ the team), a report (`r` in the stats), the unified router (`Ctrl+R` in `n` or `
 the prompt/goal, the project's file names and its README's start, active teams in that project,
 and enabled CLIs/quotas to pick a single session or team line-up), and `Ctrl+E` there, which sends
 the prompt or goal (with the folders' names) to Sonnet to have it rewritten clearer. It types into
-an open session only when you have it continue the ones stopped at a usage limit (`c`), or send
-a team at work's lead the message `Ctrl+R` wrote for it (`Ctrl+S`).
+an open session only what you send: your own words from the box in Space, the continue prompt for the ones
+stopped at a usage limit (`c`), the message `Ctrl+R` wrote for a team's lead (`Ctrl+S`), and, when you press
+**Wake**, one line that tells a member of its unread mail. Your answer to a question or a permission is not
+typed: a hook in the settings file tabmancer gives the sessions it opens takes it from a file on your machine.
 Sharing your week's picture (`P` on it) opens the platform's own page for a new post in your
 browser, with the words written in: you post it, or not.
 Nothing is sent anywhere else, and there is no telemetry.
