@@ -200,7 +200,7 @@ class TeamKeys:
         surface.open_team(team, start.launches)
 
     def enter(self, team: teams.Team, members: dict[str, Session | None]) -> bool:
-        """Enter on a closed team in the window's List, twice: all of it opens, as s starts it. The first press says how
+        """Enter on a closed team in the window, twice: all of it opens, as s starts it. The first press says how
         many, and what it costs where its cache is gone, so that is not asked once more. True once it opens."""
         start = actions.start_team(team, members, self.surface.recent())
         if not start.launches:

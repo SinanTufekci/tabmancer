@@ -779,8 +779,8 @@ class Drawer(QScrollArea):
         self.want_rule.show()
         # what acts on it
         if words.closed:
-            said = plain_words(words.closed)  # the terminal's words, where one Enter does it, as in Space
-            self.enter.say(said if space_mode else said.replace("Enter starts", "Enter twice starts"), look.AMBER)
+            said = plain_words(words.closed)  # the terminal's words, where one Enter does it
+            self.enter.say(said.replace("Enter starts", "Enter twice starts"), look.AMBER)
         else:
             self.enter.say("" if space_mode else f"⏎ {TEAM_ENTER}", look.MUTED)
         self.enter_box.setVisible(bool(self.enter.words))

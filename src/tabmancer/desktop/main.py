@@ -3093,8 +3093,8 @@ class MainWindow(QMainWindow):
     def open_key(self) -> None:
         """Enter: from the words' box or the rail, back to the sessions. Else the ticked sessions open, or
         the picked one: an open one's tab comes to the front, and on a team's card the Teams panel comes to the
-        front, eased onto it (as Enter on its row opens the team's view in the terminal); a closed one in the List
-        opens on the second press (enter_team)."""
+        front, eased onto it (as Enter on its row opens the team's view in the terminal); a closed one opens on the
+        second press (enter_team), in Space the rest of one at work too."""
         if (self.filter_box.hasFocus() or self.rail.projects.hasFocus()
                 or (hasattr(self, "canvas") and self.canvas.top_hud.search_input.hasFocus())):
             self.back_to_board()
@@ -3108,7 +3108,7 @@ class MainWindow(QMainWindow):
             state = snap.team_states.get(team)
             starts = (state is not None and (not VM.members_open(state, snap.sessions) or in_space and self.workspace_mode == "canvas")
                       and actions.start_team(state.team, self.members_now(state), self.front.recent()).launches)
-            if starts and in_space:
+            if starts and in_space and self.for_pick:  # a button's or a menu's: the click is a yes
                 self.front.start_team(state.team, self.members_now(state))
                 return
             if starts and not self.for_pick:  # its button and its menu say Focus in Teams, and do that
@@ -3141,7 +3141,7 @@ class MainWindow(QMainWindow):
             self.open_all(chosen, snap)
 
     def enter_team(self, state: teams.TeamState) -> None:
-        """Enter on a closed team in the List: the second press opens all of it; any other key, a click or some
+        """Enter on a closed team, in the List or in Space: the second press opens all of it; any other key, a click or some
         seconds take the first back (TeamKeys.enter)."""
         app = QApplication.instance()
         app.removeEventFilter(self.other_key)
