@@ -109,7 +109,7 @@ def test_the_made_up_answers_stand_in_for_the_models(in_demo):
 
 
 def test_tabmancer_demo_runs_in_a_folder_of_its_own_and_cleans_it_up(tmp_path, monkeypatch):
-    for module, name, _ in demo.stand_ins(tmp_path, [], print):
+    for module, name, _ in [*demo.stand_ins(tmp_path, [], print), *demo.as_found()]:  # run() puts all of them in place for good
         monkeypatch.setattr(module, name, getattr(module, name))  # run() replaces them for good: put back
     monkeypatch.setenv("CODEX_HOME", "restored after the test")
     from tabmancer import app as app_module
