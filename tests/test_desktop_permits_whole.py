@@ -66,15 +66,18 @@ def switch(window, on: bool) -> None:
 def seen(tab) -> dict:
     """What of it can be seen: the session's row in the List, its bubble in Space, a card."""
     window, node = tab.window, tab.node
+    card = window.permit_card.isVisible()
+    window.canvas.set_mode("list")
     window.table.show_key(node.session)
     window.table.show_rows()
-    window.teams.set(window.snap)
-    window.teams.space.grab()
     at = window.table.keys.index(node.session)
     row = window.table.drawn[at]
-    return {"second": row.second, "high": row.height, "bubble": node.key in window.teams.space.bubbles,
-            "buttons": [words for words, _ in listdraw.answers(row, window.table.box(at), window.table.places)],
-            "card": window.permit_card.isVisible(), "opens": window.look_permit(node.session)}
+    buttons = [words for words, _ in listdraw.answers(row, window.table.box(at), window.table.places)]
+    window.canvas.set_mode("space")
+    window.teams.set(window.snap)
+    window.teams.space.grab()
+    return {"second": row.second, "high": row.height, "buttons": buttons, "bubble": node.key in window.teams.space.bubbles,
+            "card": card, "opens": window.look_permit(node.session)}
 
 
 def press(tab, words: str) -> None:
@@ -130,7 +133,8 @@ def test_on_what_is_long_is_read_on_its_card_first(world):
     switch(world.window, True)
     run = world.asks(LONG, "Bash")
     permit = offered(asking.permits_waiting)
-    assert seen(world)["buttons"] == [listdraw.LOOK]
+    now = seen(world)
+    assert now["buttons"] == [listdraw.LOOK] and now["bubble"] and now["opens"]
     world.window.permit_card.leave()
     press(world, listdraw.LOOK)
     card = world.window.permit_card
