@@ -45,6 +45,7 @@ class Slip:
     face: Face
     who: str
     why_not: str = ""  # why it cannot be answered from here
+    account: str = ""  # which of your accounts its session is under, where there are several
     tab: str = "Its tab"  # the button that goes to its session; "": there is none any more
 
 
@@ -73,10 +74,10 @@ def ago(at: float, now: float) -> str:
 
 
 def where_from(slip: Slip, now: float) -> str:
-    """Under an opened note: its team, how it came, when; how many came before it in the same hour."""
+    """Under an opened note: its team, its account, how it came, when; how many came before it in the same hour."""
     note, when = slip.note, ago(slip.note.at, now)
     came = "left while it works" if note.left else "read from its last reply"
-    return " · ".join(part for part in (note.team, came, "just now" if when == "now" else f"{when} ago",
+    return " · ".join(part for part in (note.team, slip.account, came, "just now" if when == "now" else f"{when} ago",
                                         f"and {note.more} more this hour" if note.more else "") if part)
 
 
@@ -614,7 +615,8 @@ class Notes(QWidget):
     def _left(self) -> None:
         if self.lost:
             self.lost = False
-            self.slips = [slip for slip in self.slips if slip.note.id != self.open_id]
+            gone = self.whole.slip.note.id
+            self.slips = [slip for slip in self.slips if slip.note.id != gone]
             QTimer.singleShot(0, self, self.show_them)
 
     def _away(self, one: str) -> None:
@@ -673,7 +675,9 @@ class Notes(QWidget):
                 self.col.insertWidget(at, part)
 
     def open(self, one: str) -> None:
-        """This one whole; it again: folded."""
+        """This one whole; it again: folded. What was being written to another is left."""
+        self.whole.let_go()
+        self._left()
         self.open_id = "" if one == self.open_id else one
         self.show_them()
         if self.open_id:
