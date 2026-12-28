@@ -24,6 +24,7 @@ the window does not do that key yet. Three a row, fewer where the panel is too n
 from __future__ import annotations
 
 import functools
+import time
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from html import escape
@@ -220,6 +221,12 @@ LINES, FEW_LINES = 5, 2  # of its last words; in a low panel
 LOW = 430  # a panel lower than this, in pixels, is a low one
 LEAST_TALK = 110  # the room the messages keep before the details fold to their line
 SOME_TALK = 100  # with less than this left for them (or than the first message whole) the whole panel scrolls as one
+# The one picked goes on working while you look: what comes and goes there keeps its place this long (seconds) after it
+# last needed it, and what gave way for want of room is back only with so many pixels to spare. So nothing jumps.
+HOLD = 120.0
+FOLDED = 26  # the details' line
+ROOM_TO_GROW = 24  # left over for the messages' first one, which may be a longer one next
+MARGIN = 40
 
 
 class Drawer(QScrollArea):
@@ -262,6 +269,11 @@ class Drawer(QScrollArea):
         self.wanting: list[CrewLine] = []  # a team's: who wants something of you
         self.head_told = ""  # a team's first line, as the terminal says it (plain)
         self.opened: bool | None = None  # the details opened or folded by hand; None: by the room there is
+        self.clock: Callable[[], float] = time.monotonic
+        self.kept: dict[QWidget, tuple[int, float, int]] = {}  # a part -> how high it is held, when it last needed that, what it needs
+        self.kept_for: tuple[str | None, int, int] | None = None  # whose they are, and in what room
+        self.lines = LINES  # of its last words, at most: as many as leave the messages theirs
+        self.folded = self.as_one = False  # for want of room: the details to their line; all of it scrolling as one
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -334,6 +346,7 @@ class Drawer(QScrollArea):
         self.want_last = CutLabel(look.ui_font(9.4), look.TEXT, most=LINES)
         for part in (self.want_head, self.want_now, self.want_to, self.want_last):
             want.addWidget(part)
+        want.addStretch(1)
         self.want_box = Under(self.want, 11)
         box.addWidget(self.want_box)
         self.askers = Askers()
@@ -432,24 +445,88 @@ class Drawer(QScrollArea):
         for part, air in ((self.want_rule, 10), (self.want_box, 11), (self.askers_box, 11), (self.talk_rule, 11)):
             part.layout().setContentsMargins(0, air - 4 if few else air, 0, 0)
         self.grid.setContentsMargins(0, 8 if few else 12, 0, 0)
-        self.fit_last(FEW_LINES if few else LINES)
+        if (now_for := (self.key, width, self.viewport().height())) != self.kept_for:
+            self.kept_for, self.lines, self.folded, self.as_one = now_for, FEW_LINES if few else LINES, False, False
+            for part in self.kept:
+                part.setMinimumHeight(0)
+            self.kept.clear()
         if self.wanting:
             self.askers.set(self.wanting, self.in_space, most=1 if few else Askers.WORDS)
+        for part in (self.goal.parentWidget(), self.counts.parentWidget(), self.hint.parentWidget(), self.askers_box, self.buttons,
+                     self.enter_box, self.extra_box):
+            self.keep(part, self.need(part, self.room()))  # with its scroll bar or without: words wrap sooner beside it
+        if not self.want_box.isHidden():
+            if not few:
+                self.lines = self.lines_for(width, height)
+            if self.fit_last(self.lines):
+                self.measure_anew(self.want)
+        self.keep(self.want_box, self.need(self.want_box, self.room()), self.want_whole(self.lines))
         self.say_before(self.room())
         said = self.talking.layout().heightForWidth(width) if not self.talk.isHidden() else 0
         rule = self.talk_rule.sizeHint().height() if said else 0
         left = height - self.top.layout().heightForWidth(width) - rule
         has_facts = bool(self.facts.facts)
-        folded, whole = 26, 28 + self.facts.heightForWidth(width)
-        opened = self.opened if self.opened is not None else left - whole >= min(said, LEAST_TALK)
+        folded, whole = FOLDED, 28 + self.facts.heightForWidth(width)
+        fits = left - whole >= min(said, LEAST_TALK) + (MARGIN if self.folded else 0)
+        self.folded = not fits
+        opened = self.opened if self.opened is not None else fits
         self.facts_heading.set_open(opened)
         self.facts.parentWidget().setVisible(opened)
         if said:
             room = left - (0 if not has_facts else whole if opened else folded)
-            if room >= min(said, self.least_talk(width)):
+            self.as_one = room < min(said, self.least_talk(width) + (MARGIN if self.as_one else 0))
+            if not self.as_one:
                 self.talk.setFixedHeight(min(said, room))
             else:  # a window onto nothing: the whole panel scrolls instead
                 self.talk.setFixedHeight(self.talking.layout().heightForWidth(self.across()))
+
+    @staticmethod
+    def measure_anew(*parts: QWidget) -> None:
+        """Other words in them: a layout round theirs hears of that only in the next turn of the event loop."""
+        for part in parts:
+            part.updateGeometry()
+            part.parentWidget().updateGeometry()
+
+    @staticmethod
+    def need(part: QWidget, width: int) -> int:
+        """How high a part has to be for what is in it now (measure_anew: its layout may still know what was)."""
+        if part.isHidden():
+            return 0
+        inside = part.layout()
+        return inside.totalHeightForWidth(width) if inside.hasHeightForWidth() else inside.totalSizeHint().height()
+
+    def keep(self, part: QWidget, need: int, whole: int = 0) -> None:
+        """A part as high as it needs, and no lower than it was for the same one a moment ago, empty or not. whole: what
+        one that needs more than it had goes to at once, so that it grows only the once."""
+        now = self.clock()
+        had, last, before = self.kept.get(part, (-1, now, need))
+        if need > had >= 0:
+            had = max(need, whole)
+        elif need != before and now - last > HOLD:  # lower only as its words change: never by the clock alone
+            had = need
+        had = max(had, need)
+        self.kept[part] = had, now if need == had else last, need
+        part.setMinimumHeight(had)
+        if had and part.isHidden():
+            part.show()
+
+    def want_whole(self, lines: int) -> int:
+        """How high its last words are in so many lines, with whom they are to and a line of what it does over them."""
+        def tall(label: CutLabel, count: int) -> int:
+            metrics = label.fontMetrics()
+            return metrics.height() + (count - 1) * metrics.lineSpacing()
+
+        inside, spacing = self.want_box.layout().contentsMargins(), self.want.layout().spacing()
+        return inside.top() + self.want_head.sizeHint().height() + tall(self.want_to, 1) + tall(self.want_now, 1) + tall(
+            self.want_last, lines) + 3 * spacing
+
+    def lines_for(self, width: int, height: int) -> int:
+        """How many lines of its last words leave the messages room to scroll by themselves; all where none would."""
+        if self.talk.isHidden():
+            return self.lines
+        rest = self.top.layout().heightForWidth(width) - max(self.need(self.want_box, self.room()), self.want_box.minimumHeight())
+        spare = height - rest - self.talk_rule.sizeHint().height() - FOLDED - self.least_talk(width) - ROOM_TO_GROW
+        return next((n for n in range(self.lines, FEW_LINES - 1, -1) if self.want_whole(n) <= spare), self.lines)
 
     def least_talk(self, width: int) -> int:
         """The least room the messages are worth scrolling in by themselves: their first one whole."""
@@ -515,6 +592,7 @@ class Drawer(QScrollArea):
             self.extra_per_row = 0
         self.extra_box.setVisible(bool(items))
         self.place_extras()
+        self.measure_anew(self.goal, self.counts, self.hint, self.want, self.askers, self.enter)
         self.fit()
 
     def across(self) -> int:
@@ -544,6 +622,7 @@ class Drawer(QScrollArea):
             self.extra_layout.setColumnStretch(index, 1 if index == count else 0)
         for index, made in enumerate(self.extra_made):
             self.extra_layout.addWidget(made, index // count, index % count)
+            made.show()  # now: a new one counts as hidden till the next turn of the event loop, and all under it would jump
         self.extra_per_row = count
 
     def set(self, snap: DashSnapshot | None, key: str | None, found: tuple[str, int, int] | None = None,
@@ -553,7 +632,8 @@ class Drawer(QScrollArea):
         window does it, else why not (greyed, saying so; a key left out is greyed)."""
         if in_space is not None:
             self.in_space = bool(in_space)
-        if key != self.key:
+        self.another = key != self.key
+        if self.another:
             self.talk.verticalScrollBar().setValue(0)
             self.verticalScrollBar().setValue(0)  # who it is and what it wants first
         self.key, self.why = key, dict(why or {})
@@ -570,6 +650,7 @@ class Drawer(QScrollArea):
 
     def show_nothing(self) -> None:
         self.rows, self.before_rows, self.reply, self.wanting, self.head_told = ([], []), [], None, [], ""
+        self.kept_for = None  # no place is held for one that is gone
         for made in (self.name, self.title, self.goal, self.counts, self.model, self.hint, self.enter):
             made.say("")
         self.status.say([])
@@ -670,7 +751,7 @@ class Drawer(QScrollArea):
         self.before_rows = [row for row in view.said if row[0] not in ("Found", "Summary", "Messages", sessionwords.agent(session))]
         self.facts.set(facts_of(view.facts))
         self.foot.setVisible(bool(self.facts.facts))
-        self.set_extra_actions([])
+        self.set_extra_actions([] if self.another else self._extra_actions)  # the window says them right after
 
     def standing(self, session: Session, view: sessionwords.DetailView, face: Face) -> tuple[str, str]:
         """How it stands, in words and their colour, Space's: one whose turn is over is green, red is one that needs you."""
@@ -726,12 +807,16 @@ class Drawer(QScrollArea):
         self.want_box.setVisible(shown)
         self.want_rule.show()
 
-    def fit_last(self, most: int) -> None:
-        """Its last words in so many lines; the question they end with over them where those lines do not reach it."""
+    def fit_last(self, most: int) -> bool:
+        """Its last words in so many lines; the question they end with over them where those lines do not reach it. A
+        second line over them is one less of them. Whether that changed anything."""
+        was = self.want_now.words, self.want_last.most
         lines, _cut = lines_of(self.want_last.words, self.want_last.font(), self.room() - 12, most)
         ends = "" if self.ends.strip("…") in " ".join(lines) else self.ends
         self.want_now.say(ends or self.now)
-        self.want_last.say(self.want_last.words, most=max(1, most - 1) if ends else most)
+        over = len(lines_of(self.want_now.words, self.want_now.font(), self.room() - 12, self.want_now.most)[0]) if self.want_now.words else 0
+        self.want_last.say(self.want_last.words, most=max(1, most - max(0, over - 1)))
+        return was != (self.want_now.words, self.want_last.most)
 
     def say_before(self, width: int) -> None:
         """What was said before its last words; these too, whole, where the lines over the acts do not say all of them."""
@@ -938,6 +1023,8 @@ class Drawer(QScrollArea):
         under = (len(acts) + count - 1) // count
         for index, made in enumerate(made for made in self.made if made.quiet):
             self.grid.addWidget(made, under + index, 0, 1, count, Qt.AlignmentFlag.AlignRight)
+        for made in self.made:
+            made.show()  # now, as those of the extra row
         self.per_row = count
 
     def show_pictures(self, shown: bool) -> None:
