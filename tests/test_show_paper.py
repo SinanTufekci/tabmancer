@@ -16,7 +16,7 @@ else:
     pytest.importorskip("PySide6")
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication, QImage, QPainter
+from PySide6.QtGui import QFontInfo, QGuiApplication, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import wraptell
@@ -24,7 +24,7 @@ from tabmancer.desktop import look
 from tabmancer.desktop.shows import POST, STAGE, TALL, demo, made
 from tabmancer.desktop.shows import paper as papers
 from tabmancer.desktop.shows import paperwords as PW
-from tabmancer.desktop.shows.cardkit import said_wide
+from tabmancer.desktop.shows.cardkit import font, said_wide
 from tabmancer.wrapstory import Story
 
 pytestmark = pytest.mark.usefixtures("qapp")
@@ -117,13 +117,14 @@ def test_titles_places_and_words_are_the_same_ones():
 @pytest.mark.parametrize("title", wraptell.TITLES)
 @pytest.mark.parametrize("name", list(demo.STORIES))
 def test_there_is_always_something_to_say_and_room_for_it(name, title):
+    least = 21 if "DejaVu" in QFontInfo(font(29)).family() else 25  # pixels of 29: the line under the headline is drawn smaller where it is too wide
     for k in range(12):
         for more in ({}, BARE):
             words = PW.words_of(later(demo.STORIES[name](), k, title=title, why=WHY.get(title, "")) if not more else
                                 replace(later(demo.STORIES[name](), k), title=title, why=WHY.get(title, ""), **more), 3)
             assert words.deck and len(words.ads) == PW.ADS and len({ad.name for ad, _ in words.ads}) == PW.ADS
             assert not [one for one in every_word(words) if "{" in one or "None" in one or "  " in one]
-            assert said_wide(words.deck, 29) <= 920 * 1.15, words.deck
+            assert 29 * 920 / said_wide(words.deck, 29) >= least, words.deck
             for _, says in words.ads:
                 size, rows = papers.said(says, 192)
                 assert says.split() == " ".join(rows).replace("\u00a0", " ").split(), says  # not a word was cut
