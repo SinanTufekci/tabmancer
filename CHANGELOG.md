@@ -13,6 +13,9 @@
 - **Allow or refuse a permission from the List and from Space.** Off until you switch it on in `Settings > Allow or refuse from here`,
   which tells its risk first. The row of a Claude Code session that needs your OK shows the command with `Allow once` and `Refuse`;
   what is too long to read there opens with `Look`. One request at a time, and only the mouse allows.
+- **Space is calmer: messages leave no lines behind.** A message lays small squares on its way that crumble within seconds. The
+  lines between teams and between two members, which stood there for good or for ten minutes, show while you point at a session,
+  a lead or a team's name, each with how much was said and when.
 - **A link in Space says what was last said on it.** The pointer on it brings a small note: who to whom, when, and the message's
   gist; a click opens all that the two said to each other in the side panel. With the pointer elsewhere the space stays as it is.
 - **`Enter` twice opens a closed team in Space too**, as in the Table and on the Board: the first press says how many sessions, and

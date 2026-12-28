@@ -281,11 +281,11 @@ them, `×` unticks them. Beside it are the zoom, Fit and Physics.
   `Ctrl+Z`, puts it back.
 - **You** have a spot of your own, tied to the sessions you wrote to. Sessions of their own stand
   outside the teams, those of one project together.
-- **A link** is wider the more the two said to each other and brighter the more recently, with small
-  arrows the way the last message went. Hover a session for the numbers: `12 · 3m ago` is twelve
-  messages, the last one three minutes ago. A line inside a team fades
-  ten minutes after its last word and is back when you hover one of the two. All that two teams say to each
-  other is one line between them, from the one's colour to the other's: hover it to see who talks to whom.
+- **A link** joins each member to its lead, wider the more the two said to each other, with small arrows the way
+  the last message went. What two members or two teams said to each other has a line only while you ask for it: hover a
+  session for its own, a lead or a team's name for all of the team's. Each has its numbers: `12 · 3m ago` is twelve
+  messages, the last one three minutes ago. The line waits while you go to it, tells the last message there, and a
+  click on it opens all of them.
 
 A click on a face opens it at the right side; a click on a team's name shows that team. The keys, the menu and the
 buttons are for the one whose name stands there: with a face picked `s` sums it up and `h` hands it over, with a team's
@@ -374,8 +374,8 @@ what was last said on it, and a click there opens all that the two said to each 
   one that listens turns to it and takes it in. The more there is to say, the fuller it is.
 - **Each kind moves in its own way.** A question turns back once and waits, an answer comes back quicker with a loop, `done`
   bursts open over the listener, trouble comes in jerks, and a long report comes as several, nose to tail.
-- **Between two teams**, or between a team and a session of its own, it goes along the line between the two, or, where they have
-  none yet, over a dashed one that fades after it. Such a message never pulls the two teams together.
+- **It leaves no line.** Between two teams and between two members it lays small squares on its way that crumble within seconds,
+  from its sender's end on. A message between two teams never pulls them together.
 - **Your own words** are cream and come out of the ring round "you", also those you type while the session is still working. Your
   answer to a question knocks the `?` out of its bubble and leaves a tick, your OK lifts a barrier, one word to several bursts
   over them, a thank-you ends in hearts. The first word of the day to a session brings a small sunrise over its head, a picture you
