@@ -33,7 +33,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import askhook, asking, claudeupdate, clis, picks, router, teambus, teamtints, wakehook
+from . import askhook, asking, asks, claudeupdate, clis, picks, router, teambus, teamtints, wakehook
 from .config import Busy, config_dir, locked, read_json, write_json
 from .launch import Launch, Mode, team_window
 from .sessions import (
@@ -1030,7 +1030,7 @@ def quiet_workers_note(team: Team, member: Member) -> str:
 
 def role(team: Team, member: Member) -> str:
     """The system prompt a member starts with (from a file of its own: role_file)."""
-    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member)]
+    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member), asks.TOLD]
     return " ".join(part for part in parts if part)
 
 

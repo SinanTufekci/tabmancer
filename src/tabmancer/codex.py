@@ -19,6 +19,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import asks
 from .sessions import (
     ACTION_MOST,
     Exit,
@@ -532,6 +533,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     turn_over = False
     latest_rate_limits: dict | None = None
     said = ""  # its last reply, as written
+    left, ends = [], None  # the notes it left you (asks.rows); its last reply's own key, time and words
     calls: set[str] = set()  # tool calls that still run: their ids
     asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
     stood, since = ("", False), None  # how it stood after the record before (its state, whether it asks), and when that began
@@ -665,6 +667,9 @@ def _read_tail(records: list[dict], session: Session) -> None:
                         files[target] = None
             if message and message[1]:
                 session.last_reply, said = _shorten(message[1], 500), message[1]
+                if message[0] == "assistant" and (at := _stamp(record.get("timestamp"))):
+                    ends = (f"{session.session_id}:{record['timestamp']}", at.timestamp(), said)
+                    left += asks.rows(*ends)
             if status is Status.UNANSWERED:
                 status = Status.CUT_OFF  # working on it, and nothing says it finished
         elif kind == "task_complete":
@@ -690,6 +695,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.last_action = last_action
     session.closing = closing_words(said)
     session.turn_over = turn_over
+    session.for_you = [*left[-asks.ROWS:], *(asks.last_row(*ends) if ends and status is Status.DONE else ())]
     session.calling = bool(calls)
     session.due = scripts.due() if live_state == "busy" and not asking else None
     session.settled = settled

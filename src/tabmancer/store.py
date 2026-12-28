@@ -13,6 +13,7 @@ The reading itself is here once: the terminal dashboard (app.py) calls the same 
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
@@ -28,6 +29,7 @@ from . import (
     clis,
     codex,
     gitstate,
+    inbox,
     marks,
     shutdowns,
     teambus,
@@ -41,6 +43,7 @@ from .sessions import (
     Exit,
     Progress,
     Session,
+    Status,
     _registry_sessions,
     find_sessions,
     folder_key,
@@ -638,6 +641,21 @@ class DashboardStore(Polled):
         self.lone_said = teams.lone_said((s for sid, s in self.sessions.items() if sid not in members),
                                          {state.team.session_name(m) for state in states for m in state.team.members})
 
+    def take_notes(self) -> None:
+        """What the sessions have for you, into the inbox. A lead's turn ends for you, and a peer's; another member's
+        for its lead."""
+        members = {s.session_id: (state.team, name) for state in self.team_states.values()
+                   for name, s in state.sessions.items() if s is not None}
+
+        def whose(session: Session) -> tuple[str, str, bool]:
+            if session.session_id not in members:
+                return session.title, "", session.entrypoint in ("", "cli") and session.status is not Status.BACKGROUND
+            team, name = members[session.session_id]
+            return name, team.name, team.lead is None or team.lead.name == name
+
+        with contextlib.suppress(OSError):  # tried again at the next reading
+            inbox.take(self.sessions.values(), whose)
+
     def read_others(self) -> None:
         fresh = listed_others(self.days, self.include_all)
         if fresh is not None:
@@ -722,6 +740,7 @@ class DashboardStore(Polled):
         self.read_live(full=relisting or self.polls % FULL_EVERY == 0)  # the first asks `claude agents --json`
         self.polls += 1
         self.read_teams(refresh_agy=refreshed_others)
+        self.take_notes()
         if quick:
             pass  # the tokens, and the days kept back, at the next reading
         elif self.is_due("tokens", TOKENS_SECONDS):

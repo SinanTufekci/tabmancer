@@ -8,6 +8,8 @@ empty files beside it (<id>.read, <id>.away), so two windows and the sessions th
 goes KEEP days after you put it away; one you did not put away stays, but with more than STAY of them the oldest are
 put away by themselves.
 
+take() makes notes of what the sessions read last hold for you (Session.for_you), at each reading of them.
+
 For the window: notes(), cheap enough for each reading of the sessions, mark_read(), put_away(), bring_back(). No Qt
 here."""
 
@@ -21,14 +23,18 @@ import re
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from . import config
+from . import asks, config
+
+if TYPE_CHECKING:
+    from .sessions import Session
 
 FOLDER = "inbox"
-NEEDS, TELLS = "needs", "tells"  # it needs something of you, or you should know something
+NEEDS, TELLS = asks.NEEDS, asks.TELLS  # it needs something of you, or you should know something
 KINDS = (NEEDS, TELLS)
 MOST = 600  # letters of a note
 AN_HOUR = 10  # notes one session can leave in one; what comes on top shares one note a kind, with the newest words
@@ -179,7 +185,7 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
     """Keep a note and return it as it is kept. The same words again, while the first ones are not put away, are that
     note, unread and new again where you read it and it is an hour old. Past AN_HOUR in an hour its words take the place
     of the last one's in a note they share (more says of how many), or begin one. key: what a note was read off (a
-    reply): one note for it ever, however many windows read it. ValueError: no words, no such kind, no such time.
+    reply's own id, no other in the world has it): one note for it ever, however many windows read it. ValueError: no words, no such kind, no such time.
     OSError: it could not be kept, and is not."""
     said = clip(plain(words))
     now = time.time() if at is None else at
@@ -208,18 +214,80 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
             elif same is None and len(lately) >= AN_HOUR:
                 last = next((one for one in lately if one.id.startswith(OVER) and one.kind == kind and not one.away), None)
                 note = replace(note, id=last.id, more=last.more + 1) if last else replace(note, id=OVER + called)
-            if key and (same or note.id != called):
-                (here / f"{called}.in").touch()  # known, though it has no file of its own
             if same is not None and note.id != same.id:
+                _taken(called if key else "")
                 return same
             if same is not None:
                 (here / f"{note.mark}.read").unlink(missing_ok=True)
         data = asdict(note)
         del data["read"], data["away"]
         config.write_json(f"{FOLDER}/{note.id}.json", data)
+        _taken(called if key and note.id != called else "")
         with contextlib.suppress(OSError):
             _tidy([one for one in kept if one.id != note.id], note)
     return note
+
+
+Whose = Callable[["Session"], tuple[str, str, bool]]  # (its name, its team or "", whether what its turn ends with is for you)
+TOLD = "inbox-told.md"  # asks.TOLD, for --append-system-prompt-file
+SINCE = "since"  # a file of the folder: when the first tabmancer with an inbox ran here
+_done: set[tuple[str, str]] = set()  # (folder, key): made into a note by this process, or known to be none
+
+
+def take(sessions: Iterable[Session], whose: Whose) -> None:
+    """Notes of what these sessions have for you: the lines they left (asks.left), and what a turn ended with asks of you
+    (asks.wanted), of the open ones whose turns end for you. Nothing from before there was an inbox, or from more than
+    KEEP ago. What a turn asked is dealt with once you write to that session, or its next turn asks something else.
+    OSError: some could not be kept; the next reading tries them again."""
+    sessions, here = list(sessions), str(folder())
+    fresh = [s for s in sessions if any((here, row[0]) not in _done for row in s.for_you)]
+    try:
+        asked = [note for note in _look() if not note.left]
+    except FileNotFoundError:
+        asked = []
+    waiting = {note.session_id: note for note in asked if not note.away}
+    for session in sessions if waiting else ():
+        note = waiting.get(session.session_id)
+        if note is not None and session.prompt_at is not None and session.prompt_at.timestamp() > note.at:
+            _mark([note], "read", "away")
+    since = max(_since(), time.time() - KEEP) if fresh else 0.0
+    for session in fresh:
+        who, team, ends_for_you = whose(session)
+        for key, at, kind, words, left in session.for_you:
+            if (here, key) in _done:
+                continue
+            if at >= since and (left or ends_for_you and session.exit.value == "running"):
+                before = [] if left else [note for note in asked if note.session_id == session.session_id]
+                if not any(note.words == clip(plain(words)) for note in before):
+                    leave(words, kind, session_id=session.session_id, who=who, team=team, cli=session.cli, cwd=session.cwd,
+                          left=left, key=key, at=at)
+                    _mark([note for note in before if not note.away], "read", "away")
+            _done.add((here, key))
+
+
+def told_file() -> Path:
+    path = config.config_dir() / TOLD
+    if not path.is_file() or path.read_text(encoding="utf-8") != asks.TOLD:
+        config.write_text(TOLD, asks.TOLD)
+    return path
+
+
+def _since() -> float:
+    path = folder() / SINCE
+    try:
+        return float(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        now = time.time()
+        folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text(str(now), encoding="utf-8")
+        return now
+
+
+def _taken(called: str) -> None:
+    """What this would have been the note of is known, though it has no file of its own."""
+    if called:
+        (folder() / f"{called}.in").touch()
 
 
 def _tidy(kept: list[Note], new: Note) -> None:
@@ -253,12 +321,12 @@ def _tidy(kept: list[Note], new: Note) -> None:
 def mark_read(ids: Iterable[str]) -> bool:
     """You have seen their words as notes() gave them last. False, here and below: some could not be, and are as they
     were."""
-    return _mark(ids, "read")
+    return _mark(_those(ids), "read")
 
 
 def put_away(ids: Iterable[str]) -> bool:
     """Dealt with: read, too."""
-    return _mark(ids, "read", "away")
+    return _mark(_those(ids), "read", "away")
 
 
 def bring_back(ids: Iterable[str]) -> bool:
@@ -279,9 +347,9 @@ def _those(ids: Iterable[str]) -> list[Note]:
     return [known[one] for one in wanted if one in known]
 
 
-def _mark(ids: Iterable[str], *what: str) -> bool:
+def _mark(those: Iterable[Note], *what: str) -> bool:
     here, done = folder(), True
-    for note in _those(ids):
+    for note in those:
         for one in what:
             try:
                 if (here / f"{note.id}.json").exists():

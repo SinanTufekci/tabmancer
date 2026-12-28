@@ -1,0 +1,83 @@
+"""What a reply wants of you (asks.py): the inbox makes a note of it, so a wrong one is worse than none."""
+
+import time
+
+import pytest
+
+from tabmancer import asks
+
+
+@pytest.mark.parametrize(("reply", "words"), [
+    ("All green. Shall I open a pull request?", "Shall I open a pull request?"),
+    ("Done.\n\nWhich one do you want, A or B?\n\nBoth are drawn in options.png.", "Which one do you want, A or B?"),
+    ("Two things are open:\n1. Should we keep the old rows?\n2. May I drop the index?\n\nThe rest is in.",
+     "Should we keep the old rows?\nMay I drop the index?"),
+    ("The build is in. I need the API key to go on.", "I need the API key to go on."),
+    ("I still need your approval for the release.", "I still need your approval for the release."),
+    ("The migration is written and waits for your OK.", "The migration is written and waits for your OK."),
+    ("Everything is ready, waiting for your decision on the name.", "Everything is ready, waiting for your decision on the name."),
+    ("Please confirm the two names below.", "Please confirm the two names below."),
+    ("I'll push it once you approve.", "I'll push it once you approve."),
+    ("**Is it okay to delete `old.db`?**", "Is it okay to delete old.db?"),
+    ("Do you want me to push it? (It is only on your disk.)", "Do you want me to push it?"),
+    ("I need two things from you:\n- the name of the shop\n- its colour\n\nThen I go on.",
+     "I need two things from you:\nthe name of the shop\nits colour"),
+    ("Üç yol var. Hangisini istersin?", "Hangisini istersin?"),
+    ("Devam etmem için onayın gerekiyor.", "Devam etmem için onayın gerekiyor."),
+    ("Testler geçti. Şimdi yayınlayayım mı?\n\nDeğişenler:\n- sepet\n- form", "Şimdi yayınlayayım mı?"),
+    ("Sayfa için kararınızı bekliyorum.", "Sayfa için kararınızı bekliyorum."),
+    ("Bu renk uygun mu, yoksa mavi mi kalsın?", "Bu renk uygun mu, yoksa mavi mi kalsın?"),
+    ("Yedeği aldınız mı? Almadıysanız bekleyelim.", "Yedeği aldınız mı?"),
+    ("Lütfen anahtarı gönder.", "Lütfen anahtarı gönder."),
+])
+def test_what_waits_for_you(reply, words):
+    assert asks.wanted(reply) == words
+
+
+@pytest.mark.parametrize("reply", [
+    "", "Done. All 14 tests pass.",
+    "Why did it fail? The cache was stale. I cleared it.",
+    "Neden bozuldu? Önbellek eskiydi, temizledim.",
+    "It is in. Anything else?", "Done! Is there anything else I can help you with?", "Let me know if you have any questions.",
+    "Want me to explain more?", "Would you like me to walk you through it?", "Would you like more details?", "Does that make sense?",
+    "Hazır. Başka bir isteğin var mı?", "Daha detaylı anlatayım mı?", "Başka sorun var mı?", "İstersen testleri de yazarım.",
+    "The page asks \"Shall I go on?\" twice.", "The test says 'Are you sure?' and passes.",
+    "```\nShall I go on?\n```\nThat is the text of the page.",
+    "> Shall I open a pull request?\n\nThat is what it said, and I did.",
+    "| Question | Answer |\n|---|---|\n| Shall I? | yes |",
+    "## What should we do?\nNothing, it is mended.",
+    "You don't need to do anything.", "No need for your approval, it is a small one.", "If you want, I can add a test.",
+    "Lead'in yanıtını bekliyorum.", "Bu teknik bir karar, sizin onayınızı gerektirmiyor.", "Onayına gerek yok, küçük bir iş.",
+    "Bitince haber veririm.", "The API needs a key for each call.", "The form awaits your users' input.",
+])
+def test_what_does_not(reply):
+    assert asks.wanted(reply) == ""
+
+
+def test_a_note_left_on_purpose():
+    reply = ("The cart is in.\n\n[inbox needs] The shop's API key is missing. Put it into the\nsettings page, please.\n\n"
+             "- [Inbox tells]: **The old log** is 4 GB.\nNow the form.")
+    assert asks.left(reply) == [("needs", "The shop's API key is missing. Put it into the settings page, please."),
+                                ("tells", "The old log is 4 GB. Now the form.")]
+    assert asks.left("**[inbox needs]** Which colour?") == [("needs", "Which colour?")]
+    assert asks.wanted(reply + "\n\nShall I go on?") == ""  # it left what it needs
+
+
+@pytest.mark.parametrize("reply", [
+    "I write [inbox needs] before a note.", "`[inbox needs] Which colour?`", "```\n[inbox needs] Which colour?\n```",
+    "> [inbox needs] Which colour?", "[inbox needs]", "[inbox needs] ...", "[inbox needs] <words>", "[inbox asks] Which colour?",
+])
+def test_words_about_notes_are_none(reply):
+    assert asks.left(reply) == []
+
+
+def test_what_a_session_is_told_can_stand_on_a_command_line():
+    assert not set(asks.TOLD) & set("\"';%&|<>^`$\n") and len(asks.TOLD) < 520
+    assert asks.left(asks.TOLD) == []
+
+
+@pytest.mark.parametrize("piece", ["a. ", "*", "[", "- ", "a\n", "_a", "[inbox needs] a b\n", "you ", "i need ", "'a ", "mi ", "Shall I? ", "senden "])
+def test_a_long_reply_is_soon_read(piece):
+    began = time.perf_counter()
+    asks.wanted(piece * (400_000 // len(piece)))
+    assert time.perf_counter() - began < 1
