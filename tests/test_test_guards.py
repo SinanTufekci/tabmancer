@@ -80,3 +80,20 @@ def test_no_test_installs_anything_here(argv):
         with pytest.raises(AssertionError, match="stand in for it"):
             start(argv)
     assert subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True, check=True).stdout.strip() == b"1"
+
+
+@pytest.mark.parametrize("extra", ["PySide6", "textual"])
+def test_a_file_that_needs_an_extra_steps_aside_without_it(extra):
+    """Imported at the top with no importorskip before it, the file is an error, not a skip, wherever that extra is not
+    installed: seen by CI alone, as whoever writes one has them. (The *_tui ones conftest leaves out by their name.)"""
+    bare = []
+    for file in sorted(Path(__file__).parent.glob("test_*.py")):
+        if file.stem.endswith("_tui"):
+            continue
+        for line in file.read_text(encoding="utf-8").splitlines():
+            if f'importorskip("{extra}' in line:
+                break
+            if line.startswith((f"from {extra}", f"import {extra}")):
+                bare.append(file.name)
+                break
+    assert not bare

@@ -2,12 +2,19 @@
 again every two seconds, moves nothing under its last words more than once. Told by what is painted, not by what is
 there after it."""
 
+from __future__ import annotations
+
+import os
 import random
 from dataclasses import replace
 from datetime import datetime, timedelta
 from itertools import pairwise
 
 import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+
 from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication
 from test_desktop_panels import _open_window, world  # noqa: F401  (a fixture)
