@@ -160,7 +160,7 @@ async def test_a_sessions_row_beside_the_list_says_more(fake_home):
     app = SessionPicker(days=14)
     long = "word " * 400
     async with app.run_test(size=(200, 50)) as pilot:
-        await pilot.pause(0.4)
+        await until(pilot, lambda: app.current() is not None, "a session in the list")
         session = app.current()
         app.sessions[session.session_id] = replace(session, last_reply=long)
         app.update_detail()

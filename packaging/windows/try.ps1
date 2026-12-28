@@ -10,12 +10,14 @@ $home_ = "$env:LOCALAPPDATA\Programs\tabmancer"
 $menu = "$([Environment]::GetFolderPath('Programs'))\tabmancer.lnk"
 $apps = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\tabmancer"
 $before = OwnPath
+$words = $before.TrimEnd(";")
+$ends = $before.Substring($words.Length)  # a ";" that ends it stays its end
 $env:TABMANCER_SETUP_FROM = "tabmancer[desktop,terminal] @ $(([Uri](Resolve-Path $Wheel).Path).AbsoluteUri)"
 
 $run = Start-Process (Resolve-Path $Setup) -ArgumentList "/S" -Wait -PassThru
 Same "the setup's exit code" $run.ExitCode 0
 Same "its Start menu entry" (Test-Path $menu) $true
-Same "PATH" (OwnPath) ($before ? "$($before.TrimEnd(';'));$home_\bin" : "$home_\bin")
+Same "PATH" (OwnPath) ($words ? "$words;$home_\bin$ends" : "$home_\bin")
 Same "in Settings > Apps" (Get-ItemProperty $apps).DisplayName "tabmancer"
 $env:QT_QPA_PLATFORM = "offscreen"
 $python = "$home_\tools\tabmancer\Scripts\python.exe"

@@ -37,6 +37,15 @@ def pixels(image: QImage) -> dict[tuple[int, int], int]:
     return {(x, y): image.pixel(x, y) for y in range(image.height()) for x in range(image.width())}
 
 
+def alike(one: QImage, other: QImage) -> bool:
+    """Pixel for pixel the same. A paint that is partly clear may be a step or two off: Qt rounds it by what the machine's
+    processor can do, so GitHub's Windows and this one differ there."""
+    a, b = pixels(one), pixels(other)
+    return a.keys() == b.keys() and all(
+        a[at] == b[at] or a[at] >> 24 == b[at] >> 24 < 255 and all(
+            abs((a[at] >> shift & 255) - (b[at] >> shift & 255)) <= 2 for shift in (0, 8, 16)) for at in a)
+
+
 def named(size: int) -> dict[tuple[int, int], str]:
     """Each pixel of the head at this size by its paint's name ('' clear)."""
     names = {value: name for name, value in INK.items() if name != "number"}  # white, as the crown
@@ -51,7 +60,7 @@ def test_every_size_the_tray_and_windows_ask_for_is_drawn_for_itself(qapp):
     for size in icon.SIZES:
         drawn = made.pixmap(size, size).toImage()
         assert (drawn.width(), drawn.height()) == (size, size)
-        assert pixels(drawn) == pixels(icon.head(size)), size  # the head drawn for that size, not another scaled
+        assert alike(drawn, icon.head(size)), size  # the head drawn for that size, not another scaled
 
 
 SMALL = tuple(size for size in icon.SIZES if size in bithead.PLANS)  # laid out by hand
@@ -190,6 +199,6 @@ def test_the_desktop_shortcuts_ico_is_the_windows_icon_read_back_by_qt(qapp):
         read[image.width()] = image
     assert sorted(read) == sorted(bithead.ICO_SIZES)
     for size in set(icon.SIZES) & set(bithead.ICO_SIZES):
-        assert pixels(read[size]) == pixels(icon.head(size)), size
+        assert alike(read[size], icon.head(size)), size
     for size in (128, 256):
-        assert pixels(read[size]) == pixels(icon.head(size)), size  # the same pixels at sizes the tray never asks
+        assert alike(read[size], icon.head(size)), size  # the same pixels at sizes the tray never asks
