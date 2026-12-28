@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 from tabmancer import demo, inbox, teams
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import frame, look, main
+from tabmancer.sessions import Exit
 
 look.fonts_for_offscreen()
 FRONT = "Nothing opens in the demo. For real, this brings the tab of {} to the front."
@@ -86,12 +87,18 @@ def dialog(window) -> QDialog:
     return next(one for one in window.findChildren(QDialog) if one.isVisible())
 
 
-def test_its_title_and_bits_first_words(window):
+def test_its_title_and_bits_first_words(window, monkeypatch):
     assert window.windowTitle() == "tabmancer demo"
     assert window.words_said[-1] == demo.HELLO and window.words_said.count(demo.HELLO) == 1
     window.poll()
     until(lambda: not window.waiting)
     assert window.words_said.count(demo.HELLO) == 1  # once
+    window.engine.state.acts = True
+    window.pet.hush()
+    tips = []
+    monkeypatch.setattr(window.pet, "tip", tips.append)
+    window.show_bit()  # at rest: who acts is not said, as nothing acts here
+    assert (window.pet.speech or ("",))[0] == "" and tips == [demo.HELLO]
 
 
 @pytest.mark.parametrize(("session", "key", "name"), [
@@ -135,6 +142,7 @@ def test_what_would_write_says_so(window, session, key, said):
     QTest.keyClick(box, Qt.Key.Key_Return)
     until(lambda: window.words_said and said in window.words_said[-1])
     assert "in the demo" in window.words_said[-1]
+    assert not [words for words in window.words_said if "Closing it" in words or "in the background" in words]
 
 
 def test_a_new_session_and_a_new_team_with_the_demos_projects(window):
@@ -146,6 +154,7 @@ def test_a_new_session_and_a_new_team_with_the_demos_projects(window):
     until(lambda: "test" in asked.prompt.toPlainText())
     asked.submit(force=True)
     until(lambda: any(words.startswith("Nothing opens in the demo.") and "claude" in words for words in window.told))
+    assert "add a dark theme" in window.told[-1] and "--session-id" not in window.told[-1]  # what you typed is seen
     press(window, "api-server", "n")
     asked = dialog(window)
     asked.prompt.setPlainText("Add a checkout with card payment")
@@ -154,6 +163,23 @@ def test_a_new_session_and_a_new_team_with_the_demos_projects(window):
     asked.submit(force=True)
     until(lambda: any("(and 3 more)" in words for words in window.told))
     assert "checkout-flow" in teams.load()
+
+    def up() -> bool:
+        """Every member open and at rest: none stands at "opening" for good."""
+        state = window.snap.team_states.get("checkout-flow")
+        if state is None or not all(one is not None and one.exit is Exit.RUNNING for one in state.sessions.values()):
+            window.poll()
+            return False
+        return True
+
+    until(up)
+    sessions = window.snap.team_states["checkout-flow"].sessions
+    assert set(sessions) == {"lead", "api", "ui", "tests"}
+    assert {one.live_state for one in sessions.values()} <= {"idle", "resting"}
+    nodes = [node for node in window.teams.space.space.nodes.values() if node.team == "checkout-flow"]
+    assert len(nodes) == 4 and all(node.live for node in nodes)
+    press(window, VM.TEAM_CARD + "checkout-flow", "s")
+    until(lambda: "is open already" in " ".join(window.words_said))
     assert not [words for words in window.words_said if words.startswith("Opened ")]
 
 
@@ -165,7 +191,7 @@ def test_a_team_changed_and_closed_and_an_answer(window):
     window.run_key("d")
     until(lambda: any("its lead is told so" in words for words in window.words_said))
     window.inbox.answer(inbox.notes()[0].id, "Yes, a hundred.")
-    assert "would go to api-server" in window.words_said[-1]
+    assert window.words_said[-1] == "Nothing is typed in the demo. For real, this goes into the tab of api-server."
     window.canvas.right_hud.key = "api-server"
     window.canvas_quick_reply("go on")
     assert window.words_said[-1] == "Nothing is typed in the demo. For real, this goes into the tab of api-server."

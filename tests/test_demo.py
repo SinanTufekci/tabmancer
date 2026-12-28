@@ -115,7 +115,7 @@ def test_improve_and_route_have_a_ready_answer_and_say_so(tmp_path, monkeypatch)
     from tabmancer import improve, unirouter
 
     told = []
-    for module, name, value in [*demo.stand_ins(tmp_path, [], told.append), *demo.as_found()]:
+    for module, name, value in demo.made_up(tmp_path, [], told.append):
         monkeypatch.setattr(module, name, value)
     monkeypatch.setattr("subprocess.Popen", lambda *args, **kwargs: pytest.fail(f"started {args}"))
     goal = improve.improve_goal("Add a dark theme\nand a switch for it", "")
@@ -131,7 +131,7 @@ def test_the_demos_projects_can_be_picked_and_none_of_yours(tmp_path, monkeypatc
     from tabmancer import newforms, sessions
 
     live = demo.prepare(tmp_path / "home")
-    for module, name, value in [*demo.stand_ins(tmp_path, live, print), *demo.as_found()]:
+    for module, name, value in demo.made_up(tmp_path / "home", live, print):
         monkeypatch.setattr(module, name, value)
     names = {project.name for project in newforms.projects(sessions.find_sessions())}
     assert names >= {"shop", "api-server", "pcb-router", "cli-tool"}
@@ -150,3 +150,20 @@ def test_what_would_open_names_no_folder_of_yours(tmp_path):
     assert open_tabs([one]) == [] and open_tabs([one], "a window") == []
     assert "claude" in told[0] and "shop" in told[0]
     assert tmp_path.name not in told[0] and str(Path.home()) not in told[0]
+
+
+def test_a_team_started_comes_up_whatever_its_members_run_on(tmp_path, monkeypatch):
+    from tabmancer import launch, sessions, teams
+
+    home = tmp_path / "home"
+    live = demo.prepare(home)
+    for module, name, value in demo.made_up(home, live, lambda words: None):
+        monkeypatch.setattr(module, name, value)
+    team = teams.new_team("cart", f"{demo.ROOT}{os.sep}shop", "Mend the cart", [
+        teams.Member("api", "the endpoints"), teams.Member("ui", "the pages", cli="agy")])
+    teams.save(teams.load() | {"cart": team})
+    launch.open_tabs([teams.launch(team, member) for member in team.members])
+    playing = teams.member_sessions(team, sessions.find_sessions())
+    assert {name: (one.cli, one.exit, one.live_state) for name, one in playing.items()} == {
+        "lead": ("claude", sessions.Exit.RUNNING, "idle"), "api": ("claude", sessions.Exit.RUNNING, "idle"),
+        "ui": ("agy", sessions.Exit.RUNNING, "idle")}

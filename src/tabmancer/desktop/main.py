@@ -192,7 +192,7 @@ from .frame import made_up_world, sequences
 from .front import WindowFront
 from .graphspace import TeamsSpace
 from .hourfeed import HourFeed
-from .inboxdesk import InboxDesk, whose
+from .inboxdesk import DEMO_BUS, DEMO_TAB, InboxDesk, whose
 from .keyslist import KeysDialog
 from .listanswers import ListAnswers
 from .livedot import LiveDot
@@ -2264,6 +2264,9 @@ class MainWindow(QMainWindow):
         snap = self.snap
         if snap is None:
             words = "Reading your sessions…"
+        elif self.demo:  # it acts on nothing: who acts is not said
+            self.pet.tip(DEMO_HELLO)
+            return
         elif self.engine.state.acts:
             words = ACTS_HERE
         elif snap.acting is not None:
@@ -4272,7 +4275,7 @@ class MainWindow(QMainWindow):
         left = f" {closed} closed, left out." if closed else ""
         if self.demo:
             self.teams.space.shoot_to_many([s.session_id for s in there], words)
-            self.say(f"In real mode this would send to {len(there)} sessions.{left}", 5)
+            self.say(f"Nothing is sent in the demo. For real, this goes to {len(there)} sessions.{left}", 5)
             self.canvas_let_go()
             return
         failed, sent = 0, []
@@ -4667,7 +4670,7 @@ class MainWindow(QMainWindow):
             self.say(offer.why, 10)
             return
         if self.demo:
-            self.say(f"In real mode this would type into {bus[1]}'s tab, so that it reads its messages.", 5)
+            self.say(f"Nothing is typed in the demo. For real, this types a line into the tab of {bus[1]}, so that it reads its messages.", 5)
             return
         team = snap.team_states[bus[0]].team
         member = next(m for m in team.members if m.name == bus[1])
@@ -5279,7 +5282,7 @@ class MainWindow(QMainWindow):
                     teambus.send(team_name, teams.YOU, member_name, words)
                 self.teams.space.shoot_to_session(session.session_id, words)
                 self.say(f"Sent to {member_name} over the team bus." if not self.demo
-                         else f"In real mode this would send to {member_name} over the team bus.", 4)
+                         else DEMO_BUS.format(who=member_name), 4)
                 return
             if not self.demo and self.front.types() and sys.platform == "win32" and session.cli in ("claude", "agy"):
                 relay = self.relay
@@ -5297,7 +5300,7 @@ class MainWindow(QMainWindow):
                 return
             if self.demo:
                 self.teams.space.shoot_to_session(session.session_id, words)
-                self.say(f"Nothing is typed in the demo. For real, this goes into the tab of {session.project}.", 8)
+                self.say(DEMO_TAB.format(who=session.project), 8)
                 return
             QApplication.clipboard().setText(words)
             self.opener.go_to(session)

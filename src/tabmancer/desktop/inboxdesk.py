@@ -35,6 +35,8 @@ ASKS = "It asks you something in its tab first. Answer that there, then this."
 ELSEWHERE = "It cannot be written to from here: answer in its tab."
 OTHER_WINDOW = "This note is dealt with already, in another window."
 NOT_TYPED = "The words did not reach {who}'s tab. They are still in the note."
+DEMO_TAB = "Nothing is typed in the demo. For real, this goes into the tab of {who}."
+DEMO_BUS = "Nothing is sent in the demo. For real, this goes to {who} over the team bus."
 UNDO_MS = 9000
 
 
@@ -209,7 +211,7 @@ class InboxDesk(QObject):
         if why := self.why_not(who):
             self.refuse(one, why)
         elif self.demo:
-            self.out(one, who.session, words, f"In real mode this would go to {name}.")
+            self.out(one, who.session, words, DEMO_BUS.format(who=name) if self.on_bus(who) else DEMO_TAB.format(who=name))
         elif self.on_bus(who):
             try:
                 teambus.send(who.team, teams.YOU, who.member, words)
