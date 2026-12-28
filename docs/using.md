@@ -304,6 +304,7 @@ session on another to tie them with a dashed line of your own, or to make them a
 - **Up next** has the four who come first: who needs you, who waits for you, who stopped at a limit or was cut off, then
   the latest. `+3 more` counts the others that want something, and goes to the list. With a session picked it stays
   over that one's panel, a line each.
+- **Inbox** has the notes your sessions left you ([below](#the-inbox)). With a session picked it is one line.
 - **The one you picked** says from the top who it is and how full its context is, what it wants of you or said last,
   what you can do with it (each with its key), its messages, and its details. In a low window the details fold to one
   line; a click opens them. At the foot is a box to write to it.
@@ -364,6 +365,43 @@ read before you allow.
 **The risk:** your answer goes to the session as a small file. A program that runs as you could write one too, and so could a
 session that may already run commands: it could allow its own requests or another's. tabmancer says so in red when an answer was
 not yours. If that is too much for you, leave it off: nothing else depends on it.
+
+### The inbox
+
+A session in a tab you are not looking at may need something: a key, a decision, a file. The **Inbox** at the right, under Up
+next, keeps such things as short notes until you have dealt with them. It shows who, whether it *needs something* or only
+*tells you*, and its words.
+
+Notes come in two ways:
+
+- **A session leaves one on purpose, while it works on.** Sessions that tabmancer opens are told how: a line in their reply that
+  begins with `[inbox needs]` or `[inbox tells]`.
+- **tabmancer reads one off the end of a turn** that closes with something it wants of you ("I need the API key to go on"). It
+  does so for a session in its own tab and for a team's lead, not for a lead's members, who ask their lead. It goes by the words
+  alone, in English and Turkish, so it misses some, and now and then it takes one that is none.
+
+**What you do with one.** A click opens it: read it whole, answer it there in a line (`Enter` sends it), go to its
+tab, or put it away.
+
+- The answer goes to a team's member over the team bus, else into the session's tab as if you typed it, and the note is put away.
+  A session that asks a question or waits for your OK gets nothing typed: answer that first. What could not go stays in the box.
+- A note that was read off a turn is put away by itself once you write to that session, or once it asks something newer. One left on purpose stays.
+- `undo` brings back what you put away a moment ago, `put away` shows the older ones. They go after 14 days.
+- A note is plain text: tabmancer never runs what stands in it.
+
+**In Space a note comes to you.** It runs from its session to the ring called *you* like any message, one that needs something
+like a question, and waits beside the ring as a small block, with a red edge when it needs something. Answer it and it goes back
+behind your message. A click on the ring opens the inbox. With little motion the blocks only stand there.
+
+A session whose note needs something and is not read yet counts among those that need you, on the bar, on the taskbar and for
+Bit; never twice. One that only tells you counts nowhere but in the inbox.
+
+Over the Table, the Board and Live the inbox is a button at the top right. The classic panels have no inbox, and there the notes
+wait unseen.
+
+**What it costs.** How to leave a note is about 120 tokens in a session's instructions, once a session and then read from the
+cache; a note is the words of its line. Reading one off a turn, showing and moving it cost none. A session that was not told
+before is told when it is opened again only if its cache has run out anyway, so that no context is paid for twice.
 
 ### Messages in Space
 

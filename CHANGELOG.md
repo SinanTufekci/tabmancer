@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0
+
+- **An inbox for what your sessions need of you.** It stands at the right, under Up next, and keeps short notes until you have
+  dealt with them: a key that is missing, a choice that is yours, something you should know. A session leaves one while it works
+  on, or tabmancer reads it off the end of a turn that closes with something it wants. Answer it right there: the words go to
+  the session's tab, or over the team bus to a member ([how](docs/using.md#the-inbox)).
+- **You see a note come to you in Space.** It runs from its session to the ring called *you* as a message does, waits there as a
+  small block, with a red edge when it needs something, and goes back behind your answer.
+- **A session whose note waits counts among those that need you**, on the bar, on the taskbar and for Bit, and never twice.
+- Sessions that tabmancer opens are told how to leave a note, in about 120 tokens a session. One you open again is told only
+  when that writes no context into the cache anew. Reading a note off a turn costs nothing.
+- After a handover a note goes on to the session or the team that took over.
+
 ## 0.6.1
 
 **From 0.6.0, press `Update`.** From 0.4.0 or 0.5.0 its button is fine too and asks for `Restart now` one last time. From 0.3.5 or older,

@@ -1,5 +1,10 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.7.0
+- An inbox at the right: a session that needs something of you leaves a short note there and works on. Answer it right in the note.
+- In Space you see the note come to the ring called you, wait there as a small block, and go back behind your answer.
+- A session whose note waits for you counts among those that need you, on the bar, on the taskbar and for Bit.
+
 ## 0.6.1
 - Space is calmer: messages leave squares that crumble, no line stays. Point at a session or a team's name to see who talked with whom.
 - Point at a line in Space to read the last message on it; a click opens all of them. Enter twice opens a closed team there.
