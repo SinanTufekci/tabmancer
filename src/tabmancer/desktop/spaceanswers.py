@@ -59,6 +59,8 @@ class Open:
     gone: float = 0.0  # since when it is no longer there (epoch seconds; 0: it still is)
     since: float = 0.0  # when it was seen first
     told: float = 0.0  # answered from this window, and shown already: when
+    mark: object = None  # since when it had waited then (Member.since): another permission has another
+    then: str = "working"  # what it is from then on
 
 
 class Answers:
@@ -70,14 +72,20 @@ class Answers:
         now = time.time() if now is None else now
         self.waits.setdefault(session, Open("asks", asks, since=now)).told = now
 
+    def mine_permit(self, session: str, mark: object, stops: bool, now: float | None = None) -> None:
+        """A permission given or refused from this window. stops: refused without a word, its turn is over."""
+        now = time.time() if now is None else now
+        self.waits[session] = Open("needs", "", since=now, told=now, mark=mark, then="idle" if stops else "working")
+
     def shown(self, members: list[Member], now: float | None = None) -> list[Member]:
         """The members as the space has them: one answered here is at work already, though a reading from before the
         answer still has it asking."""
         now, out = time.time() if now is None else now, []
         for m in members:
-            wait = self.waits.get(m.session) if m.state == "asks" else None
-            if wait is not None and wait.told and wait.what == m.asks and now - wait.told < OURS:
-                m = replace(m, state="working", asks="", activity="")
+            wait = self.waits.get(m.session) if m.state in ("asks", "needs") else None
+            if (wait is not None and wait.told and (wait.kind, wait.what) == (m.state, m.asks) and now - wait.told < OURS
+                    and (wait.kind == "asks" or wait.mark == m.since)):
+                m = replace(m, state=wait.then, asks="", activity="")
             out.append(m)
         return out
 
@@ -91,6 +99,9 @@ class Answers:
             asks, wait = m.state in ("asks", "needs"), self.waits.get(m.session)
             if wait is not None and wait.told and asks and now - wait.told >= OURS:
                 wait = None  # it asks the same again
+                del self.waits[m.session]
+            if wait is not None and wait.told and wait.kind == m.state == "needs" and wait.mark != m.since:
+                wait = None  # the next one
                 del self.waits[m.session]
             if wait is not None and (not asks or (m.state, m.asks) != (wait.kind, wait.what)):
                 wait.gone = wait.gone or now

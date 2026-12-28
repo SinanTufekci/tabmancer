@@ -109,6 +109,7 @@ from .. import (
     limitwords,
     marks,
     newforms,
+    permits,
     prompting,
     rename,
     rowwords,
@@ -160,6 +161,7 @@ from . import (
     panelpeople,
     peek,
     peeknews,
+    permitswitch,
     taskbar,
     teamgraph,
     teamkeysdialogs,
@@ -194,6 +196,7 @@ from .livehour import LiveHour
 from .loading import Loading, transcripts_words
 from .naming import PromptDialog, RenameDialog, Renamer, WorkspaceDialog
 from .opening import Opener
+from .permitcard import PermitCard
 from .rail import Rail, TokensPanel
 from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
@@ -409,6 +412,18 @@ def watching_store(days: float = DAYS, include_all: bool = False) -> DashboardSt
     # and include_all as `tabmancer --days N --all` give them.
     # The first reading as soon as the list and its teams are in (loading.Loading till then), the rest next.
     return DashboardStore(days=days, include_all=include_all, ask_limits=True, quick_first=True)
+
+
+def permit_words() -> dict[str, str]:
+    """What your OK can be given for from here, by session, in few words: the command, or "change retry.py"."""
+    out = {}
+    for session, permit in asking.permits_waiting().items():
+        told = permits.written(permit)
+        said = "".join(text for text, _ in told.row)
+        file = permits.file_of(permit.tool, permit.input)
+        name = said.replace("\\", "/").rpartition("/")[2]
+        out[session] = f"{told.verb.split()[0]} {name}" if file else said
+    return out
 
 
 def failure_words(caught: Exception) -> str:
@@ -848,9 +863,20 @@ class MainWindow(QMainWindow):
         self.answer_card.answered.connect(self.canvas_answered)
         self.answer_card.tab_asked.connect(self.canvas_answer_in_tab)
         self.answer_card.failed.connect(self.canvas_answer_failed)
-        self.answer_card.opened.connect(self.teams.space.set_opened)
+        self.answer_card.opened.connect(self.canvas_card_opened)
         self.answer_card.closed.connect(self.canvas_answer_closed)
         self.answer_card.looks.timeout.connect(self.canvas_answer_follow)
+        self.permit_row: QRect | None = None  # where it was opened from, when not at a head in Space
+        self.strangers_told: set[str] = set()  # the permissions some other program answered, by token
+        self.permit_card = PermitCard(self.accent, self.canvas)
+        self.permit_card.settled.connect(self.permit_settled)
+        self.permit_card.tab_asked.connect(self.canvas_answer_in_tab)
+        self.permit_card.failed.connect(self.canvas_answer_failed)
+        self.permit_card.opened.connect(self.canvas_card_opened)
+        self.permit_card.closed.connect(self.canvas_answer_closed)
+        self.permit_card.looks.timeout.connect(self.canvas_answer_follow)
+        self.teams.space.background_clicked.connect(self.permit_card.leave)
+        self.teams.permits = permit_words
         self.teams.space.background_clicked.connect(self.answer_card.leave)
         self.teams.space.viewport_changed.connect(self.canvas_answer_follow)
         self.canvas.mode_changed.connect(self.canvas_answer_follow)
@@ -1099,7 +1125,12 @@ class MainWindow(QMainWindow):
                 listed.asks, listed.given = self.list_answers.waiting, self.list_answers.option
                 listed.answer.connect(self.list_answers.give)
                 self.list_answers.changed.connect(again)
+            self.table.wants = self.list_answers.wants
+            self.table.decided.connect(self.list_answers.decide)
+            self.table.look_asked.connect(self.look_from_row)
+            self.table.pressed.connect(self.row_card_away)
             self.list_answers.taken.connect(self.list_answered)
+            self.list_answers.settled.connect(self.list_permitted)
             self.list_answers.failed.connect(self.list_answer_failed)
             self.sessions_shown = QStackedWidget()  # the board, the table, or Live
             for listed in (self.board, self.table, self.last_hour):
@@ -1231,6 +1262,14 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.permitting = QAction(permitswitch.SWITCH, self)
+        self.permitting.setCheckable(True)
+        self.permitting.setChecked(not self.demo and asking.permits_on())
+        self.permitting.setEnabled(not self.demo)
+        self.permitting.setToolTip(permitswitch.DEMO if self.demo else permitswitch.TIP)
+        self.permitting.setStatusTip(self.permitting.toolTip())
+        self.permitting.triggered.connect(self.set_permitting)
+        settings.addAction(self.permitting)
         self.specials = QAction(SPECIALS, self)
         self.specials.setCheckable(True)
         self.specials.setChecked(flowing.specials_on())
@@ -1500,6 +1539,7 @@ class MainWindow(QMainWindow):
         shown = self.shown()
         self.rail.set(snap, self.project, self.show_hidden)
         self.teams.set(snap)  # first: it gives the teams their colours, which the list and Tokens wear too
+        self.tell_strangers()
         if self.workspace_mode == "canvas" and self.canvas.mode == "space":
             self._list_dirty = True
         else:
@@ -1646,6 +1686,7 @@ class MainWindow(QMainWindow):
         if name == self.view:
             return
         picked = self.picked_now()
+        self.row_card_away()
         self.view = name
         self.view_actions[name].setChecked(True)
         if hasattr(self, "canvas"):
@@ -2267,12 +2308,15 @@ class MainWindow(QMainWindow):
         """The pointer on Bit's bubble, or off it: what is said there stays meanwhile, and what waits its turn waits on."""
         bitpet.hold(self.said_timer, on)
 
-    def bubble_picked(self, session_id: str) -> None:
-        """A click on what Bit says of a session: that session, in Space its head, else its row or card. The words have been
-        heard."""
+    def bubble_heard(self) -> None:
+        """What Bit says has been taken in: it goes, and soon what waited comes."""
         self.pet.hush()
         if self.said_timer.isActive():
             self.said_timer.start(bitpet.HELD_MS)  # then what waited
+
+    def bubble_picked(self, session_id: str) -> None:
+        """A click on what Bit says of a session: that session, in Space its head, else its row or card."""
+        self.bubble_heard()
         if session_id == alerts.WRAPPED:  # it said that your week is ready
             self.peek_wrapped()
             return
@@ -3933,6 +3977,7 @@ class MainWindow(QMainWindow):
         prev = self.workspace_mode
         if prev == "classic" and mode == "canvas":
             self._classic_hidden = {name for name, d in self.docks.items() if d.isHidden()}
+        self.row_card_away()
         self.workspace_mode = mode
         if hasattr(self, "workspace_actions") and mode in self.workspace_actions:
             self.workspace_actions[mode].setChecked(True)
@@ -4406,6 +4451,27 @@ class MainWindow(QMainWindow):
         for one in self.wrapped_days.actions():
             one.setChecked(one.data() == day)
 
+    def set_permitting(self, on: bool) -> None:
+        """Settings ▸ Allow or refuse from here: off at once, on only after its risk was told (PermitSwitch)."""
+        if not on:
+            self.permitting_is(False)
+            return
+        self.permitting.setChecked(False)  # till you said so there
+        asked = permitswitch.PermitSwitch(self, self.accent)
+        asked.accepted.connect(self.permitting_on)
+        asked.open()
+
+    def permitting_on(self) -> None:
+        self.permitting_is(True)
+
+    def permitting_is(self, on: bool) -> None:
+        saved = asking.switch_permits(on)
+        self.permitting.setChecked(asking.permits_on())
+        self.permits_switched()
+        self.say(NOT_SAVED if not saved else
+                 "A Claude Code session that needs your OK can be answered in the List and in Space now." if on else
+                 "Permissions are answered in the session's own tab again.", 8 if not saved else 7)
+
     def set_specials(self, on: bool) -> None:
         """Settings ▸ Special message animations: read anew for each message (flowing.specials_on)."""
         if not flowing.set_specials(on):
@@ -4787,11 +4853,14 @@ class MainWindow(QMainWindow):
         """A click on a question's bubble: the question opens there with its options (spacebubble) when it can be
         answered from here; else to its tab, as Enter does on its dot, and why."""
         space = self.teams.space
-        asked = asking.waiting().get(session_id)
         n = next((n for n in space.space.alive() if n.session == session_id), None)
+        if n is not None and n.state == "needs" and self.look_permit(session_id):
+            return
+        asked = asking.waiting().get(session_id)
         spot = self.canvas_answer_spot(session_id) if asked is not None and n is not None else None
         if spot is not None:
             self.canvas.action_pill.hide()
+            self.permit_card.leave()
             who = f"{n.name} · {team}" if team else n.name
             self.answer_card.show_for(asked, team, session_id, who, space.colour_of(n), *spot, lively=space.lively())
             if self.canvas.preview_open:
@@ -4800,7 +4869,51 @@ class MainWindow(QMainWindow):
         self.canvas_node_action("focus", team, session_id)
         session = self.snap.sessions.get(session_id) if self.snap is not None else None
         if session is not None:
-            self.say(asking.why_not(session), 6)
+            self.say(asking.not_from_here(session) if n is not None and n.state == "needs" else asking.why_not(session), 6)
+
+    def look_permit(self, session_id: str, row: QRect | None = None) -> bool:
+        """What a session wants your OK for, whole, to allow or refuse it (permitcard): at its head in Space, or beside row,
+        on the screen, in another view. False: it cannot be answered here, or not any more."""
+        permit = asking.permits_waiting().get(session_id)
+        n = next((n for n in self.teams.space.space.alive() if n.session == session_id), None)
+        host = self.canvas if self.workspace_mode == "canvas" else self.table.window()  # a dock may be a window of its own
+        spot = self.canvas_answer_spot(session_id) if row is None else self.canvas_row_spot(row, host)
+        if permit is None or n is None or spot is None:
+            return False
+        self.canvas.action_pill.hide()
+        self.answer_card.leave()
+        if self.permit_card.parentWidget() is not host:
+            self.permit_card.leave()
+            self.permit_card.setParent(host)
+        self.permit_row = row
+        who = f"{n.name} · {n.team}" if n.team else n.name
+        self.permit_card.show_for(permit, n.team, session_id, who, self.teams.space.colour_of(n), *spot, lively=self.teams.space.lively())
+        return True
+
+    def canvas_row_spot(self, row: QRect, host: QWidget) -> tuple[QRect, QRect]:
+        return QRect(host.mapFromGlobal(row.topLeft()), row.size()), host.rect().adjusted(8, 8, -8, -8)
+
+    def look_from_row(self, session_id: str, button: QRect) -> None:
+        """Look in a row of the List: the card beside it, or why there is none."""
+        if not self.look_permit(session_id, button):
+            session = self.snap.sessions.get(session_id) if self.snap is not None else None
+            waits = session_id in asking.permits_waiting()
+            self.say("Answer in its tab." if waits or session is None else asking.not_from_here(session), 6)
+
+    def row_card_away(self, *_: object) -> None:
+        """The card opened from a row goes when you click elsewhere in the List, or leave it."""
+        if hasattr(self, "permit_card") and self.permit_row is not None:
+            self.permit_card.leave()
+
+    def canvas_card_opened(self, session_id: str) -> None:
+        self.teams.space.set_opened(session_id)
+        if self.pet.spoken is not None and any(who.session == session_id for who in self.pet.spoken.whos):
+            self.bubble_heard()  # it is on the card now, which it would lie over
+
+    def permit_settled(self, _team: str, session_id: str, allowed: bool, words: str) -> None:
+        self.table.answered(session_id, refused=not allowed)
+        self.table.show_rows()
+        self.teams.permitted_here(session_id, allowed, words)
 
     def canvas_answer_spot(self, session_id: str) -> tuple[QRect, QRect] | None:
         """Where a session's head is on the canvas, and the sky its question may take; None: not in sight."""
@@ -4816,12 +4929,13 @@ class MainWindow(QMainWindow):
 
     def canvas_answer_follow(self, _mode: str = "") -> None:
         """The open question stays by its head while the view moves, and closes with the space."""
-        if self.answer_card.isVisible():
-            spot = self.canvas_answer_spot(self.answer_card.session)
-            if spot is None:
-                self.answer_card.leave()
-            else:
-                self.answer_card.follow(*spot)
+        for card in (self.answer_card, self.permit_card):
+            if card.isVisible() and (card is self.answer_card or self.permit_row is None or _mode):
+                spot = self.canvas_answer_spot(card.session) if self.permit_row is None or card is self.answer_card else None
+                if spot is None:
+                    card.leave()
+                else:
+                    card.follow(*spot)
 
     def canvas_spot_beside(self, session_id: str, size: QSize) -> QRect | None:
         """A free place for Bit by a session's head in Space, on the screen (GraphSpace.spot_beside): off the canvas's
@@ -4838,7 +4952,7 @@ class MainWindow(QMainWindow):
 
     def canvas_answer_closed(self) -> None:
         self.teams.space.set_opened()
-        self.teams.space.setFocus()
+        (self.teams.space if self.in_canvas_space() else self.shown_now()).setFocus()
 
     def canvas_answered(self, _team: str, session_id: str, words: str) -> None:
         self.teams.answered_here(session_id, words)
@@ -4846,6 +4960,25 @@ class MainWindow(QMainWindow):
     def list_answered(self, session_id: str, words: str) -> None:
         self.shown_now().answered(session_id)
         self.teams.answered_here(session_id, words)
+
+    def list_permitted(self, session_id: str, allowed: bool) -> None:
+        self.table.answered(session_id, refused=not allowed)
+        self.teams.permitted_here(session_id, allowed, "")
+
+    def tell_strangers(self) -> None:
+        """A permission answered through here, but not by this window: some program wrote the answer. Said once, loud."""
+        for one in asking.strangers() if asking.permits_on() else ():
+            if one.token not in self.strangers_told:
+                self.strangers_told.add(one.token)
+                name = self.teams.space.name_of(one.session_id) or "A session"
+                self.say(f"{name}: a permission was {'allowed' if one.allowed else 'refused'} by another program, not by you.", 30, look.RED)
+
+    def permits_switched(self) -> None:
+        """Settings has switched answering permissions from here on or off: seen at once."""
+        self.permit_card.leave()
+        self.table.show_rows()
+        if self.snap is not None:
+            self.teams.set(self.snap)
 
     def list_answer_failed(self, session_id: str, why: str) -> None:
         name = self.teams.space.name_of(session_id)

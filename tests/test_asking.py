@@ -34,6 +34,8 @@ class Tab:
     def __init__(self, home: Path) -> None:
         self.file = home / "sessions" / "4242.json"
         self.file.parent.mkdir(parents=True)
+        self.project = home.with_name("project")
+        self.project.mkdir()
         self.transcript = home / "projects" / f"{SID}.jsonl"
         self.transcript.parent.mkdir()
         self.transcript.write_text(json.dumps({"type": "mode"}) + "\n", encoding="utf-8")
@@ -50,10 +52,10 @@ class Tab:
         [entry] = json.loads(asking.settings_file().read_text(encoding="utf-8"))["hooks"]["PermissionRequest"]
         [hook] = entry["hooks"]
         run = subprocess.Popen([hook["command"], *hook["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                               stderr=subprocess.PIPE, env=self.env, cwd=self.file.parent)
+                               stderr=subprocess.PIPE, env=self.env, cwd=self.project)
         self.ran.append(run)
         event = {"session_id": SID, "hook_event_name": "PermissionRequest", "tool_name": tool, "tool_input": given,
-                 "transcript_path": str(self.transcript), "permission_mode": "default", "cwd": str(self.file.parent), **more}
+                 "transcript_path": str(self.transcript), "permission_mode": "default", "cwd": str(self.project), **more}
         run.stdin.write(json.dumps(event, ensure_ascii=False).encode())
         run.stdin.close()
         run.stdin = None
@@ -276,7 +278,7 @@ def test_a_permission_is_allowed_once(tab):
     tab.says("waiting")
     run = tab.asks(LS, "Bash", permission_suggestions=[{"type": "setMode", "mode": "acceptEdits"}])
     permit = offered(asking.permits_waiting)
-    assert (permit.tool, permit.input, permit.cwd) == ("Bash", LS, str(tab.file.parent))
+    assert (permit.tool, permit.input, permit.cwd) == ("Bash", LS, str(tab.project))
     assert asking.waiting() == {} and asking.state(permit) == "waiting"  # what reads questions does not meet it
     assert asking.allow(permit) == ""
     assert asking.allow(permit) == asking.refuse(permit) == asking.GONE  # the first counts
@@ -350,7 +352,7 @@ def test_what_is_left_to_the_tab_leaves_at_once(tab, more):
     asking.switch_permits(True)
     tab.says("waiting")
     event = {"session_id": SID, "tool_name": "Bash", "tool_input": LS, "permission_mode": "default",
-             "cwd": str(tab.file.parent), "transcript_path": str(tab.transcript)}
+             "cwd": str(tab.project), "transcript_path": str(tab.transcript)}
     began = time.time()
     assert asking.hold(config_dir() / asking.FOLDER, event | more) is None
     assert time.time() - began < 1 and asking.permits_waiting() == {}

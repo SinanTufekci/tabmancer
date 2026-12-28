@@ -398,10 +398,11 @@ class Node:
 
 @dataclass
 class Bubble:
-    """A question where it is drawn: its words, its box and what its tail points at, in screen pixels."""
+    """A question, or what your OK can be given for here, where it is drawn: its words, its box and what its tail points at,
+    in screen pixels."""
 
     key: str
-    words: str  # after the '?'; '' when there is room for that alone
+    words: str  # after the '?' or '!'; '' when there is room for that alone
     box: QRectF
     tip: QPointF
     way: tuple[int, int] = (0, 0)  # which way from the dot (BUBBLE_WAYS) and how far off: kept while it is clear
@@ -659,6 +660,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.zoom_told = 0  # the percent last told (zoom_changed)
         self.many: list[str] = []  # the sessions picked together
         self.bubbles: dict[str, Bubble] = {}  # the questions put to you, where they were drawn last
+        self.permits: dict[str, str] = {}  # by session: what your OK can be given for from here (set_permits)
         self.opened = ""  # the session whose question is open over the space
         self.said_at: list[QRectF] = []  # the words under the heads, where they were drawn last
         self.said_cam = Camera(0.0, 0.0, 1.0)  # and the view it was
@@ -2680,6 +2682,24 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     # --- the questions put to you ------------------------------------------------------------------------
 
+    def set_permits(self, permits: Mapping[str, str]) -> None:
+        """What the sessions want your OK for that can be given from here, by session: a bubble at their heads, as a
+        question's, in the red of what needs you. None while the switch is off."""
+        if dict(permits) == self.permits:
+            return
+        for n in self.space.alive():
+            if n.session in permits and permits[n.session] != self.permits.get(n.session):
+                n.asked = self.now() if self.lively() else -math.inf
+        self.permits = dict(permits)
+        self.redraw()
+
+    def wants_ok(self, n: Node) -> bool:
+        return n.state == "needs" and n.session in self.permits
+
+    def words_of(self, n: Node) -> str:
+        """What stands in its bubble."""
+        return self.permits[n.session] if self.wants_ok(n) else question(n.asks)
+
     def place_bubbles(self, words_at: list[QRectF]) -> None:
         """Each question's bubble where it covers no dot, no word and no other bubble: the whole question at one of
         BUBBLE_WAYS, else farther off, else its '?' alone, small and round (so too when the view is far out, or its words cannot be read). One already clear
@@ -2687,7 +2707,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         before, self.bubbles, self.said_at = self.bubbles, {}, words_at
         self.said_cam = Camera(self.cam.x, self.cam.y, self.cam.s)
         self.let_go(self.now())
-        asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or n.key in self.answered)),
+        asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or self.wants_ok(n) or n.key in self.answered)),
                         key=lambda n: n.key)
         if not asking:
             return
@@ -2715,7 +2735,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         metrics = QFontMetricsF(ui_px(11))
         for n in asking:
             spot, reach = self.to_screen(n.x, n.y), (n.radius + 5.0) * s
-            said = clip(" ".join(question(n.asks).split()), BUBBLE_MOST) if s >= LABEL_FROM else ""
+            said = clip(" ".join(self.words_of(n).split()), BUBBLE_MOST) if s >= LABEL_FROM else ""
             was, best, least = before.get(n.key), None, math.inf
             if (told := self.answered.get(n.key)) is not None:  # as it was till your tick is in; then your answer
                 said = was.words if now < told.lands and was is not None else clip(
@@ -2809,22 +2829,24 @@ class GraphSpace(Flights, Arranged, QWidget):
                 p.translate(at + (home - at) * folded)
                 p.scale(size, size)
                 p.translate(-at)
-            shape = speech(box, tip)
-            p.setPen(QPen(QColor(look.GROUND), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            shape, wants = speech(box, tip), self.wants_ok(n) and said is None
+            p.setPen(QPen(QColor(look.GROUND), 3.0 if not wants else 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
             p.setBrush(QColor(ASK))
             p.drawPath(shape)
-            p.fillPath(shape, QColor(ASK))
+            if wants:  # dark, in its red: not to be taken for a question
+                p.strokePath(shape, QPen(QColor(look.RED), 2.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.fillPath(shape, QColor(look.RAISED if wants else ASK))
             sign = QRectF(box.left(), box.top(), 20.0 if bubble.words else box.width(), box.height())
             if said is not None and told:
                 if (since := now - said.lands - said.signed) > 0.0 or not lively:
                     self.draw_tick(p, sign.center(), clamp(since / 0.3) if lively else 1.0)
             elif said is None or now < said.knocked:
                 p.setFont(ui_px(13, True))
-                p.setPen(QColor(ASK_SIGN))
-                p.drawText(sign, Qt.AlignmentFlag.AlignCenter, "?")
+                p.setPen(QColor(look.RED if wants else ASK_SIGN))
+                p.drawText(sign, Qt.AlignmentFlag.AlignCenter, "!" if wants else "?")
             if bubble.words:
                 p.setFont(ui_px(11))
-                p.setPen(QColor(ASK_INK))
+                p.setPen(QColor(look.TEXT if wants else ASK_INK))
                 p.drawText(box.adjusted(22.0 if told else 19.0, 0.0, 0.0, 0.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                            bubble.words)
             p.restore()
@@ -3238,7 +3260,9 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.redraw()
         self.setCursor(Qt.CursorShape.PointingHandCursor if (key and key != YOU) or team or tied
                        else Qt.CursorShape.ArrowCursor)
-        tip = look.tip(f"{question(asker.asks) or 'It asks you something'}\nClick to answer") if asker else LINK_TIP if tied else ""
+        tip = (LINK_TIP if tied else "") if asker is None else look.tip(
+            f"It wants your OK for:\n{clip(self.words_of(asker), 300)}\nClick to read it, and to allow or refuse it" if self.wants_ok(asker)
+            else f"{question(asker.asks) or 'It asks you something'}\nClick to answer")
         if self.toolTip() != tip:
             self.setToolTip(tip)
 
@@ -4025,6 +4049,7 @@ class TeamsSpace(QWidget):
         self.include_recent = False
         self.messages = Messages()
         self.answers = Answers()
+        self.permits: Callable[[], Mapping[str, str]] = dict  # what your OK can be given for from here, by session
         self.talks = Talks()
         self.snap: DashSnapshot | None = None
         self.fed: DashSnapshot | None = None  # the snapshot the cards were set with last (fed while shown)
@@ -4072,6 +4097,7 @@ class TeamsSpace(QWidget):
         members, links = members_of(snap, include_recent=self.include_recent)
         teams = {name: teamtints.CHOSEN.of(name, state.team.created) for name, state in snap.team_states.items()}
         self.space.pick_tints({name: tint for name, tint in teams.items() if tint})
+        self.space.set_permits(self.permits())
         self.space.set_members(self.answers.shown(members), self.talks.wires(snap, members, links), len(snap.view.teams),
                                rosters_of(snap))
         unread = waiting_letters(snap, members)
@@ -4119,6 +4145,15 @@ class TeamsSpace(QWidget):
         key = n.key
         self.set(self.snap)
         self.space.answer(key, "answer", words)
+
+    def permitted_here(self, session: str, allowed: bool, words: str = "") -> None:
+        """You allowed or refused what a session wanted, in this window (permitcard): its tick or cross goes to it."""
+        n = next((n for n in self.space.space.alive() if n.session == session), None)
+        if n is None or self.snap is None:
+            return
+        self.answers.mine_permit(session, n.since, stops=not allowed and not words)
+        self.set(self.snap)
+        self.space.answer(n.key, "given" if allowed else "refused", words)
 
     def feed_cards(self) -> None:
         if self.snap is not None and self.fed is not self.snap:

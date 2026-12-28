@@ -4,6 +4,7 @@ look, not of a question turned down or a session closed. Skipped without the des
 import importlib
 import json
 import os
+from dataclasses import replace
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -187,3 +188,17 @@ def test_only_the_end_of_a_long_file_is_read(world, monkeypatch):
     world.path.unlink()  # gone: nothing told, nothing broken
     world.look("asks", NOW + 50, "Size")
     assert world.look("working", NOW + 52) == []
+
+
+def test_a_permission_given_here_is_not_told_again_and_the_next_one_is_seen_at_once():
+    at, later = datetime(2026, 1, 1, 9), datetime(2026, 1, 1, 10)
+    m = G.Member("shop", "api", state="needs", session="s", since=at)
+    answers = A.Answers()
+    answers.mine_permit("s", at, stops=False, now=100.0)
+    assert [one.state for one in answers.shown([m], 101.0)] == ["working"]
+    assert [one.state for one in answers.shown([replace(m, since=later)], 101.0)] == ["needs"]
+    assert [one.state for one in answers.shown([m], 106.0)] == ["needs"]  # it did not take it
+    answers.mine_permit("s", at, stops=True, now=100.0)
+    assert [one.state for one in answers.shown([m], 101.0)] == ["idle"]
+    answers.new(None, [replace(m, since=later)], 102.0)
+    assert not answers.waits["s"].told  # what comes of the next one is told

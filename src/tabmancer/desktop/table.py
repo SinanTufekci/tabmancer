@@ -42,7 +42,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyledItemDelegat
 
 from .. import picks, rowwords
 from .. import viewmodel as VM
-from ..asking import Asking
+from ..asking import Asking, Permit
 from ..launch import Mode
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
@@ -56,6 +56,8 @@ SCROLL = 27  # pixels a step of the wheel's three
 FRAME_MS = 25  # between two pictures while something is on its way (listmotion); else the window's own beat
 DEAF = 0.4  # seconds a question's buttons take no click after they came to stand where they are
 COMES = 0.3  # and a second line that says something new
+TIPS = {listdraw.ALLOW: "This one time, as it stands here", listdraw.REFUSE: "No: its turn stops, as with No in its tab",
+        listdraw.LOOK: "All of it, to allow or refuse it there"}
 
 
 def in_hidden(hidden: set[str], session: Session) -> bool:
@@ -96,6 +98,11 @@ class Heights(QStyledItemDelegate):
         return QSize(1, self.table.drawn[index.row()].height if index.row() < len(self.table.drawn) else 1)
 
 
+def wanted(row: listrows.Row) -> Permit | None:
+    """What stands in it that your OK can be given for from here."""
+    return row.second.wants if row.second is not None else None
+
+
 def project_tint(session: Session | None) -> str:
     """A lone session's colour: its project's, as in Space."""
     if session is None or not session.project:
@@ -114,6 +121,8 @@ class Table(FaceMotion, QTreeView):
     ticking = Signal(str)
     menu = Signal(QPoint)
     answer = Signal(object, int)  # a question's button clicked: its Asking, which option
+    decided = Signal(object, bool)  # Allow once or Refuse clicked: its Permit, whether it is allowed
+    look_asked = Signal(str, QRect)  # Look clicked, where not all of what a session wants stands in its row: its id, the button on the screen
 
     def __init__(self, accent: str, clock: Callable[[], float] = time.monotonic) -> None:
         super().__init__()
@@ -130,10 +139,13 @@ class Table(FaceMotion, QTreeView):
         self.asks: Callable[[], Mapping[str, Asking]] = dict  # the questions that can be answered here (listanswers)...
         self.given: Callable[[str], int] = lambda _session: -1  # ...and which option one was given, on its way
         self.asked: dict[str, Asking] = {}  # as the rows were last made
+        self.wants: Callable[[], Mapping[str, Permit]] = dict  # what your OK can be given for here
         self.over: tuple[str, int] | None = None  # the button under the pointer: whose, which
         self.down: tuple[str, int] | None = None  # the one pressed...
-        self.down_for: Asking | None = None  # ...and its question then
+        self.down_for: Asking | Permit | None = None  # ...what it was about then...
+        self.down_says = ""  # ...and what stood on it
         self.settled = 0.0  # when the buttons last came to stand where they are: a click before it was not for them
+        self.stood = 0.0  # the same for what your OK is wanted for, which a scroll or another width moves too
         self.ticks: list[listmotion.Tick] = []  # your answers on their way to their faces
         self.listing: rowwords.Listing | None = None
         self.keys: list[str] = []
@@ -270,7 +282,9 @@ class Table(FaceMotion, QTreeView):
             self.settled = self.clock() + DEAF
         self.asked = asked
         with picks.read_once():  # not once a row
-            before, self.drawn = self.drawn, listrows.rows(listing, words, asked)
+            before, self.drawn = self.drawn, listrows.rows(listing, words, asked, wants=self.wants())
+        if {wants.token for wants in map(wanted, self.drawn) if wants} - {wants.token for wants in map(wanted, before) if wants}:
+            self.moved()
         keys = [key for key, _ in listed]
         same, high = keys == self.keys, [row.height for row in self.drawn]
         moved = not same or high != [row.height for row in before]
@@ -321,6 +335,10 @@ class Table(FaceMotion, QTreeView):
             self.redraw({picked or "", self.pick or ""})
             self.picked.emit(drawer_key(self.pick or ""))
 
+    def moved(self) -> None:
+        """What your OK is wanted for has come, or stands elsewhere: for a moment no click is meant for it."""
+        self.stood = self.clock() + DEAF
+
     def tell(self, at: int, row: listrows.Row) -> None:
         """A row's words into the model: what a screen reader is told, whole, whatever is cut in its drawing."""
         for name, column in COLUMN.items():
@@ -332,7 +350,8 @@ class Table(FaceMotion, QTreeView):
             words = row.status if name == "status" and row.status else "".join(part for part, _style in parts)
             if name == "title" and row.second is not None:
                 said = row.second
-                words = ". ".join(filter(None, (words, " ".join(filter(None, (said.who, said.words, said.what))),
+                parts = (said.who, said.what, said.words) if said.wants is not None else (said.who, said.words, said.what)
+                words = ". ".join(filter(None, (words, " ".join(filter(None, parts)),
                                                 " or ".join(said.options))))
             if item.data(Qt.ItemDataRole.AccessibleTextRole) != words:
                 item.setData(words, Qt.ItemDataRole.AccessibleTextRole)
@@ -499,6 +518,7 @@ class Table(FaceMotion, QTreeView):
         if places == self.places and not force:
             return
         self.places = places
+        self.moved()
         shown = bool(places["model"].width)
         header = self.header()
         header.setSectionHidden(COLUMN["model"], not shown)
@@ -617,17 +637,26 @@ class Table(FaceMotion, QTreeView):
     # --- answers ----------------------------------------------------------------------------------
 
     def button_at(self, spot: QPoint) -> tuple[str, int] | None:
-        """The answer's button there: whose question, which option."""
+        """The button there: whose question or wish, which of its buttons."""
         index = self.indexAt(spot)
         if self.glide is not None or not index.isValid() or index.row() >= len(self.drawn):
             return None
         row = self.drawn[index.row()]
-        if row.second is None or row.second.session not in self.asked:
+        if row.second is None or (row.second.wants is None and row.second.session not in self.asked):
             return None
         for n, (_words, box) in enumerate(listdraw.answers(row, self.box(index.row()), self.places)):
             if box.contains(QPointF(spot)):
                 return row.second.session, n
         return None
+
+    def about(self, spot: QPoint) -> tuple[Asking | Permit | None, str, QRectF]:
+        """What the button there is about, what stands on it, and its place."""
+        there, at = self.button_at(spot), self.indexAt(spot).row()
+        if there is None:
+            return None, "", QRectF()
+        row = self.drawn[at]
+        words, box = listdraw.answers(row, self.box(at), self.places)[there[1]]
+        return row.second.wants or self.asked[there[0]], words, box
 
     def redraw_question(self, session: str) -> None:
         self.redraw({row.key for row in self.drawn if row.second is not None and row.second.session == session})
@@ -646,8 +675,9 @@ class Table(FaceMotion, QTreeView):
         spot = event.position().toPoint()
         if event.button() != Qt.MouseButton.LeftButton or (there := self.button_at(spot)) is None:
             return False
-        if self.given(there[0]) < 0 and self.clock() >= self.settled:
-            self.down, self.down_for = there, self.asked[there[0]]
+        about, says, _box = self.about(spot)
+        if self.given(there[0]) < 0 and self.clock() >= max(self.settled, self.stood if isinstance(about, Permit) else 0.0):
+            self.down, self.down_for, self.down_says = there, about, says
             self.point_button(spot)
             self.redraw_question(there[0])
         event.accept()
@@ -660,27 +690,35 @@ class Table(FaceMotion, QTreeView):
         (session, option), self.down = self.down, None
         asked, self.down_for = self.down_for, None
         self.redraw_question(session)
-        if self.button_at(event.position().toPoint()) == (session, option) and asked is not None \
-                and (now := self.asked.get(session)) is not None and now.token == asked.token:  # not another one by now
-            self.answer.emit(asked, option)
+        spot = event.position().toPoint()
+        now, says, box = self.about(spot)
+        if self.button_at(spot) == (session, option) and asked is not None and now is not None and now.token == asked.token \
+                and says == self.down_says:  # not another one by now
+            if isinstance(asked, Asking):
+                self.answer.emit(asked, option)
+            elif says == listdraw.LOOK:
+                port = self.viewport()
+                self.look_asked.emit(session, QRect(port.mapToGlobal(box.topLeft().toPoint()), box.size().toSize()))
+            else:
+                self.decided.emit(asked, says == listdraw.ALLOW)
         event.accept()
 
     def mouseDoubleClickEvent(self, event) -> None:
         if not self.press_button(event):
             super().mouseDoubleClickEvent(event)
 
-    def answered(self, session: str) -> None:
-        """A session has your answer: the tick goes from its button to its face."""
+    def answered(self, session: str, refused: bool = False) -> None:
+        """A session has your answer: the tick goes from its button to its face. refused: what it wanted, a cross over it."""
         if self.motion == "off" or not self.isVisible() or session not in self.spots:
             return
-        face, option = self.spots[session][0], self.given(session)
+        face, option = self.spots[session][0], max(0, self.given(session))  # none: from Look, on its card
         for at in self.in_sight():
             row = self.drawn[at]
             if row.second is None or row.second.session != session:
                 continue
             boxes = listdraw.answers(row, self.box(at), self.places)
             if 0 <= option < len(boxes):
-                self.ticks.append(listmotion.Tick(self.clock(), session, boxes[option][1].center() - face.at))
+                self.ticks.append(listmotion.Tick(self.clock(), session, boxes[option][1].center() - face.at, refused))
                 self.runs.start()
 
     # --- the pointer ------------------------------------------------------------------------------
@@ -709,7 +747,12 @@ class Table(FaceMotion, QTreeView):
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         super().scrollContentsBy(dx, dy)
+        self.moved()
         self.point_again()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.moved()
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
@@ -721,7 +764,8 @@ class Table(FaceMotion, QTreeView):
             index = self.indexAt(event.pos())
             words, place = "", QRect()
             if (button := self.button_at(event.pos())) is not None:
-                words = self.asked[button[0]].questions[0].options[button[1]].description
+                about, says, _box = self.about(event.pos())
+                words = TIPS[says] if isinstance(about, Permit) else about.questions[0].options[button[1]].description
             elif index.isValid() and index.row() < len(self.drawn):
                 words, place = listdraw.hint(self.drawn[index.row()], self.box(index.row()), self.see(), QPointF(event.pos()))
             if words:
