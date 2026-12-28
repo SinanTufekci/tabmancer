@@ -115,6 +115,24 @@ def test_the_folder_of_a_session_is_kept_letter_by_letter(cwd):
     assert note.cwd == cwd and by_id(note).cwd == cwd
 
 
+@pytest.mark.parametrize("before", [0, inbox.AN_HOUR, inbox.AN_HOUR + 2])
+def test_a_line_that_could_not_be_kept_is_kept_the_next_time(monkeypatch, before):
+    """The disk is full for a moment: the same line, read again later, is no known one."""
+    now = time.time()
+    for k in range(before):
+        left(f"Note {k}", at=now + k)
+
+    def full(*args, **named):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(inbox.config, "write_json", full)
+        with pytest.raises(OSError):
+            left("I need the key", key="line-1", at=now + 50)
+    left("I need the key", key="line-1", at=now + 50)
+    assert "I need the key" in [note.words for note in inbox.notes()]
+
+
 # --- too many ---------------------------------------------------------------------------------------------------
 
 def test_a_new_name_is_no_new_hour():
