@@ -908,15 +908,14 @@ class MainWindow(QMainWindow):
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
-        self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, lambda: self.front.types(), demo=self.demo)
+        self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, self.types_now, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
         self.inbox.said.connect(self.say_note)
-        self.canvas.inbox_hud.notes.freed.connect(
-            lambda: (self.shown_now() if self.canvas.mode == "list" else self.teams.space).setFocus())
+        self.canvas.inbox_hud.notes.freed.connect(self.keys_back)
         self.inbox.sent.connect(self.teams.space.shoot_to_session)
-        self.inbox.tab_wanted.connect(lambda session: self.opener.go_to(session))
-        self.inbox.open_wanted.connect(lambda session: self.open_all([session], self.snap))
+        self.inbox.tab_wanted.connect(self.note_to_tab)
+        self.inbox.open_wanted.connect(self.note_to_open)
         self.canvas.preview_closed.connect(self.talk_closed)
         self.teams.space.set_guests(self.bit_over_space)
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
@@ -3638,6 +3637,19 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         self.peek_now()
         self.tell_sign()
+
+    def types_now(self) -> bool:
+        return self.front.types()
+
+    def note_to_tab(self, session: Session) -> None:
+        self.opener.go_to(session)
+
+    def note_to_open(self, session: Session) -> None:
+        self.open_all([session], self.snap)
+
+    def keys_back(self) -> None:
+        """The line they were in has gone: to what is in sight."""
+        (self.shown_now() if self.canvas.mode == "list" else self.teams.space).setFocus()
 
     def tell_sign(self) -> None:
         """How many need you, whatever the list shows, in the inbox too: on the taskbar's button and in the tray."""

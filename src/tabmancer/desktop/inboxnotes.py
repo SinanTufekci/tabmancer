@@ -62,6 +62,11 @@ def unread(notes: Iterable[Note]) -> int:
     return sum(not note.read for note in there(notes))
 
 
+def open_ones(notes: Iterable[Note]) -> int:
+    """How many still want you: what needs something till it is put away, what only tells till it is read."""
+    return sum(note.kind == NEEDS or not note.read for note in there(notes))
+
+
 def calling(notes: Iterable[Note]) -> set[str]:
     """The sessions that need something of you in a note you have not read: for the counts, which are of sessions, so
     one that is up next already is not counted twice."""

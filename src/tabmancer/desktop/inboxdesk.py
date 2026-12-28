@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 CLOSED = "This session is closed. Open it to answer."
 GONE = "Its transcript is gone: nobody is there to answer any more."
+NOBODY = "Nobody in its team does that part now."
 ASKS = "It asks you something in its tab first. Answer that there, then this."
 ELSEWHERE = "It cannot be written to from here: answer in its tab."
 OTHER_WINDOW = "This note is dealt with already, in another window."
@@ -48,12 +49,14 @@ class Whose:
 
 
 def whose(note: inbox.Note, snap: DashSnapshot) -> Whose:
-    state = snap.team_states.get(note.team) if note.team else None
-    if state is not None and any(member.name == note.who for member in state.team.members):
-        made, now = teams._made(state.team.created), state.sessions.get(note.who)
-        if made is None or made.timestamp() <= note.at or now is not None and now.session_id == note.session_id:
-            return Whose(now if now is not None else snap.sessions.get(note.session_id), note.team, note.who)
-    return Whose(snap.sessions.get(note.session_id))  # of an older team of the same name, too
+    session, state = inbox.now_at(note, snap.sessions, snap.team_states), snap.team_states.get(note.team) if note.team else None
+    if state is not None:
+        for name, playing in state.sessions.items():
+            if session is not None and playing is not None and playing.session_id == session.session_id:
+                return Whose(session, note.team, name)
+        if session is None and teams.its_own(state.team, note.at):
+            return Whose(None, note.team, note.who)
+    return Whose(session)
 
 
 def asks_now(session: Session) -> bool:
@@ -123,7 +126,7 @@ class InboxDesk(QObject):
         """Why it cannot be answered from here; "" when it can."""
         session = who.session
         if session is None:
-            return GONE
+            return NOBODY if who.member else GONE
         if session.exit is not Exit.RUNNING:
             return CLOSED
         if self.on_bus(who):

@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 from .. import clis
 from . import bars, bitpet, faces, look, signs
 from .barstrip import Strip
-from .inboxnotes import Notes, Slip, unread
+from .inboxnotes import Notes, Slip, open_ones
 from .paint import ASK
 from .panelparts import Act, Face, Painted, draw_face, write
 from .panelslide import Slide
@@ -827,10 +827,10 @@ class InboxHud(GlassCard):
         self.tell()
 
     def tell(self) -> None:
-        """Its first line: how many you have not read, and what there is room for beside that."""
+        """Its first line: how many still want you, and what there is room for beside that."""
         notes = [slip.note for slip in self.slips or []]
         away, waiting, folded = sum(note.away for note in notes), self.notes.order.waiting, self.folded
-        self.badge.setText(str(unread(notes)))
+        self.badge.setText(str(open_ones(notes)))
         stand = [slip for slip in self.slips or [] if not slip.note.away]
         newest = next((slip for slip in stand if not slip.note.read), stand[0] if stand else None)
         self.gist.say("" if not folded or self.button else "Nothing left for you." if newest is None
@@ -844,7 +844,7 @@ class InboxHud(GlassCard):
             button.setVisible(shown)
         self.fold_btn.setText("«" if folded else "»")
         self.fold_btn.setToolTip("Open the inbox" if folded else "Fold the inbox")
-        self.setAccessibleName(f"Inbox, {self.badge.text()} not read")
+        self.setAccessibleName(f"Inbox, {self.badge.text()} open")
         self.head.setFixedHeight(LINE_TALL if folded else 36)
         self.head.setCursor(Qt.CursorShape.PointingHandCursor if folded else Qt.CursorShape.ArrowCursor)
         if folded:
