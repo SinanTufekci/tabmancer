@@ -29,6 +29,9 @@ from tabmancer import asks
     ("Bu renk uygun mu, yoksa mavi mi kalsın?", "Bu renk uygun mu, yoksa mavi mi kalsın?"),
     ("Yedeği aldınız mı? Almadıysanız bekleyelim.", "Yedeği aldınız mı?"),
     ("Lütfen anahtarı gönder.", "Lütfen anahtarı gönder."),
+    ("Şunu söyler misin: yenisi daha iyi mi? Evet dersen alırız.", "Şunu söyler misin: yenisi daha iyi mi?"),
+    ("Beş sorunun cevabını bekliyorum.", "Beş sorunun cevabını bekliyorum."),
+    ("Geçen sefer sormuştum: kabloyu taktın mı?", "Geçen sefer sormuştum: kabloyu taktın mı?"),
 ])
 def test_what_waits_for_you(reply, words):
     assert asks.wanted(reply) == words

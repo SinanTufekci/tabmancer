@@ -647,9 +647,11 @@ class DashboardStore(Polled):
         members = {s.session_id: (state.team, name) for state in self.team_states.values()
                    for name, s in state.sessions.items() if s is not None}
 
-        def whose(session: Session) -> tuple[str, str, bool]:
+        def whose(session: Session) -> tuple[str, str, bool] | None:
+            if session.entrypoint not in ("", "cli"):  # `claude -p`, or a program's
+                return None
             if session.session_id not in members:
-                return session.title, "", session.entrypoint in ("", "cli") and session.status is not Status.BACKGROUND
+                return session.title, "", session.status is not Status.BACKGROUND
             team, name = members[session.session_id]
             return name, team.name, team.lead is None or team.lead.name == name
 

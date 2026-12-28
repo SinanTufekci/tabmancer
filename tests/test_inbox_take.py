@@ -223,6 +223,7 @@ def test_whose_turns_end_for_you(monkeypatch):
     told = {}
     monkeypatch.setattr(inbox, "take", lambda sessions, whose: told.update({s.session_id: whose(s) for s in sessions}))
     dash.take_notes()
+    assert told.pop("sdk") is None
     assert {sid for sid, (_, _, for_you) in told.items() if for_you} == {"lone", "lead", "peer"}
     assert told["api"][:2] == ("api", "shop") and told["lone"][1] == ""
 

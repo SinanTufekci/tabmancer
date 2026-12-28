@@ -229,7 +229,8 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
     return note
 
 
-Whose = Callable[["Session"], tuple[str, str, bool]]  # (its name, its team or "", whether what its turn ends with is for you)
+# (its name, its team or "", whether what its turn ends with is for you); None: no notes of it, no tab shows it
+Whose = Callable[["Session"], "tuple[str, str, bool] | None"]
 TOLD = "inbox-told.md"  # asks.TOLD, for --append-system-prompt-file
 SINCE = "since"  # a file of the folder: when the first tabmancer with an inbox ran here
 _done: set[tuple[str, str]] = set()  # (folder, key): made into a note by this process, or known to be none
@@ -253,13 +254,16 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
             _mark([note], "read", "away")
     since = max(_since(), time.time() - KEEP) if fresh else 0.0
     for session in fresh:
-        who, team, ends_for_you = whose(session)
+        if (named := whose(session)) is None:
+            continue
+        who, team, ends_for_you = named
         for key, at, kind, words, left in session.for_you:
             if (here, key) in _done:
                 continue
             if at >= since and (left or ends_for_you and session.exit.value == "running"):
                 before = [] if left else [note for note in asked if note.session_id == session.session_id]
-                if not any(note.words == clip(plain(words)) for note in before):
+                written = session.prompt_at.timestamp() if session.prompt_at else 0.0  # the same words after it: asked anew
+                if not any(note.words == clip(plain(words)) and note.at >= written for note in before):
                     leave(words, kind, session_id=session.session_id, who=who, team=team, cli=session.cli, cwd=session.cwd,
                           left=left, key=key, at=at)
                     _mark([note for note in before if not note.away], "read", "away")
@@ -297,13 +301,15 @@ def may_tell(session_id: str) -> bool:
 def _since() -> float:
     path = folder() / SINCE
     try:
-        return float(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        now = time.time()
-        folder().mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not path.exists():
-            path.write_text(str(now), encoding="utf-8")
-        return now
+        said = float(path.read_text(encoding="utf-8"))
+        if _is_time(said):
+            return said
+    except (FileNotFoundError, ValueError):  # the first time, or cut short: begun again
+        pass
+    folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    now = time.time()
+    config.write_text(f"{FOLDER}/{SINCE}", str(now))
+    return now
 
 
 def _taken(called: str) -> None:
