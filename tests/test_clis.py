@@ -130,7 +130,7 @@ def test_a_finished_codex_session(codex_home):
     assert session.title == "add rate limiting" and session.entrypoint == "cli"
     assert session.status is Status.DONE and session.exit is Exit.UNKNOWN
     assert session.last_reply == "Done: 60 requests a minute per key."
-    assert session.git_branch == "main" and session.files == [str(__import__("pathlib").Path("src/limit.py"))]
+    assert session.git_branch == "main" and session.files == ["src\\limit.py"]  # as its folder is written, on any system
 
 
 @pytest.mark.parametrize(("tail", "status"), [
