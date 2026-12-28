@@ -98,6 +98,8 @@ jobs:
             tests: "tests/test_desktop_*.py tests/test_store.py tests/test_store_tui.py tests/test_terminal_golden.py"
           - os: ubuntu-latest
             tests: ""
+          - os: macos-latest
+            tests: "tests/test_desktop_*.py"
     runs-on: ${{ matrix.os }}
     env:
       QT_QPA_PLATFORM: offscreen
