@@ -227,17 +227,15 @@ def same_matter(one: str, other: str) -> bool:
 _COMMON = {word[:4] for word in re.findall(r"\w+", (
     "that this with from have what which when would should could your before until then they them there these need needs want "
     "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
-_SMALL = set(re.findall(r"\w+", (  # words that say nothing of what a note is about; a number, a name, a not, a when or a where does
-    "a an the s is are was be of for to in on at by and or it its i me my we us our you your do does did can could may shall should would will "
-    "what which that this these there please need needs know have has get got one if so then also still yet now "
-    "bir ve de da ki mi mu ile icin ne nedir hangi hangisi hangisidir bu su o ya veya hem en cok daha hala henuz lazim gerek gerekli "
-    "gerekiyor lutfen bana ben biz siz sen sizin senin bizim misin misiniz musun musunuz var olarak")))
+_SMALL = set(re.findall(r"\w+", (  # the few words that change no sense: any other that differs makes it another need
+    "a an the s is are of what which do does have has please bir ve da de ne nedir hangi hangisi lazim gerek gerekli gerekiyor lutfen")))
+_ENDINGS = set("s es i u a e yi yu ya ye ni nu na ne si su da de ta te".split())
 
 
 def _same_word(one: str, other: str) -> bool:
-    """The same word, or it with an ending of a letter or two (yanit, yaniti; service, services)."""
+    """The same word whole, or a longer one with a plain ending (yanit, yaniti; service, services)."""
     short, long = sorted((one, other), key=len)
-    return short == long or len(short) > 3 and len(long) - len(short) < 3 and long.startswith(short)
+    return short == long or len(short) > 4 and long.startswith(short) and long[len(short):] in _ENDINGS
 
 
 def said_again(old: str, new: str) -> bool:

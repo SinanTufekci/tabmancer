@@ -127,6 +127,10 @@ def test_a_reply_without_its_notes():
     ("What is the address of the weather service? And may I delete the old log?", "What is the address of the weather service?", False),
     ("The shop's API key is missing.", "The shop's API address is missing.", False),
     ("When should the new shop page go live?", "Where should the new shop page go live?", False),
+    ("Did you delete the old log files?", "May I delete the old log files?", False),
+    ("Eski sunucuyu bu akşam kapat.", "Eski sunucuyu bu akşam kapatma.", False),
+    ("Send the invoice to the shop.", "Send the invoice from the shop.", False),
+    ("Is the shop's check done today?", "Is the shop's checkin done today?", False),
     ("The old shop page is needed.", "The old shop page is not needed.", False),
     ("Which city?", "Which city, please?", False),  # too short to be sure
 ])
