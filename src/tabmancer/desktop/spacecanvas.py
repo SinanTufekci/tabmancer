@@ -706,6 +706,21 @@ class ActivityHud(GlassCard):
         self.set_collapsed(not self.collapsed)
 
 
+class Solid(QWidget):
+    """A ground nothing shows through: Qt does not paint what stands on it again at each frame of Space under it."""
+
+    def event(self, event) -> bool:
+        done = super().event(event)
+        if event.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange):  # a style sheet over it takes this away
+            self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        return done
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.fillRect(event.rect(), QColor(look.CARD))
+        p.end()
+
+
 class Gist(Painted):
     """The newest note you have not read, in what is left of the folded inbox's line."""
 
@@ -765,10 +780,9 @@ class InboxHud(GlassCard):
         row.addWidget(self.fold_btn)
         root.addWidget(self.head)
         self.notes = Notes(accent)
-        inside = QWidget()
-        inside.setStyleSheet("background: transparent;")
+        inside = Solid()
         under = QVBoxLayout(inside)
-        under.setContentsMargins(8, 0, 8, 8)
+        under.setContentsMargins(7, 0, 7, 8)
         under.setSpacing(0)
         under.addWidget(self.notes)
         under.addStretch(1)
@@ -779,8 +793,11 @@ class InboxHud(GlassCard):
         self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }" + SCROLLBAR_CSS)
         self.scroll.setWidget(inside)
-        self.scroll.viewport().setStyleSheet("background: transparent;")
-        root.addWidget(self.scroll, 1)
+        self.scroll.viewport().setAutoFillBackground(False)  # no sheet: one that reaches Solid takes its attribute
+        about = QHBoxLayout()
+        about.setContentsMargins(1, 0, 1, 4)  # inside the card's line and its round corners
+        about.addWidget(self.scroll)
+        root.addLayout(about, 1)
         self.new_btn.clicked.connect(self.show_new)
         self.bin_btn.clicked.connect(self.toggle_bin)
         self.fold_btn.clicked.connect(self.toggle)
@@ -829,6 +846,8 @@ class InboxHud(GlassCard):
         self.setAccessibleName(f"Inbox, {self.badge.text()} not read")
         self.head.setFixedHeight(LINE_TALL if folded else 36)
         self.head.setCursor(Qt.CursorShape.PointingHandCursor if folded else Qt.CursorShape.ArrowCursor)
+        if folded:
+            self.notes.whole.let_go()
         self.scroll.setVisible(not folded)
 
     def stand(self, short: bool, button: bool) -> None:
@@ -844,7 +863,7 @@ class InboxHud(GlassCard):
         if self.folded:
             return LINE_TALL
         self.notes.whole.set_most(max(90, min(330, most - 36 - 150)))
-        return min(most, 36 + self.notes.tall(width - 16) + 8)
+        return min(most, 36 + self.notes.tall(width - 16) + 12)
 
     def toggle(self) -> None:
         if self.short:
