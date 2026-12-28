@@ -40,10 +40,12 @@ def env(made: Path) -> dict[str, str]:
 
 
 def with_folder(path: str, folder: str) -> str:
-    """A PATH with the folder at its end, as it was when it is there already."""
+    """A PATH with the folder at its end, as it was when it is there already. A ';' that ends yours still ends it: taking
+    the folder away gives back every letter."""
     if _same(folder) in map(_same, path.split(";")):
         return path
-    return f"{path.rstrip(';')};{folder}" if path.strip(";") else folder
+    yours = path.rstrip(";")
+    return f"{yours};{folder}{path[len(yours):]}" if yours else folder
 
 
 def without_folder(path: str, folder: str) -> str:

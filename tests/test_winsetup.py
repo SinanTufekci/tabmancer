@@ -74,7 +74,9 @@ def test_a_path_keeps_every_letter_of_yours():
         assert with_it == f"{yours};{ours}" and winsetup.without_folder(with_it, ours) == yours
         assert winsetup.with_folder(with_it, ours) == with_it
     assert winsetup.with_folder("", ours) == ours and winsetup.without_folder(ours, ours) == ""
-    assert winsetup.with_folder(r"C:\a;", ours) == rf"C:\a;{ours}"
+    for ends in (";", ";;"):  # as GitHub's Windows has it: found by the setup's own try there
+        with_it = winsetup.with_folder(rf"C:\a{ends}", ours)
+        assert with_it == rf"C:\a;{ours}{ends}" and winsetup.without_folder(with_it, ours) == rf"C:\a{ends}"
     assert winsetup.without_folder(rf"C:\a;{ours.upper()}\;C:\b", ours) == r"C:\a;C:\b"
 
 
