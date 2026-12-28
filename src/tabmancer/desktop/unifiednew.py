@@ -965,7 +965,9 @@ class UnifiedNewDialog(House):
         now = "" if self.accounts else accountwords.without_folder()
         self.account.door = accountwords.OTHER_DOOR if now else ""
         self.card.keys = {"cli": "Ctrl+O"} | ({"account": "Space"} if now else {})
-        self.account.set_options(self.accounts or [""], self.account.value or next(iter(self.accounts), ""),
+        was = folder_key(self.account.value) if self.account.value else None  # its path may be written otherwise now
+        picked = next((key for key in self.accounts if folder_key(key) == was), next(iter(self.accounts), ""))
+        self.account.set_options(self.accounts or [""], picked,
                                  {key: accountwords.pick_name(one) for key, one in self.accounts.items()} or {"": now})
 
     def accounts_changed(self) -> None:
@@ -975,7 +977,7 @@ class UnifiedNewDialog(House):
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
         if event.type() == QEvent.Type.ActivationChange and self.isActiveWindow():
-            self.show_opens()  # signed in to one in its tab meanwhile
+            self.accounts_changed()  # signed in to one in a tab meanwhile, the usual one too
 
     def show_session_pick(self, *_value: str) -> None:
         """A word under each row on what is picked there, and what is left of its CLI's quota."""

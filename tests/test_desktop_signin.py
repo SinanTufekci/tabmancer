@@ -22,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
@@ -429,6 +429,19 @@ def test_new_session_leads_to_where_another_account_is_added_and_stays(qapp, win
     assert "Nobody is signed in there yet" in row.about[0]
     new.reject()
     press_a(qapp, shown).reject()  # A alone is the dashboard's, as ever
+
+
+def test_new_session_says_who_is_signed_in_once_you_are_back_at_it(qapp, window, world, monkeypatch):
+    shown = window()
+    shown.new_sessions_key()
+    (new,) = [d for d in shown.findChildren(unifiednew.UnifiedNewDialog) if d.isVisible()]
+    was = accounts.claude()
+    monkeypatch.setattr(accounts, "known", lambda: [(WORK, ""), (was, "")])  # the dashboard has seen both by then
+    monkeypatch.setattr(accounts, "claude", lambda: WORK)
+    monkeypatch.setattr(new, "isActiveWindow", lambda: True)
+    QApplication.sendEvent(new, QEvent(QEvent.Type.ActivationChange))
+    assert new.account.shown("") == WORK.email
+    new.reject()
 
 
 def test_with_one_account_ever_seen_new_session_says_nothing_of_it(qapp, window, world, monkeypatch):

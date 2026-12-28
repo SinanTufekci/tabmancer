@@ -1105,3 +1105,25 @@ def test_the_account_picked_is_there_again_unless_it_is_gone(qapp, world, opened
     accounts.save_claude_profiles([])
     dialog = opened.make(drafts=drafts)
     assert "account" not in dialog.card.shown_rows()
+
+
+def test_the_account_picked_when_the_folders_change_under_it(qapp, world, opened, accounts_there, monkeypatch):
+    monkeypatch.setattr(accounts, "claude", lambda: accounts.Account("claude", "deniz@example.com"))
+    monkeypatch.setattr(accounts, "known", lambda: [(accounts.Account("claude", mail), "") for mail in ("deniz@example.com", "b@example.com")])
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    row = dialog.account
+    row.pick(accounts_there.work)
+    work = accounts.ClaudeProfile("Work", Path(accounts_there.work))
+    usual = accounts.ClaudeProfile("Own", Path(accounts_there.usual) / ".." / ".claude")  # the same one, written otherwise
+    accounts.save_claude_profiles([usual, work])
+    dialog.accounts_changed()
+    assert [row.shown(word) for word in row.words_] == ["Own", "Work"] and row.shown(row.value) == "Work"
+    row.pick(row.words_[0])
+    accounts.save_claude_profiles([work])
+    dialog.accounts_changed()
+    assert row.words_ == [accounts_there.usual, accounts_there.work] and row.value == accounts_there.usual
+    accounts.save_claude_profiles([])  # forgotten again
+    dialog.accounts_changed()
+    assert row.words_ == [""] and row.shown("") == "deniz@example.com" and row.door
+    key(row, Qt.Key.Key_S, CTRL)
+    assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
