@@ -542,6 +542,29 @@ def test_words_being_typed_are_waited_for_but_not_a_filter(qapp, window, placed,
     assert shown.focusWidget() is box and shown.update_waits_for() == ""
 
 
+def test_half_an_answer_in_space_is_waited_for_and_its_search_is_not(qapp, window, placed):
+    shown = window()
+    canvas = shown.canvas
+    for box in (canvas.right_hud.reply_input, canvas.many_hud.box):
+        apart = QWidget(shown)  # each where it is to be seen, whatever the space holds just now
+        apart.show()
+        box.setParent(apart)
+        box.show()
+        box.setText("half a sent")
+        shown.setFocus()  # a click on the map took the keys
+        assert shown.focusWidget() is not box and "typing" in shown.update_waits_for()
+        box.clear()
+        assert shown.update_waits_for() == ""
+    search = canvas.top_hud.search_input
+    apart = QWidget(shown)
+    apart.show()
+    search.setParent(apart)
+    search.setText("api")
+    search.show()
+    search.setFocus()
+    assert shown.focusWidget() is search and shown.update_waits_for() == ""
+
+
 def test_words_in_a_small_window_of_its_own_are_waited_for_too(qapp, window, placed):
     shown = window()
     apart = QWidget()

@@ -3859,10 +3859,13 @@ class MainWindow(QMainWindow):
         if any(asked.isVisible() for asked in self.findChildren(QDialog)):
             return "It goes in once the window you have open is closed."
         # Where the keys were last in each window, not QApplication's: that one is empty while you are in another program,
-        # and half an answer stands here all the same.
-        for home in (self, *(w for w in QApplication.topLevelWidgets() if w is not self and w.isVisible())):
-            typed = home.focusWidget()
-            if typed is None or not typed.isVisibleTo(home):
+        # and half an answer stands here all the same. The two for a message count without the keys too: a click on the map
+        # takes them. What only narrows a list is no answer, and may stand there for hours.
+        homes = (self, *(w for w in QApplication.topLevelWidgets() if w is not self and w.isVisible()))
+        fields = [(home.focusWidget(), home) for home in homes]
+        fields += [(box, self) for box in (self.canvas.right_hud.reply_input, self.canvas.many_hud.box)]
+        for typed, home in fields:
+            if typed is None or typed is self.canvas.top_hud.search_input or not typed.isVisibleTo(home):
                 continue
             words = (typed.text() if isinstance(typed, QLineEdit) and not isinstance(typed, FilterBox) and not typed.isReadOnly() else
                      typed.toPlainText() if isinstance(typed, (QPlainTextEdit, QTextEdit)) and not typed.isReadOnly() else "")
