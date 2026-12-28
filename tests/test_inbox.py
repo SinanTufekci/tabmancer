@@ -116,6 +116,26 @@ def test_the_same_words_again_are_the_same_note():
     assert left(kind=TELLS).id != note.id  # said again after you put it away
 
 
+def test_the_same_words_an_hour_after_you_read_them_are_new():
+    now = time.time()
+    first = left(at=now - inbox.HOUR - 60)
+    assert left(at=now - 30).id == first.id  # not read yet
+    inbox.mark_read([first.id])
+    again = left(at=now)
+    assert again.id == first.id and again.at == now and inbox.notes() == [again] and not again.read
+    inbox.mark_read([again.id])
+    assert left(at=now + 5).read and inbox.notes()[0].at == now
+
+
+def test_a_line_read_again_is_the_same_note_even_past_ten():
+    now = time.time()
+    for _ in range(3):  # a window reads the same replies at each start
+        for k in range(inbox.AN_HOUR + 4):
+            left(f"Note {k}", key=f"reply {k}", at=now + k)
+        kept = inbox.notes()
+        assert len(kept) == inbox.AN_HOUR + 1 and kept[0].more == 3 and kept[0].words == f"Note {inbox.AN_HOUR + 3}"
+
+
 def test_past_ten_in_an_hour_they_share_one():
     now = time.time()
     for k in range(inbox.AN_HOUR):
@@ -153,6 +173,7 @@ def test_one_note_for_a_turn_however_often_it_is_read():
     assert not note.left
     inbox.put_away([note.id])
     assert left("Shall I go on?", left=False, key="turn-1").away and len(inbox.notes()) == 1
+    assert left("Shall I go on?", session="forked", left=False, key="turn-1").id == note.id  # its history copied
     left("Shall I go on?", left=False, key="turn-2")
     assert len(inbox.notes()) == 2
 

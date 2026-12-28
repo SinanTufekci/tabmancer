@@ -36,9 +36,10 @@ HOUR = 3600.0
 KEEP = 14 * 86_400.0
 STAY = 200  # notes not put away
 OVER = "m-"  # how the id of a shared one begins
-JOINS = "\u200d"  # inside an emoji: the one sign without a shape that stays
+JOINS = "\u200c\u200d"  # signs without a shape that stay: Persian needs the one, an emoji the other
+UNSEEN = ("Cc", "Cf", "Cs")  # the rest of those: controls, what turns the text round, half a letter
 ID = re.compile(r"[0-9a-z][0-9a-z-]{7,63}")
-_OURS = re.compile(rf"({ID.pattern})\.(?:json|(?:\d+\.)?(?:read|away)|json\.\d+\.tmp)")
+_OURS = re.compile(rf"({ID.pattern})\.(?:json|(?:\d+\.)?(?:read|away)|in|json\.\d+\.tmp)")
 _ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)")  # a terminal's colours and titles
 
 
@@ -78,7 +79,7 @@ def plain(words: str) -> str:
     lines = []
     for line in re.split(r"\r\n?|[\n\u2028\u2029]", _ESCAPES.sub("", words[:20 * MOST])):
         shown = "".join(" " if c.isspace() else c for c in line
-                        if c.isspace() or c == JOINS or unicodedata.category(c)[0] != "C")
+                        if c.isspace() or c in JOINS or unicodedata.category(c) not in UNSEEN)
         lines.append(" ".join(shown.split()))
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
@@ -90,10 +91,18 @@ def clip(words: str, most: int = MOST) -> str:
     cut = most - 1
     if (space := max(words.rfind(" ", 0, cut + 1), words.rfind("\n", 0, cut + 1))) > cut - 40:
         cut = max(space, 1)
-    while cut > 1 and (words[cut] == JOINS or words[cut - 1] == JOINS or unicodedata.category(words[cut])[0] == "M"
-                       or "\U0001f3fb" <= words[cut] <= "\U0001f3ff"):
+    while cut > 1 and (words[cut] in JOINS or words[cut - 1] in JOINS or unicodedata.category(words[cut])[0] == "M"
+                       or "\U0001f3fb" <= words[cut] <= "\U0001f3ff" or _in_a_flag(words, cut)):
         cut -= 1
     return words[:cut].rstrip() + "…"
+
+
+def _in_a_flag(words: str, at: int) -> bool:
+    """A flag is two letters of its own kind: whether `at` lies between them."""
+    before = at
+    while before and "\U0001f1e6" <= words[before - 1] <= "\U0001f1ff":
+        before -= 1
+    return "\U0001f1e6" <= words[at] <= "\U0001f1ff" and (at - before) % 2 == 1
 
 
 # --- reading -----------------------------------------------------------------------------------------------
@@ -101,10 +110,20 @@ def clip(words: str, most: int = MOST) -> str:
 def notes() -> list[Note]:
     """All that are kept, the ones put away too, newest first. A file is read again only when it has changed, and one
     that is no note is passed over."""
-    global _seen, _shown
-    here = str(folder())
+    global _shown
+    try:
+        out = _look()
+    except OSError:
+        out = []
+    _shown = {note.id: note for note in out}
+    return out
+
+
+def _look() -> list[Note]:
+    """OSError: the folder cannot be listed."""
+    global _seen
     files, marks, found = [], set(), {}
-    with contextlib.suppress(OSError), os.scandir(here) as entries:
+    with os.scandir(str(folder())) as entries:
         for entry in entries:
             if entry.name.endswith(".json"):
                 files.append(entry)
@@ -122,11 +141,10 @@ def notes() -> list[Note]:
             kept = before.get(entry.path)
         if kept is not None:
             found[entry.path] = kept
+    _seen = found
     out = [replace(note, read=f"{note.mark}.read" in marks, away=f"{note.mark}.away" in marks)
            for _, note in found.values() if note is not None]
-    out.sort(key=lambda note: (note.at, note.id), reverse=True)
-    _seen, _shown = found, {note.id: note for note in out}
-    return out
+    return sorted(out, key=lambda note: (note.at, note.id), reverse=True)
 
 
 def _note(path: str, name: str) -> Note | None:
@@ -147,7 +165,11 @@ def _note(path: str, name: str) -> Note | None:
     except TypeError:  # a part of it is not there
         return None
     words = clip(plain(note.words))
-    return replace(note, words=words) if words and 0 <= note.at < 1e11 else None
+    return replace(note, words=words) if words and _is_time(note.at) else None
+
+
+def _is_time(at: float) -> bool:
+    return 0 <= at < 1e11  # not milliseconds
 
 
 # --- leaving one -------------------------------------------------------------------------------------------
@@ -155,64 +177,75 @@ def _note(path: str, name: str) -> Note | None:
 def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "", team: str = "", cli: str = "claude",
           cwd: str = "", left: bool = True, key: str = "", at: float | None = None) -> Note:
     """Keep a note and return it as it is kept. The same words again, while the first ones are not put away, are that
-    note. Past AN_HOUR in an hour its words take the place of the last one's in a note they share (more says of how
-    many), or begin one. key: what a note was read off (a reply): one note for it ever, however many windows read it.
-    ValueError: no words, or no such kind. OSError: it could not be kept, and is not."""
+    note, unread and new again where you read it and it is an hour old. Past AN_HOUR in an hour its words take the place
+    of the last one's in a note they share (more says of how many), or begin one. key: what a note was read off (a
+    reply): one note for it ever, however many windows read it. ValueError: no words, no such kind, no such time.
+    OSError: it could not be kept, and is not."""
     said = clip(plain(words))
+    now = time.time() if at is None else at
     if not said:
         raise ValueError("The note is empty.")
     if kind not in KINDS:
         raise ValueError(f"No such kind of note: {kind}. One of: {', '.join(KINDS)}.")
-    session_id, who, team, cli, cwd = (" ".join(plain(part).split())[:500] for part in (session_id, who, team, cli, cwd))
-    now = time.time() if at is None else at
-    folder().mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not _is_time(now):
+        raise ValueError(f"No such time: {now}.")
+    session_id, who, team, cli = (" ".join(plain(part).split())[:500] for part in (session_id, who, team, cli))
+    called = "r-" + hashlib.sha256(key.encode("utf-8", "replace")).hexdigest()[:24] if key else \
+        f"{int(now * 1000):013d}-{uuid.uuid4().hex[:8]}"
+    note, here = Note(called, now, session_id, who, team, cli, cwd, said, kind, left), folder()
+    here.mkdir(mode=0o700, parents=True, exist_ok=True)
     with config.locked(FOLDER):
-        kept = notes()
-        own = [note for note in kept if note.left and left and (note.session_id, note.team, note.who) == (session_id, team, who)]
-        called = f"{int(now * 1000):013d}-{uuid.uuid4().hex[:8]}"
-        note = Note(called, now, session_id, who, team, cli, cwd, said, kind, left)
-        if key:
-            called = "r-" + hashlib.sha256(f"{session_id}\n{key}".encode("utf-8", "replace")).hexdigest()[:24]
-            if (before := next((one for one in kept if one.id == called), None)) is not None:
-                return before
-            note = replace(note, id=called)
-        elif (same := next((one for one in own if (one.words, one.kind) == (said, kind) and not one.away), None)) is not None:
-            return same
-        elif sum(abs(now - one.at) < HOUR for one in own) >= AN_HOUR:
-            last = next((one for one in own if one.id.startswith(OVER) and one.kind == kind and not one.away
-                         and abs(now - one.at) < HOUR), None)
-            note = replace(note, id=last.id, more=last.more + 1) if last else replace(note, id=OVER + called)
+        kept = _look()
+        if key and ((here / f"{called}.json").exists() or (here / f"{called}.in").exists()):
+            return next((one for one in kept if one.id == called), note)
+        if left:
+            own = [one for one in kept if one.left and (one.session_id == session_id if session_id else
+                                                        (one.session_id, one.team, one.who) == ("", team, who))]
+            lately = [one for one in own if abs(now - one.at) < HOUR]
+            same = next((one for one in own if (one.words, one.kind) == (said, kind) and not one.away), None)
+            if same is not None and same.read and now - same.at >= HOUR:
+                note = replace(same, at=now, read=False)
+            elif same is None and len(lately) >= AN_HOUR:
+                last = next((one for one in lately if one.id.startswith(OVER) and one.kind == kind and not one.away), None)
+                note = replace(note, id=last.id, more=last.more + 1) if last else replace(note, id=OVER + called)
+            if key and (same or note.id != called):
+                (here / f"{called}.in").touch()  # known, though it has no file of its own
+            if same is not None and note.id != same.id:
+                return same
+            if same is not None:
+                (here / f"{note.mark}.read").unlink(missing_ok=True)
         data = asdict(note)
         del data["read"], data["away"]
         config.write_json(f"{FOLDER}/{note.id}.json", data)
-        _tidy([note, *(one for one in kept if one.id != note.id)])
+        with contextlib.suppress(OSError):
+            _tidy([one for one in kept if one.id != note.id], note)
     return note
 
 
-def _tidy(kept: list[Note]) -> None:
-    """More than STAY: the oldest are put away, those you have read and those that only tell first. What was put away
-    KEEP ago goes, and what a writer that died left. Files that are not the inbox's stay."""
+def _tidy(kept: list[Note], new: Note) -> None:
+    """More than STAY: the oldest are put away, those you have read and those that only tell first, never the new one.
+    What was put away KEEP ago goes, and what is left of notes that are gone. Files that are not the inbox's stay, and
+    so does all of a note that cannot be read just now."""
     staying = sorted((one for one in kept if not one.away), key=lambda one: (not one.read, one.kind == NEEDS, one.at))
-    for one in staying[:-STAY]:
+    for one in staying[:max(0, len(staying) + 1 - STAY)]:
         with contextlib.suppress(OSError):
             (folder() / f"{one.mark}.away").touch()
-    now, here, known = time.time(), folder(), {one.id: one for one in kept}
-    with contextlib.suppress(OSError):
-        for entry in list(os.scandir(here)):
-            name = _OURS.fullmatch(entry.name)
-            if name is None:
-                continue
-            one = known.get(name[1])
-            with contextlib.suppress(OSError):
-                if entry.name.endswith(".away") and one is not None and entry.name == f"{one.mark}.away":
-                    if now - entry.stat().st_mtime > KEEP:
-                        for path in (f"{one.id}.json", f"{one.mark}.read", entry.name):
-                            (here / path).unlink(missing_ok=True)
-                elif entry.name.endswith((".read", ".away")):
-                    if one is None or entry.name != f"{one.mark}.read":
-                        os.unlink(entry.path)  # its note is gone, or has newer words
-                elif entry.name.endswith(".tmp") and now - entry.stat().st_mtime > HOUR:
-                    os.unlink(entry.path)
+    now, here, known = time.time(), folder(), {one.id: one for one in (new, *kept)}
+    with os.scandir(here) as found:
+        entries = [(entry, name) for entry in found if (name := _OURS.fullmatch(entry.name))]
+    there = {name[1] for entry, name in entries if entry.name.endswith(".json")}
+    for entry, name in entries:
+        one = known.get(name[1])
+        with contextlib.suppress(OSError):
+            age = now - entry.stat().st_mtime
+            if entry.name.endswith((".read", ".away")):
+                if name[1] not in there or one is not None and not entry.name.startswith((f"{one.mark}.read", f"{one.mark}.away")):
+                    os.unlink(entry.path)  # its note is gone, or has newer words
+                elif one is not None and entry.name.endswith(".away") and age > KEEP:
+                    for path in (f"{one.id}.json", f"{one.mark}.read", entry.name):
+                        (here / path).unlink(missing_ok=True)
+            elif entry.name.endswith(".tmp") and age > HOUR or entry.name.endswith(".in") and age > KEEP:
+                os.unlink(entry.path)
 
 
 # --- what you did with them --------------------------------------------------------------------------------
