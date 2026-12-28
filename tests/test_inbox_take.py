@@ -300,3 +300,32 @@ def test_a_note_is_no_part_of_the_reply_shown_elsewhere(tmp_path):
     path.write_text("".join(json.dumps({"timestamp": stamp(NOW - 9 + n), "type": kind, "payload": what}) + "\n" for n, (kind, what) in enumerate(rows)), encoding="utf-8")
     found = codex.read(path)
     assert (found.last_reply, found.closing) == ("The cart is in.", "The cart is in.") and len(found.for_you) == 1
+
+
+def test_the_same_need_in_other_words_takes_the_place_of_the_first(tmp_path):
+    first, other, later = "What is the address of your weather service?", "Which city is the office in?", "Which address does your weather service have?"
+    turns = [you("go", NOW - 90), reply(f"[inbox needs] {first}\n\n[inbox needs] {other}", NOW - 80, tool=True), result(NOW - 80)]
+    again = reply(f"Done.\n\n[inbox needs] {later}\n\n[inbox needs] {other}", NOW - 70)
+    take(claude(tmp_path, *turns))
+    stands = {(later, "needs", True, False), (other, "needs", True, False), (first, "needs", True, True)}
+    assert set(take(claude(tmp_path, *turns, again))) == stands and len(inbox.notes()) == 3
+    inbox.bring_back([note.id for note in inbox.notes() if note.words == first])
+    assert len([note for note in inbox.notes() if not note.away]) == 3  # nothing is lost
+
+
+@pytest.mark.parametrize("dealt", ["read", "asked anew"])
+def test_not_of_one_you_have_read_nor_after_you_wrote(tmp_path, dealt):
+    turns = [you("go", NOW - 90), reply("[inbox needs] What is the address of your weather service?", NOW - 80)]
+    take(claude(tmp_path, *turns))
+    if dealt == "read":
+        inbox.mark_read([inbox.notes()[0].id])
+    else:
+        turns.append(you("later", NOW - 75))
+    found = take(claude(tmp_path, *turns, reply("[inbox needs] Which address does your weather service have?", NOW - 70)))
+    assert [away for *_, away in found] == [False, False]
+
+
+def test_all_at_once_as_a_window_finds_them_later(tmp_path):
+    turns = [you("go", NOW - 90), reply("[inbox needs] What is the address of your weather service?", NOW - 80, tool=True), result(NOW - 80),
+             reply("[inbox needs] Which address does your weather service have?", NOW - 70)]
+    assert [away for *_, away in take(claude(tmp_path, *turns))] == [False, True]

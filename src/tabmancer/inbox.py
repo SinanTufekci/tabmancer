@@ -269,10 +269,15 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
                 told = not left and any(note.left and note.kind == NEEDS and note.session_id == session.session_id and
                                         written <= note.at <= at and asks.same_matter(note.words, words) for note in kept)
                 if not told and not any(note.words == clip(plain(words)) and note.at >= written for note in before):
+                    # left again in the same turn, in other words: the later one stands, the other can be brought back
+                    again = [note for note in kept if left and note.left and not (note.read or note.away) and note.kind == kind
+                             and note.session_id == session.session_id and written <= note.at < at and asks.said_again(note.words, words)]
                     note = leave(words, kind, session_id=session.session_id, who=who, team=team, cli=session.cli, cwd=session.cwd,
                           left=left, key=key, at=at)
                     kept.append(note)
-                    _mark([one for one in before if not one.away], "read", "away")
+                    past = [one for one in (*before, *again) if not one.away and one.id != note.id]
+                    _mark(past, "read", "away")
+                    kept = [replace(one, read=True, away=True) if one in past else one for one in kept]
             _done.add((here, key))
 
 

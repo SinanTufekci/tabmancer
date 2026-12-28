@@ -106,6 +106,26 @@ def test_a_reply_without_its_notes():
         assert asks.rest(whole) == whole
 
 
+@pytest.mark.parametrize(("old", "new", "again"), [
+    ("Hava servisinizin adresi ne? Örnek bir istek ve yanıt da lazım; anahtar gerekiyorsa adını yazın, anahtarın kendisini buraya yapıştırmayın.",
+     "Hava servisinizin adresi, örnek bir istek ve yanıtı nedir? Anahtar gerekiyorsa yalnız nasıl gönderildiğini yazın, anahtarın kendisini değil.", True),
+    ("What is the address of your weather service?", "Which address does your weather service have?", True),
+    ("Ofisin şehri hangisi?", "Hava servisinizin adresi ne?", False),
+    ("What is the address of your weather service?", "What is the address of your weather service's backup?", False),
+    ("What is the address of your weather service's backup?", "What is the address of your weather service?", False),
+    ("Which colour should the cart's header have?", "Which colour should the cart's footer have?", False),
+    ("What does plan 1 cost in the shop?", "What does plan 2 cost in the shop?", False),
+    ("May I delete the old log files?", "May I keep the old log files?", False),
+    ("What is the address of the weather service? And may I delete the old log?", "What is the address of the weather service?", False),
+    ("The shop's API key is missing.", "The shop's API address is missing.", False),
+    ("When should the new shop page go live?", "Where should the new shop page go live?", False),
+    ("The old shop page is needed.", "The old shop page is not needed.", False),
+    ("Which city?", "Which city, please?", False),  # too short to be sure
+])
+def test_a_note_said_again(old, new, again):
+    assert asks.said_again(old, new) is again
+
+
 def test_two_notes_of_one_matter():
     assert asks.same_matter("Ofisin şehri hangisi, hava servisinin adresi ne?", "Hava servisinin gerçek adresi ve ofisin şehri bende yok.")
     assert asks.same_matter("Which city is the office in? Until I know, it is a setting.", "I don't have the city of your office.")
