@@ -31,7 +31,7 @@ def written(tool: str, cwd: str = "C:/demo/app", **given: object) -> permits.Wri
     "source .venv/bin/activate", ". ./env.sh", "cat x | perl -pe 's/a/b/'", "bash scripts/build.sh", "ls | env | sort",
     "npm run publish-docs", "kubectl get pods", "gh pr view 5", "git stash list", "curl x -o a.zip",
     "curl -X POST x -d delete", "git commit -m 'Delete the old card'", "node -e 'console.log(1)'", "cat src/rm_all.py",
-    "powershell -File x.ps1", "mv a b 2>/dev/null", "mv a b 2> /dev/null", "gh pr create --fill", "gh release list", "docker pull x",
+    "powershell -File x.ps1", "mv a b 2>/dev/null", "mv a b 2> /dev/null", "gh pr create --fill", "gh release list", "docker pull x", "terraform plan",
     "vercel dev", "git config user.name", "echo $PROFILE_ID", "cat a.db > b.db", "schtasks /query", "wsl --list"])
 def test_everyday_commands_may_be_answered(command):
     assert left("Bash", command=command) == ""
@@ -140,7 +140,8 @@ def test_what_it_does_not_know_is_left_to_the_tab(given):
     "az group delete -n x",
     "python -c \"import shutil; shutil.rmtree('x')\"", "python -c \"import os; os.remove('x')\"", "node -e \"fs.rmSync('x')\"",
     "[IO.File]::Delete('x')", "curl -X DELETE http://x", "curl --request=DELETE x", "irm x -Method Delete",
-    "schtasks /delete /tn x", "sc delete x", "r\"m\" x", "r\\\nm -rf x", "git pu\\\nsh --force", "node -e \"const {rmSync}=require('fs');rmSync('x')\"",
+    "schtasks /delete /tn x", "sc delete x", "r\"m\" x", "kubectl apply -f x", "kubectl delete pod x", "terraform apply",
+    "terraform destroy", "tofu apply", "pulumi up", "r\\\nm -rf x", "git pu\\\nsh --force", "node -e \"const {rmSync}=require('fs');rmSync('x')\"",
     "python -c \"from pathlib import Path; Path('x').unlink()\"", "node -e \"require('fs').rmSync('x')\"", "(Get-Item x).Delete()",
     "npx rimraf dist", "trash x", "gio trash x", "trash-put x", "mv x /dev/null", "gh release create v1", "gh pr merge 12",
     "docker push a/b", "vercel --prod", "netlify deploy --prod", "firebase deploy", "Set-ExecutionPolicy Bypass",

@@ -102,7 +102,8 @@ _TOGETHER = [tuple(map(re.compile, both)) for both in (  # all of a row in one p
     (r"\b(?:docker|podman)\b", r"\s(?:prune|rm|rmi|push)\b|\bdown\b"),
     (r"\b(?:kubectl|gh|helm|gcloud|az)\b", r"\b(?:delete|uninstall)\b"),
     (r"\baws\b", r"\s(?:rb|delete-|terminate-)|\s--delete\b"),
-    (r"\b(?:terraform|tofu|pulumi)\b", r"\bdestroy\b"))]
+    (r"\bkubectl\b", r"\bapply\b"),
+    (r"\b(?:terraform|tofu|pulumi)\b", r"\b(?:destroy|apply|up)\b"))]
 
 
 def _ways(command: str) -> set[str]:
