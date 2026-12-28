@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
+
+**From 0.6.0, press `Update`.** From 0.4.0 or 0.5.0 its button is fine too and asks for `Restart now` one last time. From 0.3.5 or older,
+update by hand this once, as 0.4.0 says below.
 
 - **One line installs tabmancer on macOS and Linux.** It needs no Python, no uv and no administrator, puts tabmancer into the
   menu and takes it away again with `--remove` ([the line](README.md#try-it)).
