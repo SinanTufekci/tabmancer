@@ -229,7 +229,7 @@ _COMMON = {word[:4] for word in re.findall(r"\w+", (
     "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
 _SMALL = set(re.findall(r"\w+", (  # the few words that change no sense: any other that differs makes it another need
     "a an the s is are of what which do does have has please bir ve da de ne nedir hangi hangisi lazim gerek gerekli gerekiyor lutfen")))
-_ENDINGS = set("s es i u a e yi yu ya ye ni nu na ne si su da de ta te".split())
+_ENDINGS = set(re.findall(r"\w+", "s es i u a e yi yu ya ye ni nu na ne si su da de ta te"))
 
 
 def _same_word(one: str, other: str) -> bool:
