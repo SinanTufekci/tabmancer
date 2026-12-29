@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from conftest import workers_done
 from test_accounts import MINE, MINE_NAME, claude_in
 from test_limits import stopped_at, write
 from test_limits_tui import wait_for
@@ -14,6 +15,7 @@ from tabmancer.usage import Limit
 
 
 async def test_a_reading_taken_across_a_switch_is_dropped_and_read_again(fake_home, monkeypatch):
+    from tabmancer import app as app_module
     from tabmancer.app import SessionPicker
 
     claude_in(fake_home)  # the Team seat
@@ -26,14 +28,15 @@ async def test_a_reading_taken_across_a_switch_is_dropped_and_read_again(fake_ho
         return [Limit("session", 100 if len(reads) == 1 else 15, None, "")]
 
     monkeypatch.setattr(usage, "read_all", read_all)
+    monkeypatch.setattr(app_module, "ACCOUNTS_SECONDS", 3600)  # its next look is the test's, however slow the reading is
     app = SessionPicker(days=14)
     async with app.run_test(size=(150, 44)) as pilot:
         await wait_for(pilot, lambda: reads)
-        await app.workers.wait_for_complete()
+        await workers_done(pilot, app, "usage")
         assert lines() == []  # whose limits those were is not known: none kept, none shown
         app.show_accounts()  # its next look (every few seconds) sees the switch: read again
         await wait_for(pilot, lambda: len(reads) >= 2 and lines())
-        await app.workers.wait_for_complete()
+        await workers_done(pilot, app, "usage")
         assert [lim.percent for lim in app.limits] == [15]
     assert reads[0] == TEAM.key
     assert [(line["account"], line["limits"][0]["percent"]) for line in lines()] == [(PERSONAL.key, 15)]
