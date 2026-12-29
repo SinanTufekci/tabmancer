@@ -15,7 +15,7 @@ import threading
 import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
@@ -79,6 +79,7 @@ FILE, SETTING = "away.json", "away_summary"
 LINE_FROM, OPEN_FROM = 3600.0, 4 * 3600.0  # seconds away, from which on something is said
 FURTHEST = 14 * 86400.0  # seconds back that are looked at, however long you were away: as far as the list goes by itself
 GIT_SECONDS = 5  # for one folder; one that takes longer has no commits told
+GIT_WAIT = 2.0  # seconds the summary waits for all of them together, once the transcripts are read
 
 
 def on() -> bool:
@@ -315,7 +316,11 @@ def summary(snap: DashSnapshot, start: float, end: float, back: float = 0.0, *, 
     start = max(start, end - FURTHEST)
     armed = getattr(snap, "armed", {})
     active = _active(snap, start)
-    did = {s.session_id: _did(s, start, end) for s in active}  # one after another: at once they would hold up the window, not be faster
+    did, git = {}, _Commits(start, end)
+    for session in active:  # one after another: at once they would hold up the window, not be faster
+        one = did[session.session_id] = _did(session, start, end)
+        git.ask(one)
+    git.wait()
     whose, called = {}, {}
     for state in snap.team_states.values():
         for member in state.team.members:
@@ -356,9 +361,9 @@ def summary(snap: DashSnapshot, start: float, end: float, back: float = 0.0, *, 
         if stuck := _stuck(one, start, armed):
             items.append(Item(STUCK, (sid,), session.title, session.project, "", stuck[1], stuck[0]))
         elif one.ended:
-            items.append(Item(DONE, (sid,), session.title, session.project, "", session.closing, one.ended, commits([one], start, end)))
+            items.append(Item(DONE, (sid,), session.title, session.project, "", session.closing, one.ended, git.made([one])))
     for name, members in teams.items():
-        items += _team(name, members, whose, start, end, armed)
+        items += _team(name, members, whose, start, git, armed)
     rank = {WAITS: 0, DONE: 1, STUCK: 2}
     items.sort(key=lambda i: (rank[i.what], -i.at if i.what == DONE else i.at, i.name))
     # A mark has its line below: none for one that stopped and went on, or finished something and is at work again.
@@ -375,7 +380,7 @@ def summary(snap: DashSnapshot, start: float, end: float, back: float = 0.0, *, 
                    sum(one.worked for one in did.values()), back, tuple(marks))
 
 
-def _team(name: str, members: list[_Did], whose: Mapping, start: float, end: float, armed: Mapping[str, datetime]) -> list[Item]:
+def _team(name: str, members: list[_Did], whose: Mapping, start: float, git: _Commits, armed: Mapping[str, datetime]) -> list[Item]:
     """A team's one line, or none."""
     state = whose[members[0].session.session_id][0]
     lead = state.team.lead.name if state.team.lead is not None else ""
@@ -391,7 +396,7 @@ def _team(name: str, members: list[_Did], whose: Mapping, start: float, end: flo
         for one in members:
             if one.session.session_id in current and (stuck := _stuck(one, start, armed)):
                 return [Item(STUCK, ids, name, project, name, f"{who(one)}: {stuck[1]}", stuck[0])]
-    made = commits(members, start, end)
+    made = git.made(members)
     ended = max(one.ended for one in members)
     if not ended and not made:
         return []
@@ -402,30 +407,45 @@ def _team(name: str, members: list[_Did], whose: Mapping, start: float, end: flo
     return [Item(DONE, ids, name, project, name, speaks.session.closing if speaks.ended else "", ended, made, working)]
 
 
-def commits(did: Iterable[_Did], start: float, end: float) -> int:
-    """How many commits these made in that time: those git has from the moments they ran git commit, on any branch, so
-    that nobody else's in the same folder, nor what a pull or a rebase brought, is taken for theirs."""
-    ran: dict[str, tuple[str, list[tuple[float, float]]]] = {}
-    for one in did:
-        if one.committed and one.session.cwd:
-            ran.setdefault(folder_key(one.session.cwd), (one.session.cwd, []))[1].extend(one.committed)
-    git = shutil.which("git")
-    if not ran or not git:
-        return 0
+class _Commits:
+    """How many commits sessions made from start to end: those git has from the moments they ran git commit, on any branch,
+    so that nobody else's in the same folder, nor what a pull or a rebase brought, is taken for theirs. Git is asked once a
+    folder, beside the reading of the transcripts: a big repository takes it most of a second."""
 
-    def made(folder: str, times: list[tuple[float, float]]) -> set[str]:
+    def __init__(self, start: float, end: float) -> None:
+        self.start, self.end = start, end
+        self.git = shutil.which("git")
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="tabmancer-commits")
+        self.logs: dict[str, Future[list[tuple[str, int]]]] = {}  # by folder
+
+    def ask(self, one: _Did) -> None:
+        if self.git and one.committed and one.session.cwd and (key := folder_key(one.session.cwd)) not in self.logs:
+            self.logs[key] = self.pool.submit(self._log, one.session.cwd)
+
+    def wait(self) -> None:
+        """For GIT_WAIT at most: what is not told by then is not counted."""
+        wait(self.logs.values(), timeout=GIT_WAIT)
+        self.logs = {key: log for key, log in self.logs.items() if log.done()}
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def made(self, did: Iterable[_Did]) -> int:
+        """By these together."""
+        found = set()
+        for one in did:
+            if one.committed and one.session.cwd and (log := self.logs.get(folder_key(one.session.cwd))) is not None:
+                found |= {commit for commit, at in log.result() if any(a - 1 <= at <= b + 1 for a, b in one.committed)}  # git keeps whole seconds
+        return len(found)
+
+    def _log(self, folder: str) -> list[tuple[str, int]]:
         try:
-            told = subprocess.run([git, "--no-optional-locks", "-C", folder, "log", "--exclude=refs/stash", "--exclude=refs/remotes/*", "--all",
-                                   "--no-merges", "--format=%H %ct", f"--since={int(start) - 1}", f"--until={int(end) + 1}"],
+            told = subprocess.run([self.git, "--no-optional-locks", "-C", folder, "log", "--exclude=refs/stash", "--exclude=refs/remotes/*",
+                                   "--all", "--no-merges", "--format=%H %ct", f"--since={int(self.start) - 1}", f"--until={int(self.end) + 1}"],
                                   capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_SECONDS, check=False,
                                   stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.SubprocessError):
-            return set()
+            return []
         rows = (line.split() for line in told.stdout.splitlines()) if told.returncode == 0 else ()
-        return {row[0] for row in rows if any(a - 1 <= int(row[1]) <= b + 1 for a, b in times)}  # git keeps whole seconds
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        return len(set().union(*pool.map(lambda one: made(*one), ran.values())))
+        return [(row[0], int(row[1])) for row in rows]
 
 
 # --- the strip of hours -----------------------------------------------------------------------------------------------
