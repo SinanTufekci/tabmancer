@@ -2003,8 +2003,8 @@ def test_enter_on_a_line_of_question_mark_runs_its_key_as_the_terminals_menu_doe
     QApplication.sendEvent(dialog.find, held)
     assert dialog.isVisible()  # one held since before the list came runs nothing
     QTest.keyClick(dialog.find, Qt.Key.Key_Return)
-    qapp.processEvents()
-    assert not dialog.isVisible() and shown.view == "live"
+    wait(qapp, lambda: shown.view == "live")  # run once the list has gone, on a later turn of the event loop (run_picked)
+    assert not dialog.isVisible()
     dialog = keys_dialog(qapp, shown)
     pick_line(dialog, "l")
     rows = dialog.rows
@@ -2013,8 +2013,8 @@ def test_enter_on_a_line_of_question_mark_runs_its_key_as_the_terminals_menu_doe
     qapp.processEvents()
     assert dialog.isVisible() and shown.view == "live"
     QTest.mouseDClick(rows.viewport(), Qt.MouseButton.LeftButton, pos=at)
-    qapp.processEvents()
-    assert not dialog.isVisible() and shown.view == before
+    wait(qapp, lambda: shown.view == before)
+    assert not dialog.isVisible()
     dialog = keys_dialog(qapp, shown)
     pick_line(dialog, "?")
     assert dialog.now.text() == keyslist.ITSELF
@@ -2041,7 +2041,7 @@ def test_a_greyed_line_of_question_mark_says_why_and_runs_nothing(qapp, window, 
     assert dialog.isVisible() and ran == [] and dialog.now.text() == keyslist.BY_HAND
     pick_line(dialog, "j")
     QTest.keyClick(dialog.find, Qt.Key.Key_Return)
-    qapp.processEvents()
+    wait(qapp, lambda: ran)
     assert ran == ["j"]  # what is done here goes to the window's own run_key
 
 
@@ -2172,10 +2172,9 @@ def test_bit_stays_on_the_window_whatever_the_sessions_panel_shows_over_every_pa
         qapp.processEvents()
         pet.pause()
         assert bit.isVisible(), where
-    dock.raise_()  # a panel raised: Bit over it again
-    qapp.processEvents()
-    assert [kid for kid in shown.children() if isinstance(kid, QWidget)][-5:] == [
-        pet.stage.glow, pet.stage.picture, bit, pet.stage.card, pet.stage.speech]
+    dock.raise_()  # a panel raised: Bit over it again, on a later turn of the event loop (Stage.later)
+    want = [pet.stage.glow, pet.stage.picture, bit, pet.stage.card, pet.stage.speech]
+    wait(qapp, lambda: [kid for kid in shown.children() if isinstance(kid, QWidget)][-5:] == want)
     at = QRect(bit.geometry())
     pet.set_way("away")
     qapp.processEvents()
