@@ -23,7 +23,50 @@ def test_the_prompt_keeps_the_lines_and_asks_for_nothing_made_up():
     assert "Never add requirements" in improve.RULES and "language" in improve.RULES
     goal = improve.goal_prompt("add Stripe checkout with tests", "C:/work/shop")
     assert "each member is given all of it" in goal and "C:/work/shop" in goal
-    assert len(improve.session_prompt("x " * 20000, [])) < 14000  # a pasted page is sent cut
+
+
+def test_a_text_too_long_to_send_whole_is_never_sent_cut(monkeypatch):
+    """The rewrite takes the text's place: of one sent cut, the end would be gone."""
+    asked = answering(monkeypatch, "<better>\nshorter\n</better>")
+    page = "x " * improve.MAX_CHARS
+    for act in (lambda: improve.better(page, []), lambda: improve.improve_goal(page, ""),
+                lambda: improve.improve_message(page, [])):
+        with pytest.raises(improve.NotImproved, match="longer than 12,000 characters"):
+            act()
+    assert not asked
+
+
+def test_the_new_windows_question_shows_the_project_and_never_its_path(tmp_path, monkeypatch):
+    folder = tmp_path / "shop"
+    folder.mkdir()
+    (folder / "README.md").write_text("# Shop\nA storefront.\n", encoding="utf-8")
+    (folder / "cart.py").write_text("", encoding="utf-8")
+    asked = answering(monkeypatch, "<better>\nFix `cart.py`:\n\n- \"a\"  b\n</better>\nAsk: Which cart?\n**Ask:** none\nAsk: Until when?\nAsk: More?")
+    got = improve.better("fix the cart", [str(folder)])
+    assert got == improve.Better('Fix `cart.py`:\n\n- "a"  b', ("Which cart?", "Until when?"))
+    prompt = asked[0][0]
+    assert prompt.startswith(improve.BETTER_START) and "A storefront." in prompt and "cart.py" in prompt
+    assert str(tmp_path) not in prompt and "one new coding session" in prompt and "team" not in prompt.split("<message>")[0]
+    assert "Claude Code" not in prompt
+    improve.better("fix the cart", [], team=True)
+    assert "goal of a team" in asked[1][0] and "<goal>\nfix the cart\n</goal>" in asked[1][0]
+
+
+@pytest.mark.parametrize(("answer", "text", "asks"), [
+    ("<better>\nSay </better> in the docs\n</better>", "Say </better> in the docs", ()),
+    ("<better>\nKeep the line\nAsk: who?\n</better>\nAsk: <one question>", "Keep the line\nAsk: who?", ()),
+    ("Fix it.\n\nAsk: Where?", "Fix it.", ("Where?",)),  # an asker that leaves the form out
+    ("<better>Fix it.</better>\nAsk: No question needed for the title, or one?", "Fix it.",
+     ("No question needed for the title, or one?",)),
+])
+def test_the_rewrite_and_its_questions_are_told_apart(answer, text, asks):
+    assert improve.read_better(answer) == improve.Better(text, asks)
+
+
+@pytest.mark.parametrize("answer", ["", "<better>\n</better>", "<better>\nFix the first half of", "Ask: Where?"])
+def test_an_answer_cut_off_or_empty_is_not_used(answer):
+    with pytest.raises(improve.NotImproved):
+        improve.read_better(answer)
 
 
 def test_the_answer_is_taken_without_its_wrapping():

@@ -107,6 +107,7 @@ class Plan:
     to: str = ""
     message: str = ""
     guessed: bool = False
+    other: Plan | None = None  # the other way, to switch to without asking again: a team for a single session, one for a team
 
 
 def worth_routing(text: str) -> bool:
