@@ -2276,7 +2276,7 @@ class Glow(QWidget):
         self.colour = QColor(look.ACCENT)
         self.level = 0.0
         self.puffs: list[list[float]] = []  # world-space smoke/sparks: [x, y, r, alpha, vx, vy, kind]
-        self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind]
+        self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind, sooner]
         self.rings: list[list[float]] = []  # expanding shock-rings: [x, y, rad, max_rad, alpha, kind]
         self._puff_rect = QRect()
         self._lights_rect = QRect()
@@ -2374,9 +2374,9 @@ class Glow(QWidget):
         self.update(box)
 
     def trail(self, x0: float, y0: float, x1: float, y1: float, *, plasma: bool = False, wind: bool = False,
-              hot: bool = False) -> None:
+              hot: bool = False, sooner: float = 1.0) -> None:
         """Spawn a sleek tapered motion streak behind Bit during throws or fast falls; hot: a piece of the line a flame
-        of its jetpack leaves, which cools and thins out behind it."""
+        of its jetpack leaves, which cools and thins out behind it; sooner: how many times as fast this one thins out."""
         self._ensure_canvas()
         if len(self.trails) >= 56:
             del self.trails[0]
@@ -2388,7 +2388,7 @@ class Glow(QWidget):
             width, alpha, kind = 3.0, 160.0, 1.0
         else:
             width, alpha, kind = 3.8, 150.0, 0.0
-        self.trails.append([x0, y0, x1, y1, alpha, width, kind])
+        self.trails.append([x0, y0, x1, y1, alpha, width, kind, sooner])
         pad = width * 2.2 + 3
         left = math.floor(min(x0, x1) - pad)
         top = math.floor(min(y0, y1) - pad)
@@ -2436,9 +2436,8 @@ class Glow(QWidget):
                 tr[4] -= 9.0
                 tr[5] = max(0.5, tr[5] * 0.93)
             else:
-                sooner = max(1.0, math.dist(tr[:2], tr[2:4]) / TRAIL) if tr[6] < 0.5 else 1.0
-                tr[4] -= 20.0 * sooner
-                tr[5] = max(0.8, tr[5] * 0.88 ** sooner)
+                tr[4] -= 20.0 * tr[7]
+                tr[5] = max(0.8, tr[5] * 0.88 ** tr[7])
             if tr[4] > 10.0:
                 alive_trails.append(tr)
         self.trails = alive_trails
@@ -2541,7 +2540,7 @@ class Glow(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         c_left, c_top, c_right, c_bottom = clip.left(), clip.top(), clip.right(), clip.bottom()
         if self.trails:
-            for x0, y0, x1, y1, alpha, width, kind in self.trails:
+            for x0, y0, x1, y1, alpha, width, kind, _ in self.trails:
                 pad = width * 2.4 + 2
                 if max(x0, x1) + pad < c_left or min(x0, x1) - pad > c_right:
                     continue
@@ -3883,7 +3882,8 @@ class Pet(QWidget):
             return
         speed, at = math.hypot(life.vel_x, life.vel_y), QPointF(self.at.center())
         if life.action == "fling" and speed >= 2.4 and life.now is not None and life.now.act != "down":
-            glow.trail(was.x(), was.y(), at.x(), at.y())
+            quick = speed * OCTANT * FLY_MS / FRAME_MS  # pixels a frame, by its speed: a late frame's piece is longer, no quicker
+            glow.trail(was.x(), was.y(), at.x(), at.y(), sooner=max(1.0, quick / TRAIL))
         if jet is not None and jet[0] > 0.9 and life.flight is not None and life.beat % 4 == 1 and life.beat != self.sparked:
             self.sparked = life.beat
             roll = math.radians(life.flight.roll)
