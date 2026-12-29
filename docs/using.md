@@ -373,16 +373,22 @@ not yours. If that is too much for you, leave it off: nothing else depends on it
 ### The inbox
 
 A session in a tab you are not looking at may need something: a key, a decision, a file. The **Inbox** at the right, under Up
-next, keeps such things as short notes until you have dealt with them. It shows who, whether it *needs something* or only
-*tells you*, and its words.
+next, keeps what sessions **leave there on purpose** until you have dealt with it, in two parts:
 
-Notes come in two ways:
+- **Needs you**, with a red edge: something is missing that only you can give. The inbox's number counts these alone.
+- **To know**: a line each, for what would do harm if it waited. Nothing is asked of you. The pointer over one marks it as
+  read, a click opens it, and `Clear` puts them all away.
 
-- **A session leaves one on purpose, while it works on.** Sessions that tabmancer opens are told how: a line in their reply that
-  begins with `[inbox needs]` or `[inbox tells]`.
-- **tabmancer reads one off the end of a turn** that closes with something it wants of you ("I need the API key to go on"). It
-  does so for a session in its own tab and for a team's lead, not for a lead's members, who ask their lead. It goes by the words
-  alone, in English and Turkish, so it misses some, and now and then it takes one that is none.
+Sessions that tabmancer opens are told how: a line in their reply that begins with `[inbox needs]` or `[inbox tells]`. A line
+that ends with a colon takes the list after it.
+
+**A question a session ends its turn with is not listed.** It was asked in the tab already, so it stands on the session: a
+speech bubble on its face in Space, its words and `Answer` in its row of the List, its words in Up next. A click opens it beside
+the session, to read and to answer. It counts among those that need you until you have seen it, and stays on the session until
+you write to it or put it away. When the session has closed meanwhile, it is listed under Needs you, so that it is not lost.
+tabmancer reads it off the reply for a session in its own tab and for a team's lead, not for a lead's members, who ask their
+lead; it goes by the words alone, in English and Turkish, so it misses some, and now and then it takes one that is none.
+**Settings ▸ Questions in the inbox too** lists these in the inbox as well.
 
 **What you do with one.** A click opens it: read it whole, answer it there in a line (`Enter` sends it), go to its
 tab, or put it away.
@@ -390,7 +396,7 @@ tab, or put it away.
 - The answer goes to a team's member over the team bus, else into the session's tab as if you typed it, and the note is put away.
   Typing into a tab works on Windows, for Claude Code and Antigravity; elsewhere the note says so and takes you to the tab.
   A session that asks a question or waits for your OK gets nothing typed: answer that first. What could not go stays in the box.
-- A note that was read off a turn is put away by itself once you write to that session, or once it asks something newer. One left on purpose stays.
+- A question read off a turn is put away by itself once you write to that session, or once it asks something newer. A note left on purpose stays.
 - `undo` brings back what you put away a moment ago, `put away` shows the older ones. They go after 14 days.
 - A note is plain text: tabmancer never runs what stands in it.
 
@@ -398,9 +404,9 @@ tab, or put it away.
 like a question, and waits beside the ring as a small block, with a red edge when it needs something. Answer it and it goes back
 behind your message. A click on the ring opens the inbox. With little motion the blocks only stand there.
 
-A session whose note needs something counts among those that need you, on the bar, on the taskbar and for Tabmancer, until you have
-read it; never twice. The inbox's own number stays until you have dealt with it. A note that only tells you counts there alone,
-until it is read.
+A session whose note or question needs something counts among those that need you, on the bar, on the taskbar and for
+Tabmancer, until you have seen it; never twice. The inbox's own number stays until you have dealt with what needs you. A note
+that only tells you is not counted there.
 
 Over the Table, the Board and Live the inbox is a button at the top right. The classic panels have no inbox, and there the notes
 wait unseen.

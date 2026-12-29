@@ -202,7 +202,7 @@ def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
         if FENCE.match(line):
             fenced, going_on, listing = not fenced, False, False
         elif listing and not fenced and not line.strip():
-            continue
+            going_on = False  # an item may still follow, a paragraph is no part of it
         elif fenced or not line.strip():
             going_on = False
         elif found := _LINE.match(line):

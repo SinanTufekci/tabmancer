@@ -131,3 +131,14 @@ def test_a_long_reply_is_soon_read(piece):
     began = time.perf_counter()
     asks.wanted(piece * (400_000 // len(piece)))
     assert time.perf_counter() - began < 1
+
+
+def test_a_note_that_ends_with_a_colon_takes_the_items_after_it():
+    reply = "Done.\n\n[inbox needs] Four things are yours to decide:\n\n- the name of the page\n- the price of it\n\nThe rest is in."
+    assert asks.left(reply) == [("needs", "Four things are yours to decide: the name of the page · the price of it")]
+    assert asks.rest(reply) == "Done.\n\nThe rest is in."
+
+
+def test_a_note_without_a_colon_takes_no_list():
+    reply = "[inbox tells] The login cookie changed for all.\n\n- an item of the reply"
+    assert asks.left(reply) == [("tells", "The login cookie changed for all.")]

@@ -148,7 +148,7 @@ class Table(FaceMotion, QTreeView):
         self.given: Callable[[str], int] = lambda _session: -1  # ...and which option one was given, on its way
         self.asked: dict[str, Asking] = {}  # as the rows were last made
         self.wants: Callable[[], Mapping[str, Permit]] = dict  # what your OK can be given for here
-        self.turns: Callable[[], Mapping[str, Note]] = dict  # what turns ended by asking, by session
+        self.questions: Callable[[], Mapping[str, Note]] = dict  # what turns ended by asking, by session
         self.over: tuple[str, int] | None = None  # the button under the pointer: whose, which
         self.down: tuple[str, int] | None = None  # the one pressed...
         self.down_for: Asking | Permit | None = None  # ...what it was about then...
@@ -293,7 +293,7 @@ class Table(FaceMotion, QTreeView):
         self.asked = asked
         with picks.read_once():  # not once a row
             before, self.drawn = self.drawn, listrows.rows(listing, words, asked, wants=self.wants())
-            self.drawn = listrows.with_questions(self.drawn, self.turns())
+            self.drawn = listrows.with_questions(self.drawn, self.questions())
         if {wants.token for wants in map(wanted, self.drawn) if wants} - {wants.token for wants in map(wanted, before) if wants}:
             self.moved()
         keys = [key for key, _ in listed]

@@ -995,7 +995,7 @@ class MainWindow(QMainWindow):
         self.inbox.sent.connect(self.teams.space.shoot_to_session)
         self.inbox.tab_wanted.connect(self.note_to_tab)
         self.inbox.face_wanted.connect(self.canvas_turn_question)
-        self.inbox.sent.connect(lambda *_: self.note_card_away())
+        self.inbox.sent.connect(self.note_card_away)
         self.teams.space.background_clicked.connect(self.note_card_away)
         self.inbox.open_wanted.connect(self.note_to_open)
         self.away = AwayDesk(self)
@@ -1228,7 +1228,8 @@ class MainWindow(QMainWindow):
                 listed.answer.connect(self.list_answers.give)
                 self.list_answers.changed.connect(again)
             self.table.wants = self.list_answers.wants
-            self.table.turns = self.inbox_turns
+            turns = bitpet.weakly(self.inbox_turns)  # the table holds no window: closed, it goes at once
+            self.table.questions = lambda: asked() if (asked := turns()) is not None else {}
             self.table.decided.connect(self.list_answers.decide)
             self.table.look_asked.connect(self.look_from_row)
             self.table.pressed.connect(self.row_card_away)
@@ -3832,7 +3833,7 @@ class MainWindow(QMainWindow):
         self.inbox.box.read(note.id)
         return True
 
-    def note_card_away(self) -> None:
+    def note_card_away(self, *_: object) -> None:
         if self.note_card is not None and not self.note_card.isHidden():
             self.note_card.hide()
 

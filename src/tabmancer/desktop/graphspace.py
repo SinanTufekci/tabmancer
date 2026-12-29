@@ -3164,7 +3164,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         out = []
         for n in self.space.nodes.values():
             if n.gone is None and not (but and n.session == but):
-                spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * self.cam.s
+                spot, r = self.to_screen(n.x, n.y), (n.radius + 12.0) * self.cam.s
                 wide = max(r, 60.0)  # its name under it is wider than a small head
                 out.append(QRectF(spot.x() - wide, spot.y() - r, 2 * wide, 2 * r + 30.0).toAlignedRect())
         return out

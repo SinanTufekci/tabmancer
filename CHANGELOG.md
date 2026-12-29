@@ -3,6 +3,10 @@
 ## 0.9.0
 
 - **The robot has a new name: Tabmancer.** It was called Bit until 0.8.0; the same robot, and your settings stay as they are.
+- **A calmer inbox.** A question a session ends its turn with now stands on the session itself (a bubble on its face, its words
+  and `Answer` in its row, Up next), not in the inbox. The inbox lists what sessions leave on purpose, **Needs you** apart from
+  **To know**. A closed session's question is listed, and **Settings ▸ Questions in the inbox too** lists them all. Sessions
+  opened from now on are told to leave fewer notes.
 
 ## 0.8.0
 
