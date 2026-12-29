@@ -4,6 +4,7 @@
 - The robot is now called Tabmancer and looks new: a small necromancer with a tab for a head, a cape and a staff.
 - Open closed sessions and watch them come back in Space: Tabmancer brings its staff down and their faces gather again.
 - The inbox is calmer: a question a turn ends with stands on its session; the inbox keeps what was left for you.
+- The window opens sooner: with a few busy teams, about two seconds instead of ten.
 - Throw it and it leaves a green line; from high up it lands on one knee.
 
 ## 0.8.0

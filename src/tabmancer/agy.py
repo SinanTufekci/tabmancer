@@ -1698,8 +1698,15 @@ def barred(model: str) -> bool:
     return is_claude(model) or bool(GPT_WORDS.search(model or ""))
 
 
+_exe = ""  # where agy was found last
+
+
 def installed() -> bool:
-    return shutil.which("agy") is not None
+    """Whether agy is there. Asked at each reading: every folder of PATH is looked through only while it is not where it was."""
+    global _exe
+    if not _exe or not os.path.isfile(_exe):
+        _exe = shutil.which("agy") or ""
+    return bool(_exe)
 
 
 def chain() -> tuple[str, ...]:

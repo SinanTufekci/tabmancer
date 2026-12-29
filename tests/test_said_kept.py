@@ -1,14 +1,17 @@
 """What the teams said, kept on the disk between two dashboards (teams.keep_said), and a first reading that does not
 wait for it (TeamState.heard)."""
 
+import contextlib
 import json
 import os
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 
-from tabmancer import alerts, config, store, teams, tokens
+from tabmancer import alerts, config, store, teambus, teams, tokens
 from tabmancer import sessions as S
 
 
@@ -180,3 +183,44 @@ def test_counted_tokens_are_saved_only_where_they_were_counted(monkeypatch, tmp_
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "one"))
     tokens.save()
     assert set(config.read_json(tokens.CACHE_FILE)["entries"]) == {"one", "new"}
+
+
+def test_two_windows_saving_at_once_leave_a_whole_file(kept):
+    """The last one's stays; whoever reads meanwhile finds the one or the other, never half of one."""
+    kept.dashboard()
+    texts = [json.dumps({"stamp": teams._said_stamp(), "entries": {f"{n}": {"words": f"{n}" * 200_000}}}) for n in range(2)]
+    code = "import sys\nfrom tabmancer import config, teams\ntext = sys.stdin.read()\nfor _ in range(40):\n    try:\n        config.write_text(teams.SAID_FILE, text)\n    except OSError:\n        pass"
+    writers = []
+    for text in texts:
+        writers.append(subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, text=True))
+        writers[-1].stdin.write(text)
+    for writer in writers:
+        writer.stdin.close()
+    seen = set()
+    while any(writer.poll() is None for writer in writers):
+        with contextlib.suppress(PermissionError):  # being replaced
+            seen.add(kept.file().read_text(encoding="utf-8"))
+    seen.add(kept.file().read_text(encoding="utf-8"))
+    assert all(isinstance(json.loads(text)["entries"], dict) for text in seen)
+    assert kept.file().read_text(encoding="utf-8") in texts and not list(kept.file().parent.glob("*.tmp"))
+
+
+def test_messages_are_made_again_only_when_something_is_said(kept, monkeypatch, tmp_path):
+    monkeypatch.setenv("TABMANCER_BUS_DIR", str(tmp_path / "bus"))
+    team = teams.new_team("shop", str(tmp_path), "Build it", teams.parse_members("api: endpoints"))
+    who = {"api": S.Session(session_id="one", path=kept.path, cwd=str(tmp_path))}
+    first = teams.conversation(team, who, {})
+    again = teams.conversation(team, who, {})
+    assert first == again and first is not again and all(a is b for a, b in zip(first, again, strict=True))
+    with kept.path.open("a", encoding="utf-8", newline="") as f:
+        f.write(lines(sends("more", 1)))
+    assert [m.text for m in teams.conversation(team, who, {})] == [*(m.text for m in first), "more"]
+    teambus.install("shop", created=team.created, members=["lead", "api"])
+    teambus.send("shop", "lead", "api", "by the bus")
+    told = teams.conversation(team, who, {})
+    assert (told[-1].text, told[-1].delivered) == ("by the bus", False)
+    teambus.unread("shop", "api", mark_read=True)
+    assert teams.conversation(team, who, {})[-1].delivered
+    team.members = [m for m in team.members if m.name != "api"]
+    team.members[0].name = "one"
+    assert teams.conversation(team, {"one": who["api"]}, {})[0].receiver == "one"
