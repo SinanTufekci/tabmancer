@@ -69,6 +69,16 @@ def window(qapp):
         qapp.processEvents()
 
 
+def until(qapp, so, what: str, seconds: float = 20.0) -> None:
+    """The window puts the card in its place on a turn of the event loop after a panel moved (Stage.later). Which turn is
+    Qt's affair: one as a rule, two now and then, more on a busy runner (seen on CI)."""
+    end = time.monotonic() + seconds
+    while not so():
+        assert time.monotonic() < end, what
+        qapp.processEvents()
+        time.sleep(0.005)
+
+
 def test_what_it_says_at_each_stage():
     def said(stage, **more):
         return updatecard.telling(now(stage, **more), "the command")
@@ -192,13 +202,10 @@ def test_it_stands_on_the_bar_under_the_right_column_and_beside_the_preview(qapp
     assert (card.geometry().left(), card.geometry().right()) == (column.left(), column.right())
     assert card.geometry().bottom() < canvas.zoom_hud.y() and card.y() > column.bottom()
     canvas.open_preview()
-    qapp.processEvents()
-    qapp.processEvents()
-    assert card.geometry().right() < canvas.right_hud.x()
+    until(qapp, lambda: card.geometry().right() < canvas.right_hud.x(), "the card stands over the preview")
     canvas.close_preview()
     canvas.set_mode("list")
-    qapp.processEvents()
-    qapp.processEvents()
+    until(qapp, lambda: card.geometry().right() > canvas.right_hud.x() and card.top == card.floor, "the card has not gone to the list's corner")
     shown.update_told(now("ready"))
     assert card.scene is None  # over the table's rows: the words alone
 
@@ -239,13 +246,10 @@ def test_the_inbox_leaves_it_the_room_for_its_scene_and_has_it_back(qapp, window
     shown.update_told(now("ready"))
     assert card.scene is not None and hud.isVisible() and hud.height() < offered and hud.geometry().bottom() < card.y()
     canvas.open_preview()  # the card goes beside it: nothing to leave
-    qapp.processEvents()
-    qapp.processEvents()
-    assert card.geometry().right() < canvas.right_hud.x()
+    until(qapp, lambda: card.geometry().right() < canvas.right_hud.x(), "the card stands over the preview")
     canvas.close_preview()
-    qapp.processEvents()
-    qapp.processEvents()
-    assert hud.geometry().bottom() < card.y()
+    until(qapp, lambda: card.geometry().right() > canvas.right_hud.x(), "the card has not come back")
+    until(qapp, lambda: hud.geometry().bottom() < card.y(), "the inbox lies over the card")
     card.put_away()
     assert hud.geometry() == was
 
