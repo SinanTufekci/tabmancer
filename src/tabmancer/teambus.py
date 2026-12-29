@@ -345,10 +345,10 @@ RUNNING, GONE, UNKNOWN = "running", "gone", "unknown"  # what asking about a pro
 ERROR_INVALID_PARAMETER = 87  # OpenProcess on a pid no process has
 
 
-def _windows_query(pid: int) -> tuple[str, int | None]:
-    """(RUNNING, its start time) / (GONE, None) / (UNKNOWN, None) for a pid on Windows. GONE only when
-    Windows says so: no process has the pid, or it has exited. A refused question (agy's terminal
-    sandbox denies OpenProcess on processes outside it) is UNKNOWN, never GONE."""
+@functools.cache
+def _process_calls():
+    """Windows' calls about processes, made once: every WinDLL is a class of its own with one more for each call, some 100
+    objects in cycles, and the dashboard asks about each session every two seconds."""
     import ctypes
     from ctypes import wintypes
 
@@ -357,8 +357,22 @@ def _windows_query(pid: int) -> tuple[str, int | None]:
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
     kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    for call in (kernel32.Process32FirstW, kernel32.Process32NextW):
+        call.argtypes = [wintypes.HANDLE, ctypes.POINTER(_entry_type())]
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return kernel32
 
+
+def _windows_query(pid: int) -> tuple[str, int | None]:
+    """(RUNNING, its start time) / (GONE, None) / (UNKNOWN, None) for a pid on Windows. GONE only when
+    Windows says so: no process has the pid, or it has exited. A refused question (agy's terminal
+    sandbox denies OpenProcess on processes outside it) is UNKNOWN, never GONE."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = _process_calls()
     handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         return (GONE if ctypes.get_last_error() == ERROR_INVALID_PARAMETER else UNKNOWN), None
@@ -446,12 +460,7 @@ def _windows_parent(pid: int) -> tuple[int, str] | None:
     from ctypes import wintypes
 
     Entry = _entry_type()
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32 = _process_calls()
     snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not snapshot or snapshot == wintypes.HANDLE(-1).value:
         return None

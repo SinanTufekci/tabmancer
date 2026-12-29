@@ -15,6 +15,7 @@ Nothing here changes a process, and nothing of a command line is read. Not on Wi
 from __future__ import annotations
 
 import ctypes
+import functools
 import sys
 import threading
 import time
@@ -50,9 +51,26 @@ class Info(ctypes.Structure):
                 ("restartable", wintypes.BOOL)]
 
 
+@functools.cache
+def _calls() -> tuple:
+    """(kernel32, psapi), made once: every WinDLL is a class of its own with one more for each call, some 100 objects in
+    cycles, and these are asked every few seconds for as long as a dashboard is open."""
+    psapi, kernel32 = (ctypes.WinDLL(name, use_last_error=True) for name in ("psapi", "kernel32"))
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    for call in (kernel32.Process32FirstW, kernel32.Process32NextW):
+        call.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    return kernel32, psapi
+
+
 def _enum() -> list[int] | None:
     """Every pid there is; None when Windows does not say."""
-    psapi = ctypes.WinDLL("psapi", use_last_error=True)
+    _, psapi = _calls()
     room = 4096
     while room <= MOST_PIDS:
         found, used = (wintypes.DWORD * room)(), wintypes.DWORD()
@@ -68,12 +86,7 @@ def _enum() -> list[int] | None:
 def _name(pid: int) -> str | None:
     """The file name of this process's executable, lower case; None where it cannot be opened (a
     protected one, or gone)."""
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
-                                                    ctypes.POINTER(wintypes.DWORD)]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32, _ = _calls()
     handle = kernel32.OpenProcess(QUERY_LIMITED, False, pid)
     if not handle:
         return None
@@ -88,12 +101,7 @@ def _name(pid: int) -> str | None:
 
 def _snapshot() -> dict[int, str] | None:
     """Every process's pid and executable name (lower case), from one Toolhelp snapshot; None when it fails."""
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32, _ = _calls()
     snapshot = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
     if not snapshot or snapshot == wintypes.HANDLE(-1).value:
         return None

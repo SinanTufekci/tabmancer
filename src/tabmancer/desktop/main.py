@@ -172,6 +172,7 @@ from . import (
     teamgraph,
     teamkeysdialogs,
     tintmenu,
+    touch,
     tour,
     tray,
     unifiednew,
@@ -1539,6 +1540,18 @@ class MainWindow(QMainWindow):
             self.loaded()
         if len(self.words.strip()) >= search.SHORTEST:
             self.index_words()  # what the sessions said since
+        if not more and self.timer.isActive():
+            frame.collector().loaded()
+            if self.at_rest():
+                frame.collector().quiet()
+
+    def at_rest(self) -> bool:
+        """Out of sight; or nothing in it moves, and nobody has touched it for half a minute (a touch is told once in
+        touch.REST_MS)."""
+        if self.isMinimized() or not self.isVisible():
+            return True
+        return (time.monotonic() - self.away.last_touch > touch.REST_MS / 1000 + 30 and not self.teams.space.frames.isActive()
+                and not self.pet.life.moving() and QApplication.activeModalWidget() is None)
 
     def reading_told(self, step: str, done: int, of: int, read: Read | None = None) -> None:
         """The first reading under way (DashboardStore.progress): in Loading and in the top bar."""
