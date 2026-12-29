@@ -41,7 +41,9 @@ BETTER_RULES = (
     "You also see the project's files and the start of its README. Where the text plainly speaks of a part that one of "
     "these files or folders is, name it in the rewrite; when you are not sure which it is, leave the user's word as it "
     "is. Never write the project folder's path: the work starts in it. Never write remarks about the text itself, such "
-    "as what it does not say. Keep its line breaks, lists, code and quotes as they are.")
+    "as what it does not say. Loose, spoken or misspelt wording is not clear yet: put it in order, in plain correct "
+    "sentences, each matter on its own line where there are several, with what must stay as it is and what is to be "
+    "reported said apart. Lists, code and quotes that are there already stay as they are.")
 ASK_LINE = re.compile(r"^[\s*_#>-]*ask[\s*_]*:[\s*_]*(.*?)[\s*_]*$", re.IGNORECASE)
 NO_ASK = re.compile(r"^\W*(?:none|nothing|no questions?|n/a|yok)?\W*$", re.IGNORECASE)
 FENCE = re.compile(r"^```[a-z]*\n(.*)\n```$", re.DOTALL)
