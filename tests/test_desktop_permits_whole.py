@@ -41,18 +41,19 @@ def hooks():
 @pytest.fixture
 def world(made_window, tmp_path, monkeypatch):  # noqa: F811
     """The window with one session that needs your OK, and that session's tab."""
-    window, node = made_window, needy(made_window)
-    monkeypatch.setattr(test_asking, "SID", node.session)
-    tab = Tab(tmp_path / "claude-home")
-    tab.window, tab.node = window, node
-    monkeypatch.setattr(sessions, "_registry_sessions", lambda: [json.loads(tab.file.read_text(encoding="utf-8"))])
-    real = listrows.state_of
-    monkeypatch.setattr(listrows, "state_of", lambda session: "needs" if session.session_id == node.session else real(session))
-    tab.says("waiting")
-    yield tab
-    for run in tab.ran:
-        run.kill()
-        run.communicate()
+    with monkeypatch.context() as patched:  # undone while the demo's world is up, or its stand-in outlives it (conftest)
+        window, node = made_window, needy(made_window)
+        patched.setattr(test_asking, "SID", node.session)
+        tab = Tab(tmp_path / "claude-home")
+        tab.window, tab.node = window, node
+        patched.setattr(sessions, "_registry_sessions", lambda: [json.loads(tab.file.read_text(encoding="utf-8"))])
+        real = listrows.state_of
+        patched.setattr(listrows, "state_of", lambda session: "needs" if session.session_id == node.session else real(session))
+        tab.says("waiting")
+        yield tab
+        for run in tab.ran:
+            run.kill()
+            run.communicate()
 
 
 def switch(window, on: bool) -> None:

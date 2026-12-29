@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from conftest import left_stand_ins
 
 import tabmancer
 from tabmancer import actions, cli, doctor, launch, shutdowns
@@ -120,3 +121,14 @@ def test_what_saves_itself_as_the_run_ends_writes_the_runs_own_folders_never_you
     saved = Path(said.read_text())
     assert yours not in saved.parents and not list(yours.iterdir())
     assert not saved.exists()  # and the run's folders are taken away again
+
+
+def test_a_stand_in_of_the_demo_left_in_place_is_found(monkeypatch, tmp_path):
+    """conftest's stand_ins_taken_away: what a world of the demo's would leave behind it."""
+    from tabmancer import demo, updates
+
+    assert left_stand_ins() == []
+    fake = next(value for module, name, value in demo.stand_ins(tmp_path, [], print)
+                if module is updates and name == "check_now")
+    monkeypatch.setattr(updates, "check_now", fake)
+    assert "tabmancer.updates.check_now" in left_stand_ins()

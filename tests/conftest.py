@@ -144,8 +144,7 @@ async def workers_done(pilot, app, *groups: str, seconds: float = 20) -> None:
         await pilot.pause(0.05)
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_runtest_teardown(item):
+def let_windows_go() -> None:
     """The windows a test closed are let go now: deleteLater waits for an event loop, and no test runs one, so every
     window stayed till the end (a file of Space tests held 640 MB for it, 210 without)."""
     widgets = sys.modules.get("PySide6.QtWidgets")
@@ -153,6 +152,48 @@ def pytest_runtest_teardown(item):
         from PySide6.QtCore import QEvent
 
         widgets.QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def left_stand_ins() -> list[str]:
+    """The names of tabmancer that still hold one of the demo's stand-ins (demo.stand_ins, as_found, made_up)."""
+    demo = sys.modules.get("tabmancer.demo")
+    if demo is None:
+        return []
+    left = []
+    for where, module in list(sys.modules.items()):
+        if not where.startswith("tabmancer.") or module is demo:
+            continue
+        for name, value in list(vars(module).items()):
+            if value is demo.no_handover or (type(value) is type(left_stand_ins) and value.__module__ == demo.__name__
+                                             and "<locals>" in value.__qualname__):
+                left.append(f"{where}.{name}")
+    return left
+
+
+# Each name a stand-in was found under after a test, with the first test of that unbroken run.
+_STAND_INS_SINCE: dict[str, str] = {}
+_STAND_INS_SAID: set[str] = set()
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """After the fixtures are torn down: the windows are let go, and at a file's end everything the demo stood in
+    for is real again, or the file fails, naming the test. A test that monkeypatches such a name while the demo's world
+    is up keeps the stand-in as the old value: the world puts the real one back first, then monkeypatch the stand-in,
+    for every later test of the process (test_desktop_updatecard, then test_winsetup failed for it, 2026-12-29).
+    Inside the world, use `with monkeypatch.context()`."""
+    yield
+    let_windows_go()
+    left = left_stand_ins()
+    for name in [name for name in _STAND_INS_SINCE if name not in left]:
+        del _STAND_INS_SINCE[name]
+    for name in left:
+        _STAND_INS_SINCE.setdefault(name, item.nodeid)
+    if nextitem is not None and nextitem.path == item.path:
+        return  # a world the whole file shares may still be up
+    new = [name for name in left if name not in _STAND_INS_SAID]
+    _STAND_INS_SAID.update(new)
+    assert not new, "stand-ins of the demo left in place: " + ", ".join(f"{name} (since {_STAND_INS_SINCE[name]})" for name in new)
 
 
 def demo_as_of_now(monkeypatch) -> None:

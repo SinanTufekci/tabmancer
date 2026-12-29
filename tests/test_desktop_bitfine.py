@@ -108,7 +108,8 @@ def test_with_its_jetpack_the_flames_come_out_under_it_and_bit_itself_stays_the_
     under = range(FLOOR + 1, burning.height())
     assert not any(plain.pixelColor(x, y).alpha() for y in under for x in range(98))
     hot = [(x, y) for y in under for x in range(98) if burning.pixelColor(x, y).alpha() > 60]
-    assert len(hot) > 20 and burning.pixelColor(*hot[0]).red() > burning.pixelColor(*hot[0]).blue()
+    fire = burning.pixelColor(*hot[0])
+    assert len(hot) > 20 and fire.green() > fire.red() and fire.green() > fire.blue()  # the spirit's green
     assert not any(burning.pixelColor(x, burning.height() - 1).alpha() > 40 for x in range(98))  # none cut off
     out = bitfine.nozzles(pose)
     assert abs((out[0].x() + out[1].x()) / 2 - BOX[0] / 2) < 0.01 and out[0].y() == out[1].y()  # one on each side
