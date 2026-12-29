@@ -42,8 +42,9 @@ def qapp() -> QApplication:
 
 
 @pytest.fixture
-def window(qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], main.MainWindow]]:
-    """The window over the demo's made-up world; it acts."""
+def window(qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[..., main.MainWindow]]:
+    """The window over the demo's made-up world; it acts. tour: a first start, over which the Quick Tour opens 0.9 s after the
+    window. Elsewhere it is over: on a slow runner it stood there before the test asked for the day, and no card came."""
     for name in frame.DEMO_ENV:  # demo.prepare points these at its own home
         monkeypatch.setenv(name, os.environ.get(name, ""))
     live = made_up.prepare(tmp_path)
@@ -54,7 +55,9 @@ def window(qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(alerts, "newer_tabmancer", lambda told: None)
     made = []
 
-    def make() -> main.MainWindow:
+    def make(tour: bool = False) -> main.MainWindow:
+        if not tour:
+            frame.save_tutorial_seen()
         shown = main.MainWindow(start=True, poll_ms=HOUR)
         shown.resize(1500, 950)
         shown.show()
@@ -111,6 +114,7 @@ def test_answered_in_another_window_the_card_goes_and_the_day_stays(window, unas
 def test_it_goes_by_itself_once_answered_and_where_the_window_only_watches_now(window, unasked):
     shown = window()
     shown.ask_wrapped_day()
+    assert shown.asking_the_day()
     wrapdays.choose(2, date.today())
     shown.front.tell_wrapped()
     assert shown._day_card is None and shown.pet.isVisible()
@@ -237,7 +241,7 @@ def test_w_opens_one_window(qapp, window, monkeypatch):
 
 
 def test_it_comes_after_the_tour(qapp, window, unasked):
-    shown = window()
+    shown = window(tour=True)
     until(qapp, lambda: shown._tour is not None)  # a first start: it opens by itself
     shown.ask_wrapped_day()
     assert not shown.asking_the_day()  # not over it
@@ -251,7 +255,7 @@ def told(shown) -> str:
 
 
 def test_first_the_tour_then_the_newer_version_then_the_day(qapp, window, unasked):
-    shown = window()
+    shown = window(tour=True)
     shown.resize(1000, 700)  # there its card would lie over the tour's Next
     until(qapp, lambda: shown._tour is not None)
     shown.show_update("9.9.9", "the command", defer_while_loading=True)
@@ -269,7 +273,7 @@ def test_first_the_tour_then_the_newer_version_then_the_day(qapp, window, unaske
 
 
 def test_a_tour_by_hand_has_the_window_to_itself_and_all_comes_back(qapp, window, unasked):
-    shown = window()
+    shown = window(tour=True)
     shown.resize(1000, 700)
     until(qapp, lambda: shown._tour is not None)
     shown._tour.dismiss()
@@ -298,7 +302,7 @@ def test_a_tour_by_hand_has_the_window_to_itself_and_all_comes_back(qapp, window
 
 
 def test_an_update_under_way_does_not_wait_for_the_tour(qapp, window, unasked, monkeypatch):
-    shown, placed = window(), []
+    shown, placed = window(tour=True), []
     until(qapp, lambda: shown._tour is not None)
     shown.show_update("9.9.9", "the command", defer_while_loading=True)
     begun = []
