@@ -2,9 +2,11 @@
 
 import os
 import sys
+import time
+from datetime import timedelta
 
 import pytest
-from conftest import modules_gone
+from conftest import demo_as_of_now, modules_gone
 
 from tabmancer import cli, demo, teambus
 
@@ -167,3 +169,19 @@ def test_a_team_started_comes_up_whatever_its_members_run_on(tmp_path, monkeypat
     assert {name: (one.cli, one.exit, one.live_state) for name, one in playing.items()} == {
         "lead": ("claude", sessions.Exit.RUNNING, "idle"), "api": ("claude", sessions.Exit.RUNNING, "idle"),
         "ui": ("agy", sessions.Exit.RUNNING, "idle")}
+
+
+def test_the_tests_demo_is_as_of_now_however_long_ago_it_was_imported(tmp_path, monkeypatch):
+    """Its sessions' ends are counted from its import, and a run of every test takes longer than one may be silent."""
+    for name in demo.ENVIRON:
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    hour = 3600
+    monkeypatch.setattr(demo, "NOW", demo.NOW - hour)
+    monkeypatch.setattr(demo, "SHUTDOWN", demo.SHUTDOWN - timedelta(seconds=hour))
+    monkeypatch.setattr(demo, "SESSIONS", [(*first, ended - hour, branch) for *first, ended, branch in demo.SESSIONS])
+    demo_as_of_now(monkeypatch)
+    demo.prepare(tmp_path)
+    ago = {path.stem: time.time() - path.stat().st_mtime for path in tmp_path.rglob("*.jsonl")}
+    assert 55 < ago["cli-tool"] < 90 and 235 < ago["api-server"] < 270
+    down = demo.SHUTDOWN.timestamp()
+    assert [round(down - ended) for sid, *_, ended, _ in demo.SESSIONS if sid in ("pcb-router", "web-app")] == [30, 12]

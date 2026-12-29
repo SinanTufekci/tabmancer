@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
-from conftest import sessions_read
+from conftest import sessions_read, workers_done
 
 from tabmancer import accounts, actor, claudeupdate, config, toast, usage, wrapped
 from tabmancer.app import SessionPicker
@@ -150,8 +150,9 @@ async def test_a_queued_handover_is_handed_over_once(fake_home, monkeypatch, fir
 
 
 async def tick(app, pilot) -> None:
+    await workers_done(pilot, app, "actor")  # the clock's own look, should one be on its way
     app.tick_actor()
-    await app.workers.wait_for_complete()
+    await workers_done(pilot, app)
     await pilot.pause(0.1)
 
 

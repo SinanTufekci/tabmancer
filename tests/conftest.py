@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -119,6 +120,17 @@ async def sessions_read(pilot, app, *ids: str) -> None:
     await wait_until(pilot, lambda: all(sid in app.sessions for sid in ids), "the sessions")
 
 
+async def workers_done(pilot, app, *groups: str, seconds: float = 20) -> None:
+    """Till no worker of these groups (none named: of any) is at work, by the clock. Not workers.wait_for_complete():
+    a group is exclusive, so a refresh asked for while the mount's own still runs (under load) cancels that one, and
+    waiting on a cancelled worker raises WorkerCancelled. A test that asks for one more waits here before it too: a
+    cancelled worker's thread runs on, and would write what it read after the test's own."""
+    end = time.monotonic() + seconds
+    while busy := [worker.name for worker in app.workers if (not groups or worker.group in groups) and not worker.is_finished]:
+        assert time.monotonic() < end, busy
+        await pilot.pause(0.05)
+
+
 @pytest.hookimpl(trylast=True)
 def pytest_runtest_teardown(item):
     """The windows a test closed are let go now: deleteLater waits for an event loop, and no test runs one, so every
@@ -128,6 +140,19 @@ def pytest_runtest_teardown(item):
         from PySide6.QtCore import QEvent
 
         widgets.QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+
+
+def demo_as_of_now(monkeypatch) -> None:
+    """The demo's sessions ended so many minutes before it was imported: a moment ago for `tabmancer --demo`, but in a
+    run of the whole suite many minutes ago. Four minutes in, cli-tool, at work a minute ago, had 'gone quiet'
+    (seen on CI). Its times are moved to now, all by as much; put back after the test."""
+    demo = sys.modules.get("tabmancer.demo")
+    if demo is None:
+        return  # imported by the test itself: as of then
+    late = time.time() - demo.NOW
+    monkeypatch.setattr(demo, "NOW", demo.NOW + late)
+    monkeypatch.setattr(demo, "SHUTDOWN", demo.SHUTDOWN + timedelta(seconds=late))
+    monkeypatch.setattr(demo, "SESSIONS", [(*first, ended + late, branch) for *first, ended, branch in demo.SESSIONS])
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +186,7 @@ def isolated(monkeypatch, tmp_path):
     def no_detach(argv, home):
         raise AssertionError("a test started the window on its own: stand in for launch.detach_window")
 
+    demo_as_of_now(monkeypatch)
     monkeypatch.setattr(subprocess, "Popen", NoInstalls)  # run goes through it too
     monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False: [])
     monkeypatch.setattr(summarize, "ask", no_model)  # reports fall back

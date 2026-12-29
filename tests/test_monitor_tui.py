@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import time
 from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
 import test_monitor
-from conftest import sessions_read, wait_until
+from conftest import sessions_read, wait_until, workers_done
 from rich.text import Text
 
 from tabmancer import (
@@ -36,16 +35,6 @@ shop = test_monitor.shop  # test_monitor.py's fixture
 
 async def settle(pilot, app) -> None:
     await wait_until(pilot, lambda: isinstance(app.screen, TeamMonitor) and app.screen.view is not None, "the monitor")
-
-
-async def workers_done(pilot, app, *groups: str, seconds: float = 20) -> None:
-    """Till no worker of these groups is at work, by the clock. Not workers.wait_for_complete(): a
-    group is exclusive, so a refresh asked for while the mount's own still runs (under load) cancels
-    that one, and waiting on a cancelled worker raises WorkerCancelled."""
-    end = time.monotonic() + seconds
-    while busy := [worker.name for worker in app.workers if worker.group in groups and not worker.is_finished]:
-        assert time.monotonic() < end, busy
-        await pilot.pause(0.05)
 
 
 @pytest.mark.parametrize("size", [(120, 30), (200, 50)])

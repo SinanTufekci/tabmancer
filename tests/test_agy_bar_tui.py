@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import test_agy_bar
+from conftest import workers_done
 from test_agy_bar import read
 from test_agy_picker import BOTH_OUT, HYDROGEN, NEON, TABLE
 
@@ -24,8 +25,9 @@ async def test_the_top_bar_shows_agy_only_while_it_is_used_and_first_when_it_is_
         await pilot.pause(0.1)
         shown = lambda: str(app.topbar.query_one("#usage").content)
         assert not app.uses_agy()
+        await workers_done(pilot, app, "usage")  # the mount's own reading
         app.refresh_usage()
-        await app.workers.wait_for_complete()
+        await workers_done(pilot, app, "usage")
         assert app.agy_bar == {}  # no agy session: agy's quota is not even read
         app.sessions["g"] = Session(session_id="g", path=None, cli="agy", model=NEON, exit=Exit.RUNNING)
         assert app.uses_agy()
