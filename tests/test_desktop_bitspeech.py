@@ -4,8 +4,12 @@ Bit speaks of as ticked in its menu. In windows no screen shows. Skipped without
 
 import dataclasses
 import importlib
+import itertools
+import math
 import os
+import random
 import time
+import types
 
 import pytest
 
@@ -15,7 +19,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
@@ -448,3 +452,137 @@ def test_it_goes_with_its_menu_open(by_clock):
     menu.popup(QPoint(5, 5))
     by_clock.out_of_sight()
     assert not menu.isVisible() and by_clock.menu is None
+
+
+# --- it stands still
+
+
+@pytest.fixture
+def moving(speech, monkeypatch):
+    """The bubble with a clock of its own: moving(over, seconds, ...) says the same words on and on; where its body was."""
+    clock = [1000.0]
+    monkeypatch.setattr(bitspeech, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    speech.lively = True
+
+    def go(over, seconds=1.0, words="Two of the maps team have finished", **more):
+        seen = []
+        for k in range(max(1, round(seconds * 60))):
+            clock[0] += 1 / 60
+            speech.say(words, look.TEXT, over(k / 60) if callable(over) else over, 41, **more)
+            seen.append(QRectF(speech.stood))
+        return seen
+
+    go.clock = clock
+    return go
+
+
+def test_it_stands_while_bit_only_stirs_and_its_tail_goes_on_to_bit(speech, moving):
+    moving(bit(400, 300), 1.0)
+    tips = []
+
+    def stirs(t):
+        tips.append((speech.tip() + QPointF(speech.pos())).x())
+        return bit(400 + round(18 * math.sin(3 * t)), 300 + round(4 * math.sin(5 * t)))
+
+    first = moving(stirs, 3.0)
+    assert max(math.dist(first[0].topLeft().toTuple(), body.topLeft().toTuple()) for body in first) <= 3  # made room for it once
+    seen = moving(stirs, 5.0)
+    assert len({body.topLeft().toTuple() for body in seen}) == 1 and max(tips) - min(tips) > 30
+
+
+def test_it_goes_softly_after_bit_and_never_over_its_face(speech, moving):
+    way = lambda t: bit(200 + round(150 * t), 400 - round(110 * t))
+    moving(way(0), 0.5)
+    for back in (False, True):
+        seen = []
+        for k in range(120):
+            over = way(2 - k / 60 if back else k / 60)
+            seen += moving(over, 1 / 60)
+            assert not speech.stood.toRect().intersects(over.adjusted(12, 17, -12, -14)) and speech.way == "over"
+        assert max(math.dist(a.topLeft().toTuple(), b.topLeft().toTuple()) for a, b in itertools.pairwise(seen)) < 8
+    moving(way(0), 1.0)
+    assert abs(speech.stood.center().x() - way(0).center().x()) <= bitspeech.ALONG + 1  # it came after it
+    assert not speech.timer.isActive() or speech.coming()
+
+
+def test_heads_that_move_leave_an_open_bubble_where_it_is(speech, moving):
+    heads: list[QRect] = []
+    keep = lambda: heads
+    speech.heads = lambda: keep
+    off = QRect(455, 300, 40, 10)
+    [*_, last] = moving(bit(380, 300), 1.0, off=off)
+    side = speech.way
+    heads.append(last.toRect())  # one comes under it
+    assert moving(bit(380, 300), 1.0, off=off)[-1] == last and speech.way == side
+    speech.hush()
+    moving.clock[0] += 1
+    heads[:] = [last.toRect()]
+    moving(bit(380, 300), 0.5, off=off)
+    assert not speech.stood.toRect().intersects(heads[0])  # as it opens it keeps off them
+
+
+def test_where_the_top_begins_it_does_not_go_back_and_forth(speech, moving):
+    moving(bit(430, 95), 0.5)
+    ways = set()
+    for k in range(300):
+        moving(bit(417 + round(30 * math.sin(k / 9)), 88 + round(6 * math.sin(k / 5))), 1 / 60)
+        ways.add(speech.way)
+    assert len(ways) == 1
+
+
+def test_with_no_room_left_it_slides_to_another_side_once(speech, moving, host):
+    moving(bit(200, 45), 0.5)
+    assert speech.way == "right"
+    seen, ways = [], []
+    for k in range(400):
+        seen += moving(bit(min(820, 200 + 2 * k), 45), 1 / 60)
+        ways.append(speech.way)
+    assert ways[-1] == "left" and len([1 for a, b in itertools.pairwise(ways) if a != b]) == 1
+    assert max(math.dist(a.topLeft().toTuple(), b.topLeft().toTuple()) for a, b in itertools.pairwise(seen)) < 30  # it slides
+    assert host.rect().contains(speech.stands)
+    speech.lively = False
+    moving(bit(200, 45), 1 / 60)
+    assert host.rect().contains(speech.stands) and speech.speed == (0.0, 0.0)  # at once where nothing may move
+
+
+def test_the_side_is_the_one_for_where_bit_is_going(speech, moving):
+    to = bit(300, 45)  # no room over it there
+    moving(bit(300, 400), 0.2, to=to)
+    way = speech.way
+    assert way == "right"
+    for k in range(60):
+        moving(bit(300, 400 - round(355 * k / 59)), 1 / 60, to=to)
+        assert speech.way == way
+
+
+def test_the_next_words_take_the_same_side_and_their_edge_stays(speech, moving):
+    moving(bit(400, 300), 1.0)
+    low = speech.stood.bottom()
+    moving(bit(400, 300), 1.0, words=LONG)
+    assert speech.way == "over" and speech.stood.bottom() == low and speech.stood.height() > 60
+    speech.hush()
+    moving.clock[0] += 3
+    head = QRect(470, 300, 40, 40)
+    speech.way = "left"  # the last ones were there
+    moving(bit(400, 300), 0.5, off=head)
+    assert speech.way == "left"
+    speech.hush()
+    moving.clock[0] += bitspeech.AGAIN + 1
+    moving(bit(400, 300), 0.5)
+    assert speech.way == "over"  # long ago: as if there had been none
+
+
+def test_bit_says_where_it_is_going():
+    life = bitpet.Life(random.Random(3))
+    life.set_ledges([bitpet.Ledge("floor", 0.0, 200.0, 100.0)])
+    life.put_on("floor", 0.2)
+    assert life.bound_for() is None
+    life.start_hover(200.0, 100.0, air_spot=(120.0, 40.0), hold_frames=60)
+    assert life.bound_for() == (120.0, 40.0)
+    life._begin_hover_descent()
+    life.beat += 1
+    assert life.bound_for() == life.hover_end[0]
+    life.rest()
+    life.put_on("floor", 0.1)
+    life.run_to((150.0, 100.0), "call")
+    assert life.bound_for() == (150.0, 100.0)

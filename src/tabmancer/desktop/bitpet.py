@@ -931,6 +931,17 @@ class Life:
         trait = bitmoves.TRAITS.get(self.action)
         return trait.speed if trait else 0.0
 
+    def bound_for(self) -> Spot | None:
+        """Where it is on its way to; hovering, what it floats round. None: nowhere in particular."""
+        if self.action == "hover":
+            asc, hold, _ = self.hover_phase
+            if self.beat > asc + hold:
+                return self.hover_end[0] if self.hover_end is not None else None
+            return None if self.hover_follow else self.visit_to if self.visiting else self.hover_spot
+        if self.ahead is not None or self.goal is not None:
+            return self.ahead or self.goal
+        return self.hop[1] if self.action == "hop" and self.hop is not None else None
+
     # --- what starts a move ----------------------------------------------------------------------
 
     def start(self, action: str, frames: int) -> None:
@@ -2746,8 +2757,9 @@ class Stage(QObject):
         self.card.hide()
 
     def speak(self, words: str, colour: str, over: QRect, off: QRect | None = None, spoken: Spoken | None = None, *,
-              face: bool = True) -> None:
-        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off, spoken=spoken, face=face)
+              face: bool = True, to: QRect | None = None) -> None:
+        """to: where Bit is going."""
+        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off, spoken=spoken, face=face, to=to)
         self.raise_all()
 
     def hush(self) -> None:
@@ -2895,7 +2907,9 @@ class Pet(QWidget):
             return
         over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
                                                           SPRITE_W, SPRITE_H)
-        stage.speak(*self.speech, over, self.head_of(self.visited) if self.life.there() else None, self.spoken, face=not self.at.isNull())
+        stage.speak(*self.speech, over, self.head_of(self.visited) if self.life.there() else None, self.spoken, face=not self.at.isNull(),
+                    to=None if self.at.isNull() or (to := self.life.bound_for()) is None else
+                    QRect(area.x() + round(to[0] * OCTANT), area.y() + round(to[1] * OCTANT), SPRITE_W, SPRITE_H))
 
     # --- what the window tells it ----------------------------------------------------------------
 
