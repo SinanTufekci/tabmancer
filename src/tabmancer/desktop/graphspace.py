@@ -50,6 +50,7 @@ from datetime import date, datetime
 from functools import partial
 from itertools import pairwise
 from types import EllipsisType
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
@@ -148,6 +149,9 @@ from .teamgraph import (
     tinted,
     ui_px,
 )
+
+if TYPE_CHECKING:
+    from .loadspell import Gathering
 
 FRAME_MS = 16  # 60 a second, only while something moves
 QUICK_MS = 33  # a head's hop, or its going over into another state
@@ -717,6 +721,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.read = False  # told the teams once: till then it is reading them (never 'no teams yet')
         self.rng = random.Random(7)
         self.arrivals = Arrivals()  # a team just made: its heads on their way here, and dozing till their sessions open
+        self.gathering: Gathering | None = None  # the first reading's heads, drawn while they come together (loadspell)
         self.raising = Raising(self)  # closed sessions brought back, while they are on their way
         self.last_set: tuple = ([], None, 0, None)  # what set_members was told last
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
@@ -1529,6 +1534,15 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.wake()
         self.viewport_changed.emit()
 
+    def gather_in_squares(self, gathering: Gathering) -> None:
+        """gather, with the heads made of squares where they belong instead of flying there."""
+        self.gather({})
+        if self.gathered_till > self.now():
+            for n in self.space.alive():
+                n.born = -math.inf
+            self.gathering = gathering
+            gathering.begin(self.now())
+
     def gathered(self, now: float) -> float:
         """How far the words are up: none while the first heads fly home (gather), then all of them."""
         return clamp((now - self.gathered_till) / 0.35 + 1.0)
@@ -1675,6 +1689,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         )
         self.bring_in(now)
         raised = self.raising.step(now)
+        if self.gathering is not None:
+            self.gathering.step(now)
         full = self.reshaping(now)
         self.look_alive(now)
         if full or self.full:
@@ -2594,7 +2610,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         for n in order:
             if n.key in self.sprung or n.key in self.shutting:  # all of it is draw_alive's
                 continue
-            if self.raising.hides(n):  # in squares
+            if self.hides(n):  # in squares
                 continue
             if self.awake and n.live and n.key != YOU and n.gone is None:
                 self.draw_round(p, n, now)
@@ -2611,6 +2627,10 @@ class GraphSpace(Flights, Arranged, QWidget):
                 tr = tgt.radius + 8.0
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawEllipse(QPointF(tgt.x, tgt.y), tr, tr)
+
+    def hides(self, n: Node) -> bool:
+        """Whether its head is drawn by what brings it here, in squares."""
+        return self.raising.hides(n) or self.gathering is not None and self.gathering.hides(n)
 
     def dot_at(self, n: Node, now: float) -> tuple[QPointF, float, float]:
         """Where a dot is, its radius and how much of it shows (0 to 255), in the world's coordinates."""
@@ -2754,7 +2774,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         lit = self.neighbours(self.hovered) if self.hovered else set()
         for n in sorted(self.space.alive(), key=lambda n: (n.key in self.sprung, n.key in lit, n.live, n.lead)):
             sprung = n.key in self.sprung
-            if self.raising.hides(n) or not sprung and (n.key == YOU or not (n.live or n.key in self.shutting)):
+            if self.hides(n) or not sprung and (n.key == YOU or not (n.live or n.key in self.shutting)):
                 continue
             if not self.awake and not sprung and self.gaze_of(n.key, now) is None:
                 continue
@@ -3473,6 +3493,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.draw_over(p, now)
             self.draw_alive(p, now)
             self.raising.draw(p, now)
+            if self.gathering is not None:
+                self.gathering.draw(p, now)
             if has_flights:
                 self.draw_flights(p, now)
             self.draw_tops(p, now)

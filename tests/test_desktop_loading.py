@@ -23,7 +23,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import marks
-from tabmancer.desktop import bitpet, frame, loading, main, teamgraph
+from tabmancer.desktop import bitpet, frame, loading, loadspell, main, teamgraph
 from tabmancer.store import SESSIONS_STEP, TEAMS_STEP, Read
 
 STEP = 1 / 30
@@ -328,3 +328,50 @@ def test_a_window_that_goes_for_good_in_the_middle_of_it_is_not_told(qapp):
     assert not flight.down and not told and not flight.timer.isActive()
     flight.hush()
     bare.deleteLater()
+
+
+@pytest.mark.parametrize("kind", ["spell", "call"])
+@pytest.mark.parametrize("how", ["watched", "key", "resized", "quick", "at once", "failed"])
+def test_the_spells_leave_every_head_there_and_it_on_its_floor(qapp, window, monkeypatch, kind, how):
+    monkeypatch.setattr(loadspell, "LOOK", kind)
+    shown = window()
+    flown, space, snap = shown.loading, shown.teams.space, snapshot(shown)
+    clock = [space.now()]
+    space.now = lambda: clock[0]
+
+    def on(seconds):
+        for _ in range(round(seconds / STEP)):
+            clock[0] += STEP
+            step(shown, STEP)
+            space.on_frame()
+            space.grab()
+
+    if how != "at once":
+        on(1.2)
+        for n, s in enumerate(snap.sessions.values(), 1):
+            shown.reading_told(SESSIONS_STEP, n, 40, Read(s.session_id, s.project, n % 2 == 0))
+            on(STEP)
+        on(1.0)
+        assert flown.souls
+    if how == "failed":
+        flown.failed("no")
+        on(1.5)
+        assert flown.down and not flown.souls
+        return
+    flown.first_read = None if how == "quick" else -1e9
+    shown.take(shown.store, snap, False, "", more=True)
+    assert shown.snap is snap
+    if how != "at once":
+        assert space.gathering is not None and any(space.hides(n) for n in space.space.alive())
+        assert bool(space.gathering.souls) == (how != "quick")
+        on(0.5)
+    if how == "key":
+        QTest.keyClick(shown.windowHandle(), Qt.Key.Key_Shift)
+        assert space.gathering is None and not any(space.hides(n) for n in space.space.alive())
+    elif how == "resized":
+        shown.resize(1200, 800)
+        qapp.processEvents()
+    on(0.8)
+    assert space.gathering is None and space.gathered(clock[0] + 1) == 1.0
+    on(1.2)
+    assert shown.loading is None and not shown.pet.isHidden()
