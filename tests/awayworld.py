@@ -36,6 +36,7 @@ class Expected:
     waiting: set[str] = field(default_factory=set)  # waits for you
     done: set[str] = field(default_factory=set)  # finished while you were away
     stuck: set[str] = field(default_factory=set)  # stopped, and will not go on by itself
+    working: set[str] = field(default_factory=set)  # of done: the teams that are still at work
 
     @property
     def nothing(self) -> bool:
@@ -139,11 +140,35 @@ def night_team_done(w: World) -> tuple[datetime, Expected]:
 
 
 def member_asked(w: World) -> tuple[datetime, Expected]:
-    """2: the same night, but one member asked you something and has waited since."""
+    """2: the same night, but one member asked you something and has waited since. Both are said: the one that waits,
+    and the team's line for what the others finished."""
     asks = [w.asked(w.ago(9.5)), w.question(w.ago(7), "Which currency?")]
     _shop(w, lead=(_worked(w, 10, 3), "idle"), ui=(_worked(w, 9, 5), "idle"), api=(asks, ""))
     w.session("shop-api", asks, project="shop", live="waiting", waitingFor="input needed")
-    return w.ago(10.5), Expected(waiting={"shop-api"})
+    return w.ago(10.5), Expected(waiting={"shop-api"}, done={"shop"})
+
+
+def only_the_question(w: World) -> tuple[datetime, Expected]:
+    """2b: nothing else came of the team while you were away: the one that waits, and no line for the team."""
+    before = [w.asked(w.ago(12)), w.replied(w.ago(11))]
+    _shop(w, lead=(before, "idle"), ui=(list(before), "idle"))
+    w.session("shop-api", [w.asked(w.ago(9)), w.question(w.ago(8), "Which currency?")], project="shop", live="waiting",
+              waitingFor="input needed")
+    return w.ago(10), Expected(waiting={"shop-api"})
+
+
+def still_at_work(w: World) -> tuple[datetime, Expected]:
+    """A team that finished something while you were away and works on: its line says it is at work."""
+    at_work = [w.asked(w.ago(2)), w.calls(w.ago(0, 1))]
+    _shop(w, lead=(_worked(w, 8, 6), "idle"), api=(at_work, "busy"))
+    return w.ago(9), Expected(done={"shop"}, working={"shop"})
+
+
+def at_work_nothing_finished(w: World) -> tuple[datetime, Expected]:
+    """A team at work all along that finished nothing: no line."""
+    at_work = [w.asked(w.ago(8)), w.calls(w.ago(0, 1))]
+    _shop(w, lead=(list(at_work), "busy"), api=(at_work, "busy"))
+    return w.ago(9), Expected()
 
 
 def closed_alone(w: World) -> tuple[datetime, Expected]:
@@ -194,7 +219,7 @@ def before_you_left(w: World) -> tuple[datetime, Expected]:
     return w.ago(5), Expected()
 
 
-MORNINGS = (night_team_done, member_asked, closed_alone, limit_went_on, limit_still_there, only_talk,
+MORNINGS = (night_team_done, member_asked, only_the_question, still_at_work, at_work_nothing_finished, closed_alone, limit_went_on, limit_still_there, only_talk,
             shut_midway, two_days, before_you_left)
 
 # 7: how long away, and what comes of it: nothing, Bit's one line, or the summary opened.
