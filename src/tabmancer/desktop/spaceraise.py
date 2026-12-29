@@ -290,7 +290,7 @@ class Raising:
             if now >= begin:
                 one.sent = True
                 if one.sets_off > now:
-                    self.light.send(one.session, tip, to, now, one.sets_off - now, i, one.writes)
+                    self.light.send(one.session, tip, to, now, one.sets_off - now, i, len(self.rising) if one.writes else 0)
 
     def area(self, n: Node) -> QRect:
         spot, r = self.space.to_screen(n.x, n.y), n.radius * self.space.cam.s
