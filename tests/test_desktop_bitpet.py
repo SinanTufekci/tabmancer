@@ -1606,8 +1606,8 @@ def test_bit_sprites_reuse_base_across_flame_phases_and_glow_uses_tight_dirty_bo
     host, pet, _ = stage()
     settle(qapp, pet)
     glow = pet.stage.glow
-    glow.puff(120.0, 90.0, -1.0, 0.5, spark=False)
-    glow.puff(124.0, 92.0, -1.0, 0.5, spark=True)
+    glow.puff(120.0, 90.0, -1.0, 0.5)
+    glow.puff(124.0, 92.0, -1.0, 0.5, spirit=True)
     bounds = glow._puffs_bounds()
     assert not bounds.isNull() and bounds.width() < 40 and bounds.height() < 40
     assert bounds.width() * bounds.height() < host.width() * host.height() // 20
@@ -1634,7 +1634,7 @@ def test_extended_jetpack_hover_suspends_mid_air_tracks_cursor_and_lands_cleanly
         else:
             break
     assert airborne_frames >= 100  # stays suspended mid-air for several seconds
-    assert any(t <= 0.78 for t in hover_thrusts)  # uses calm plasma hover thrust
+    assert any(t <= 0.78 for t in hover_thrusts)  # uses calm hover thrust
     assert bit.on is not None and bit.jetpack is False and bit.land_bounce > 0
 
     # Clicking while hovering triggers a joyful spin; double-clicking smoothly lands without stranding Bit
@@ -1815,7 +1815,7 @@ def test_right_click_command_menu_and_follow_cursor_and_tricks(qapp, stage):
 
     menu = pet.build_menu()
     labels = [act.text() for act in menu.actions() if not act.isSeparator()]
-    assert "Jetpack lift-off" in labels and "Follow cursor" in labels and "Jetpack trick" in labels
+    assert "Jetpack lift-off" in labels and "Follow cursor" in labels and "Flying trick" in labels
     assert "Dance" in labels and "Sit on edge" in labels and "Switch to calm mode" in labels
     menu.deleteLater()
 
@@ -2136,8 +2136,8 @@ def test_in_the_air_its_flames_are_seen_under_bit_and_take_no_click(qapp, stage)
     image, own = host.grab().toImage(), pet.stage.bit.mask().translated(pet.at.topLeft())
     flames = [QPoint(x, y) for y in range(pet.at.bottom() - 8, pet.at.bottom() + 14)
               for x in range(pet.at.left() - 6, pet.at.right() + 6)
-              if not own.contains(QPoint(x, y)) and image.pixelColor(x, y).red() > 200
-              and image.pixelColor(x, y).red() - image.pixelColor(x, y).blue() > 90]
+              if not own.contains(QPoint(x, y)) and image.pixelColor(x, y).green() > 150
+              and image.pixelColor(x, y).green() - image.pixelColor(x, y).red() > 60]
     assert len(flames) > 20
     picture = pet.stage.picture
     assert picture.geometry() == bitfine.around(pet.at) and pet.stage.bit.geometry() == pet.at

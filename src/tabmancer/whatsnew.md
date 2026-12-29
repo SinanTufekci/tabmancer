@@ -5,7 +5,7 @@
 - Open closed sessions and watch them come back in Space: Tabmancer brings its staff down and their faces gather again.
 - The inbox is calmer: a question a turn ends with stands on its session; the inbox keeps what was left for you.
 - The window opens sooner: with a few busy teams, about two seconds instead of ten.
-- Throw it and it leaves a green line; from high up it lands on one knee.
+- Its jetpack burns green, it lands on one knee from high up, and now and then it casts a small spell in code.
 
 ## 0.8.0
 - While you were away: after four hours a summary opens once, with who waits for you, what was finished and what is stuck; y opens it.

@@ -56,7 +56,6 @@ RAGGED = True  # its hem torn, its eyes in the spirit's light, a small tooth whe
 GHOST = "sometimes"  # a closed tab's ghost about it: "never", "sometimes" (asleep, and as it brings sessions back) or "always"
 
 RED = bitart.RED
-FLIGHT = "jet"  # what carries it, on trial: "jet", "spirit" (the same, its fire green), "cape" (wings) or "staff" (ridden)
 SPIRIT: Colour = (150, 250, 205)  # its lamps and its staff's flame: paler than the green of a turn that is over
 LIT: Colour = (232, 255, 246)  # every third of its squares
 FLAME_DARK: Colour = (30, 150, 120)  # what its flame's edge goes towards
@@ -161,9 +160,9 @@ class Fine(Pose):
     ghost: float = 0.0  # how much of the ghost is there
     bob: float = 0.0  # how far on the ghost is, up and down
     wings: float = 0.0  # its cape spread as wings, 0 to 1
-    ride: float = 0.0  # its staff under it, sat on, 0 to 1...
-    side: float = 1.0  # ...and which way it points, -1 to 1
     aim: float = 0.0  # its staff leant over in its hand, degrees to the right, besides what the arm gives it
+    ride: float = 0.0  # its staff out of its hand and under it, sat on, 0 to 1 (more than 0: that carries it, no jetpack)...
+    side: float = 1.0  # ...and which way it points, 1 to the right, -1 to the left, between them towards you
     snug: bool = False  # its cape close about it, where there is little room
     off: bool = False  # its eyes, cursors, off for a moment
 
@@ -600,9 +599,7 @@ class Drawing:
             self.cape(p)
         if jet is not None:
             self.push(p, jet, near=False)
-        if f.ride > 0.02:
-            self.ridden(p)
-        if self.staff > 0.02 and not self.front[1]:
+        if self.staff > 0.02 and not self.held():
             self.wand(p)
         if f.ghost > 0.02:
             self.ghost(p)
@@ -637,7 +634,7 @@ class Drawing:
         self.begin(p, k)
         if jet is not None:
             self.push(p, jet, near=True)
-        if self.staff > 0.02 and self.front[1]:
+        if self.staff > 0.02 and self.held():
             self.wand(p)
             self.on(p, self.body)
             hx, hy = self.hand()
@@ -758,38 +755,59 @@ class Drawing:
         """The middle of its staff's flame, and the part it is on; its antenna's star with no staff there."""
         if self.staff <= 0.3:
             return QPointF(*self.tip()), self.head
-        (x, y), a, far = self.hand(), math.radians(self.slant()), (ABOVE + 6.5) * self.staff
+        (x, y), turn, _, along = self.lies()
+        a, far = math.radians(turn), (ABOVE + 6.5) * self.staff * along
         return QPointF(x + math.sin(a) * far, y - math.cos(a) * far), self.body
 
-    def below(self) -> float:
+    def held(self) -> bool:
+        """Its staff is in a hand that is before its body, and so is drawn before it; from its left side it comes up
+        behind its head, not over its face."""
+        return self.front[1] and self.f.ride < (0.5 if self.f.side >= 0 else 0.03)
+
+    def lies(self) -> tuple[tuple[float, float], float, float, float]:
+        """Its staff: where its hand has it, how it leans, how far it reaches below that, and how much of its length is
+        seen. Between its hand and its place under it (ride) it is on its way from the one to the other; under it, it comes
+        round towards you as it changes sides."""
+        (x, y), turn, k = self.hand(), self.slant(), self.f.ride
+        low = self.reach_below()
+        if k <= 0:
+            return (x, y), turn, low, 1.0
+        side = self.f.side
+        lying = 85.0 if side >= 0 else -85.0
+        return ((x + (55 + 10 * side - x) * k, y + (78.0 - y) * k), turn + (lying - turn) * k, low + (40.0 - low) * k,
+                1 + (max(0.04, abs(side)) - 1) * k)
+
+    def reach_below(self) -> float:
         """How far its staff reaches below the hand: the floor is under it."""
         room = GROUND - 0.6 - self.body.map(QPointF(*self.hand())).y()
         return round(max(4.0, min(BELOW, room + self.f.lift)) * 4) / 4
 
     def foot_at(self) -> tuple[QPointF, QTransform]:
         """The foot of its staff, and the part it is on."""
-        (x, y), a, far = self.hand(), math.radians(self.slant()), self.below() * self.staff
+        (x, y), turn, low, along = self.lies()
+        a, far = math.radians(turn), low * self.staff * along
         return QPointF(x - math.sin(a) * far, y + math.cos(a) * far), self.body
 
     def wand(self, p: QPainter) -> None:
         """The staff: grown, not turned, a flame of squares between its horns, larger as it is raised."""
-        x, y = self.hand()
-        self.on(p, QTransform().translate(x, y).rotate(self.slant()).scale(self.staff, self.staff) * self.body)
-        self.stick(p, self.below(), 1 + 0.4 * max(0.0, min(1.0, (60.0 - y) / 35)))
-
-    def stick(self, p: QPainter, below: float, large: float) -> None:
-        f = self.f
-        dark, shade, light, thread = _staff(below)
+        (x, y), turn, low, along = self.lies()
+        f, k = self.f, self.f.ride
+        self.on(p, QTransform().translate(x, y).rotate(turn).scale(self.staff, self.staff * along) * self.body)
+        dark, shade, light, thread = _staff(round(low * 4) / 4)
         _fill(p, dark, EDGE)
         _fill(p, shade, _q(BONE_SHADE))
         _fill(p, light, _q(BONE))
         _line(p, thread, 2.0, _q(HEM))
-        p.translate(0, -ABOVE - 6.5)
-        size = 2.35 * large * max(0.0, f.flare)
+        at, part = self.flame_at() if self.staff > 0.3 else (None, None)
+        if at is None or part is None:
+            p.translate(0, -ABOVE - 6.5)
+        else:  # whole, however little of the staff is seen
+            self.on(p, QTransform().translate(at.x(), at.y()).rotate(self.slant() * (1 - k) + 85.0 * f.side * k).scale(self.staff, self.staff) * part)
+        size = 2.35 * (1 + 0.4 * max(0.0, min(1.0, (60.0 - self.hand()[1]) / 35)) * (1 - k) + 0.15 * k) * max(0.0, f.flare)
         p.scale(size, size)
         lamp = RED if self.called else SPIRIT
-        for part, colour in zip(_flame(f.flicker % 4), (EDGE, _q(_mix(lamp, FLAME_DARK, 0.35)), _q(lamp), _q(_mix(lamp, (255, 255, 255), 0.8))), strict=True):
-            _fill(p, part, colour)
+        for piece, colour in zip(_flame(f.flicker % 4), (EDGE, _q(_mix(lamp, FLAME_DARK, 0.35)), _q(lamp), _q(_mix(lamp, (255, 255, 255), 0.8))), strict=True):
+            _fill(p, piece, colour)
 
     def ghost(self, p: QPainter) -> None:
         """A closed tab's ghost, behind it, and never behind its staff's flame."""
@@ -1156,21 +1174,13 @@ class Drawing:
             _glow(p, f.prop_at[0], f.prop_at[1] - 1.5, 15.0, bitart.YELLOW, 95)
 
     def push(self, p: QPainter, jet: Jet, near: bool) -> None:
-        """What drives it through the air."""
-        if FLIGHT in ("jet", "spirit"):
+        """What drives it through the air: its jetpack, or on its staff the squares that come out of its foot."""
+        if self.f.ride <= 0:
             self.jetpack(p, jet, near)
         elif not near and jet[0] > 0.05:
-            f, tail = self.f, FLIGHT == "staff"
-            way = -90.0 if tail else 0.0
-            on = QTransform().translate(55, 80).scale(f.side if tail else 1.0, 1.0).translate(-32 if tail else 0, -4 if tail else 4).rotate(-way)
-            self.on(p, on * self.body)
-            spirits(p, jet[1], (18 if tail else 9) + (16 if tail else 13) * jet[0], 4.5 if tail else 13.0, 9 if tail else 11)
-
-    def ridden(self, p: QPainter) -> None:
-        """Its staff under it, the flame ahead: it sits on it, its legs before it."""
-        f = self.f
-        self.on(p, QTransform().translate(55, 79).scale(f.ride * f.side, f.ride).rotate(-5).translate(10, 0).rotate(90) * self.body)
-        self.stick(p, 40.0, 1.15)
+            at, part = self.foot_at()
+            self.on(p, QTransform().translate(at.x(), at.y()).rotate(self.lies()[1]) * part)
+            spirits(p, jet[1], 18 + 16 * jet[0], 4.5, 9)
 
     def jetpack(self, p: QPainter, jet: Jet, near: bool) -> None:
         """Its two rockets: on its back, so behind it; turned round, the ones nearer to you (near) before it."""
@@ -1184,7 +1194,7 @@ class Drawing:
             bell = _shape(((-2.6, 7.1), (2.6, 7.1), (4.2, 10.6), (-4.2, 10.6)))
             _line(p, bell, 1.6, EDGE)
             _fill(p, bell, _q((64, 72, 86)))
-            _fill(p, _box(4.2, 0.7, 0.4, 0, 10.2), _q(_mix((64, 72, 86), (255, 190, 120), min(0.8, jet[0] * 0.6))))
+            _fill(p, _box(4.2, 0.7, 0.4, 0, 10.2), _q(_mix((64, 72, 86), SPIRIT, min(0.8, jet[0] * 0.6))))
             steel = QLinearGradient(-5, 0, 5, 0)
             for at, tone in ((0.0, (112, 122, 138)), (0.28, (226, 234, 243)), (0.5, (170, 180, 194)),
                              (1.0, (108, 118, 133))):
@@ -1196,46 +1206,29 @@ class Drawing:
 
     @staticmethod
     def flame(p: QPainter, thrust: float, beat: int, n: int) -> None:
-        """A flame out of a bell (at 0, 10.6): blue and short while it floats, long and hot under way, with the
-        bright knots a rocket's has."""
-        hover, green = thrust <= 0.82, FLIGHT == "spirit"
+        """A flame out of a bell (at 0, 10.6) in its spirits' green: pale and short while it floats, long under way, and
+        squares let go of at its end."""
+        hover = thrust <= 0.82
         waver = 0.6 * math.sin(beat * 1.9 + n * 2.1) + 0.4 * math.sin(beat * 3.3 + n)
         long = (9.5 + 15.0 * thrust) * (1 + 0.11 * waver)
         wide = (3.3 + 1.0 * thrust) * (1 + 0.05 * math.sin(beat * 2.7 + n))
         sway = 1.3 * math.sin(beat * 1.3 + n * 1.7)
-        base, whole = (90, 235, 180) if green else (110, 205, 255) if hover else (255, 140, 62), min(1.0, thrust)
+        whole = min(1.0, thrust)
         p.save()
         p.translate(0, 10.4)
         mode = p.compositionMode()
         p.setCompositionMode(PLUS)
-        _glow(p, sway * 0.3, long * 0.42, 11.0 + 10.0 * thrust, base, 125 * whole, 13.0 + 12.0 * thrust)
+        _glow(p, sway * 0.3, long * 0.42, 11.0 + 10.0 * thrust, (90, 235, 180), 125 * whole, 13.0 + 12.0 * thrust)
         p.setCompositionMode(mode)
-        layers: tuple[tuple[float, float, tuple[tuple[float, Colour, int], ...]], ...] = (
-            ((1.0, 1.0, ((0.0, (120, 212, 255), 235), (0.45, (82, 170, 255), 200), (0.75, (255, 176, 96), 120),
-                         (1.0, (255, 150, 70), 0))),
-             (0.62, 0.72, ((0.0, (222, 246, 255), 255), (0.6, (150, 226, 255), 230), (1.0, (120, 205, 255), 0))),
-             (0.36, 0.46, ((0.0, (255, 255, 255), 255), (1.0, (226, 248, 255), 60)))) if hover else
-            ((1.0, 1.0, ((0.0, (255, 176, 78), 250), (0.4, (255, 122, 48), 240), (0.75, (236, 78, 40), 150),
-                         (1.0, (214, 52, 40), 0))),
-             (0.66, 0.78, ((0.0, (255, 246, 190), 255), (0.5, (255, 214, 96), 245), (1.0, (255, 160, 62), 0))),
-             (0.36, 0.5, ((0.0, (255, 255, 255), 255), (1.0, (255, 250, 214), 70)))))
-        if green:
-            layers = GREEN[hover]
-        for w, reach, stops in layers:
+        for w, reach, stops in GREEN[hover]:
             tone = QLinearGradient(0, 0, 0, long * reach)
             for at, colour, alpha in stops:
                 tone.setColorAt(at, _q(colour, alpha))
             _fill(p, _plume(wide * w, long * reach, sway * reach), tone)
-        if green:  # its squares, let go of at the flame's end
-            for i in range(3 if hover else 5):
-                k = (beat * 0.11 + i * 0.37) % 1
-                size = 1.5 * (1 - k) + 0.5
-                _fill(p, _box(size, size, 0.01, ((i * 5) % 7 - 3) * (0.5 + 0.5 * k), long * (0.55 + 0.75 * k)), _q(LIT if i % 3 == 0 else SPIRIT))
-        elif not hover:
-            for i, at in enumerate((0.24, 0.42, 0.58)):  # knots, wandering a little up and down
-                y, size = long * (at + 0.02 * math.sin(beat * 2.2 + i)), wide * (0.34 - 0.07 * i)
-                _fill(p, _shape(((sway * at * at, y - size * 1.5), (sway * at * at + size, y), (sway * at * at, y + size * 1.5),
-                                 (sway * at * at - size, y))), QColor(255, 255, 250, 225 - 50 * i))
+        for i in range(3 if hover else 5):
+            k = (beat * 0.11 + i * 0.37) % 1
+            size = 1.5 * (1 - k) + 0.5
+            _fill(p, _box(size, size, 0.01, ((i * 5) % 7 - 3) * (0.5 + 0.5 * k), long * (0.55 + 0.75 * k)), _q(LIT if i % 3 == 0 else SPIRIT))
         p.restore()
 
 
@@ -1477,8 +1470,6 @@ def paint(p: QPainter, frame: Frame, k: float = 1.0, *, jet: Jet | None = None, 
 def in_wind(f: Fine, jet: Jet | None, beat: int) -> Fine:
     """The pose with its flame at this frame, and its cape blown if nothing said how (Life does)."""
     if jet is not None and jet[0] > 0.05 and f.blown == (0.0, 0.0):
-        if FLIGHT == "cape":
-            f = replace(f, wings=1.0)
         hard = min(1.0, abs(f.lean) / 16)
         away = math.copysign(0.75 * hard, -f.lean) if hard > 0.1 else 0.0
         return replace(f, blown=(away, 0.12 + 0.1 * hard), wave=jet[1] * 0.4 % math.tau, flicker=FLICKER[(beat or jet[1]) // 4 % len(FLICKER)])

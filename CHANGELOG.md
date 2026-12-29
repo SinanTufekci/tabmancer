@@ -9,7 +9,11 @@
   it, and calm, away or with no motion sessions open as before.
 - **The window opens sooner:** with a few busy teams, about two seconds instead of ten. What your teams said is kept between
   two runs, so their transcripts are not read whole each time. The first opening after an update takes longer, and the messages follow a little after the list.
-- **A throw leaves a green line, and a fall from high ends on one knee.**
+- **Its jetpack burns green, and now and then it rides its staff.** A throw leaves a green line, and a fall from high ends on one
+  knee. One of its own tricks in five it does sitting on its staff. **Right-click Tabmancer ▸ Flying trick** (it was *Jetpack
+  trick*) asks for one, in turns on its staff and on its jetpack.
+- **It casts small spells.** About three times an hour, in Space, it writes a line of code in the air, such as `coffee()`, and
+  the letters turn into something small. **Right-click Tabmancer ▸ Cast a spell** asks for one.
 - **A calmer inbox.** A question a session ends its turn with now stands on the session itself (a bubble on its face, its words
   and `Answer` in its row, Up next), not in the inbox. The inbox lists what sessions leave on purpose, **Needs you** apart from
   **To know**. A closed session's question is listed, and **Settings ▸ Questions in the inbox too** lists them all. Sessions

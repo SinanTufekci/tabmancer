@@ -197,7 +197,7 @@ class Scene:
                 break
             age = n / 38
             lean = math.radians(22 * math.tanh((a[0] - c[0]) * FPS / 2 * UNIT / k * 0.075 / 22))
-            tone = px.mix("#fff2b8", "#ff9a5c", age * 2.4) if age < 0.4 else px.mix("#ff9a5c", "#b04a78", (age - 0.4) / 0.6)
+            tone = px.mix("#e8fff6", "#96facd", age * 2.4) if age < 0.4 else px.mix("#96facd", "#1e9678", (age - 0.4) / 0.6)
             tone.setAlphaF(1 - age ** 2)
             side = 2 if age < 0.5 else 1
             for off in (-0.45, 0.45):

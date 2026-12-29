@@ -499,7 +499,8 @@ Let go of it with a flick and it flies: as fast as your hand was, with a green l
 before the wall and lands on its feet; down from high it lands on one knee and its staff. Flick it straight up and it stays in the air for a while. You can catch it on its way and
 throw it again. Left alone it does tricks of its own now and then: a figure eight, a barrel roll, a loop, a corkscrew across
 the window, a dive that ends just over the floor, and one with its jetpack off at the top; about once an hour two or three in
-a row, with a bow. **Right-click Tabmancer ▸ Jetpack trick** asks for one at full speed. By itself it does none while it says
+a row, with a bow. Its jetpack burns green, and one trick in five it does without it, sitting on its staff.
+**Right-click Tabmancer ▸ Flying trick** asks for one at full speed, in turns on its staff and on its jetpack. By itself it does none while it says
 something, somebody waits for you or something is open for you to read, and it keeps off the faces in Space. In a small window
 the tricks are smaller; calm, it does none and drops when let go.
 
