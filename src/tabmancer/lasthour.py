@@ -232,7 +232,8 @@ class Notes:
     def drop(self, before: float) -> None:
         self.waits = {sid: kept for sid, rows in self.waits.items() if (kept := [s for s in rows if s.end is None or s.end > before])}
         self.looked = [s for s in self.looked if s[1] > before]
-        self.front = [s for s in self.front if s[1] > before] or self.front[-1:]  # the last time you were there, however long ago
+        kept = [s for s in self.front if s[1] > before]
+        self.front = [*self.front[:len(self.front) - len(kept)][-1:], *kept]  # and the last time before it, however long ago
 
     def save(self, now: float) -> None:
         """On disk, beside what another window put there meanwhile. A file that cannot be read now is left alone."""
@@ -284,6 +285,14 @@ class Reader:
     def look(self, snap: DashSnapshot) -> None:
         with self._lock:
             self._look(snap, self.clock())
+
+    def fronts(self) -> tuple[list[list[float]], bool]:
+        """(when the window was in front, now too, oldest first; whether it is in front now)."""
+        with self._lock:
+            notes = self._notes = self._notes or Notes()
+            self._take_fronts(notes)
+            now = self.clock()
+            return [*(list(span) for span in notes.front), *([[now, now]] if self._front else [])], self._front
 
     def close(self) -> None:
         """The window goes: what was noted is kept."""
@@ -341,11 +350,9 @@ class Reader:
             return Hour(now, start, lanes, said, away(notes, self._traces.values(), sessions, lanes, start, now, self._front), whole)
 
     def _trace(self, session: Session, start: float, now: float) -> Trace | None:
-        from . import agy, hourtrace
+        from . import hourtrace
 
-        path = session.path
-        if session.cli == "agy" and (path is None or path.suffix != ".jsonl"):
-            path = agy.transcript_path(session.session_id)
+        path = transcript(session)
         if path is None:
             return None
         trace = self._traces.get(session.session_id)
@@ -358,6 +365,13 @@ class Reader:
         if now - trace.begin > KEPT + HOUR:  # the day is kept, so that Today is there at once after an hour of it
             trace.forget(now - KEPT)
         return trace
+
+
+def transcript(session: Session) -> Path | None:
+    from . import agy
+
+    path = session.path
+    return agy.transcript_path(session.session_id) if session.cli == "agy" and (path is None or path.suffix != ".jsonl") else path
 
 
 def open_sessions(snap: DashSnapshot) -> list[Session]:
