@@ -3,9 +3,13 @@ the dashboard's own store, and what is said of them is checked against what ther
 
 from __future__ import annotations
 
+from datetime import datetime
+from itertools import pairwise
+
 import awayworld
 import pytest
 
+from tabmancer.lasthour import Reader
 from tabmancer.store import DashboardStore
 
 awaysum = pytest.importorskip("tabmancer.awaysum", reason="the summary is not here yet")
@@ -78,3 +82,124 @@ def test_an_absence_told_once_is_not_told_again():
     assert awaysum.due(0.0, back, shown=back) == ""
     assert awaysum.due(0.0, back, shown=back + 60) == ""
     assert awaysum.due(back + 120, back + 120 + 5 * 3600, shown=back + 60) == awaysum.OPEN  # the next one is
+
+
+# --- the strip of hours -------------------------------------------------------------------------------------
+
+
+def stripped(world: awayworld.World, morning):
+    since, expected = morning(world)
+    told = summed(world, since)
+    return told, awaysum.strip(told), expected
+
+
+def covers(told, strip) -> None:
+    """Twelve columns at most, one after another, over all of the time told."""
+    columns = strip.columns
+    assert 0 < len(columns) <= 12
+    assert all(a.end == b.start for a, b in pairwise(columns))
+    assert columns[0].start <= told.start and columns[-1].end >= told.end
+    assert all(column.start <= m.at <= column.end for column in columns for m in column.marks)
+
+
+def marked(strip) -> list[tuple[str, str]]:
+    return [(m.name, m.what) for column in strip.columns for m in column.marks]
+
+
+@pytest.mark.parametrize("morning", awayworld.MORNINGS, ids=lambda m: m.__name__)
+def test_the_strip_covers_the_time_and_marks_only_what_is_told(world, morning):
+    told, strip, expected = stripped(world, morning)
+    covers(told, strip)
+    assert {name for name, what in marked(strip) if what == awaysum.DONE} <= expected.done
+    assert {name for name, what in marked(strip) if what == awaysum.STUCK} <= expected.stuck
+
+
+def test_nine_hours_from_midnight_are_nine_columns_of_an_hour(world):
+    w = world
+    w.session("notes", [w.asked(w.ago(5)), w.replied(w.ago(3, 30))])  # done at 05:30
+    told = summed(w, w.ago(9))  # away since 00:00
+    strip = awaysum.strip(told)
+    assert strip.step == 1 and len(strip.columns) == 9
+    assert [datetime.fromtimestamp(c.start).hour for c in strip.columns] == list(range(9))
+    assert [n for n, c in enumerate(strip.columns) if c.marks] == [5]
+
+
+def test_two_days_are_columns_of_six_hours(world):
+    _, strip, _ = stripped(world, awayworld.two_days)
+    assert strip.step == 6 and len(strip.columns) == 9  # from 09:00: the first and the last are cut into
+    assert {datetime.fromtimestamp(c.start).hour for c in strip.columns} == {0, 6, 12, 18}
+    assert marked(strip) == [("old", awaysum.DONE), ("new", awaysum.DONE)]
+
+
+def test_three_finishes_in_an_hour_are_one_mark_the_last(world):
+    _, strip, _ = stripped(world, awayworld.thrice_in_an_hour)
+    assert marked(strip) == [("quick", awaysum.DONE)]
+    (mark,) = (m for column in strip.columns for m in column.marks)
+    assert mark.at == world.ago(3, 20).timestamp()
+
+
+@pytest.mark.parametrize("day, hours", [((2026, 3, 29), 8), ((2026, 10, 25), 10)], ids=("forward", "back"))
+def test_a_night_the_clocks_change_is_covered_in_columns_of_the_wall(day, hours):
+    zoneinfo = pytest.importorskip("zoneinfo")
+    try:
+        berlin = zoneinfo.ZoneInfo("Europe/Berlin")
+    except zoneinfo.ZoneInfoNotFoundError:
+        pytest.skip("no time zone data on this machine")
+    year, month, date = day
+    start = datetime(year, month, date - 1, 22, tzinfo=berlin).timestamp()
+    end = datetime(year, month, date, 7, tzinfo=berlin).timestamp()
+    assert end - start == hours * 3600  # the night is so long, whatever the wall says
+    told = awaysum.Summary(start, end, (), 0, 0.0)
+    strip = awaysum.strip(told, berlin)
+    covers(told, strip)
+    walls = [datetime.fromtimestamp(c.start, berlin).hour for c in strip.columns]
+    assert strip.step == 1 and walls[0] == 22 and len(set(walls)) == len(walls)  # an hour told twice is one column
+
+
+# --- the window's own times: what it saw, and what comes of it ----------------------------------------------
+
+
+class Window:
+    """The window's reader and watch on a clock set by hand: hours ago, of the world's morning."""
+
+    def __init__(self, world: awayworld.World):
+        self.world, self.now = world, world.now.timestamp()
+        self.reader = Reader(clock=lambda: self.now)
+        self.snap = DashboardStore(ask_limits=False).poll()
+        self.watch = awaysum.Watch(self.reader)
+
+    def at(self, hours_ago: float, front: bool | None = None) -> str:
+        """The window as it is then: a reading of the store (front: and it comes to the front, or leaves it).
+        What the watch says is due."""
+        self.now = self.world.ago(hours_ago).timestamp()
+        if front is not None:
+            self.reader.front(front)
+        self.reader.look(self.snap)
+        return self.watch.look(self.snap)[0]
+
+
+def test_the_computer_slept_under_a_window_in_front_and_that_time_was_away(world):
+    awayworld.night_team_done(world)
+    window = Window(world)
+    window.at(10.5, front=True)
+    assert window.at(10.495) == ""
+    assert window.at(0) == awaysum.OPEN  # nine hours and more with no look at all
+
+
+def test_the_first_opening_says_nothing_and_the_next_time_away_is_told(world):
+    awayworld.night_team_done(world)
+    window = Window(world)
+    assert window.at(10.5, front=True) == ""  # nothing is known of before
+    assert window.at(10.49, front=False) == ""
+    assert window.at(0, front=True) == awaysum.OPEN
+
+
+def test_what_passed_while_it_was_switched_off_is_not_opened_when_it_is_switched_on(world):
+    awayworld.night_team_done(world)
+    window = Window(world)
+    window.at(80, front=True)
+    window.at(79.9, front=False)
+    assert awaysum.set_on(False)
+    assert window.at(1, front=True) == ""  # back after three days, switched off: nothing
+    assert awaysum.set_on(True)
+    assert window.at(0.9) == ""  # that absence is over and gone
