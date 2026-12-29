@@ -1514,7 +1514,7 @@ def test_bit_v2_walk_turns_three_quarters_and_landing_squashes_with_dust():
     walk_pose = bit.picture(ACCENT).pose
     assert 18 <= walk_pose.turn <= 30  # smoothly pivoted 3/4 toward travel direction
 
-    dropped = drop_from(80.0, 20.0)
+    dropped = drop_from(80.0, B.y - 20.0)  # from higher up it lands on its knee (test_desktop_landing)
     while dropped.action == "fall":
         dropped.advance(WIDE, HIGH)
     assert dropped.land_bounce == bitpet.LAND_FRAMES and dropped.moving()
