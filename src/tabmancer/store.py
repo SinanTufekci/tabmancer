@@ -155,7 +155,7 @@ def settled(sessions: dict[str, Session], team_states: dict[str, teams.TeamState
     out, states = dict(sessions), dict(team_states)
     for name, state in team_states.items():
         members = {member: out.get(s.session_id, s) if s is not None else None for member, s in state.sessions.items()}
-        changed = VM.team_settled(state.team, members, state.said)
+        changed = VM.team_settled(state.team, members, state.said if state.heard else state.lately)
         if not changed:
             continue
         found = dict(state.sessions)
@@ -216,11 +216,15 @@ def _bus_needs_agy_scan(saved: dict[str, teams.Team], known_ids: set[str]) -> bo
     return False
 
 
+HEARD_AT_ONCE = 32_000_000  # bytes of the teams' transcripts still to be read: about half a second, more is read later
+
+
 def read_team_states(listed: list[Session], days: float, *,
-                     refresh_agy: bool = True) -> tuple[dict[str, teams.TeamState], dict[str, Session]]:
+                     refresh_agy: bool = True, soon: bool = False) -> tuple[dict[str, teams.TeamState], dict[str, Session]]:
     """(the teams with a member in the list, open or not, each member's session and what was said;
     the agy members' sessions as their team found them, to put in the list). Only what the
-    transcripts gained since is read; a team whose sessions are all older than the list is left out."""
+    transcripts gained since is read; a team whose sessions are all older than the list is left out.
+    soon: where much of the transcripts is still to be read, not now (TeamState.heard)."""
     saved = teams.load()
     if any(team.uses_bus for team in saved.values()):
         by_id = {s.session_id: s for s in listed}
@@ -231,10 +235,17 @@ def read_team_states(listed: list[Session], days: float, *,
     live = teams.live_names()
     states: dict[str, teams.TeamState] = {}
     agy_updates: dict[str, Session] = {}
+    members = {name: teams.member_sessions(team, listed, live) for name, team in saved.items()}
+    later = soon and teams.unread(s for found in members.values() for s in found.values()) > HEARD_AT_ONCE
     for name, team in saved.items():
-        found = teams.member_sessions(team, listed, live)
+        found = members[name]
         if any(s is not None for s in found.values()):
-            states[name] = teams.TeamState(team, found, teams.conversation(team, found, live))
+            if later:
+                running = {member: s for member, s in found.items() if s is not None and s.exit is Exit.RUNNING}
+                states[name] = teams.TeamState(team, found, [], heard=False,
+                                               lately=teams.conversation(team, running, live, teams.LONE_BYTES))
+            else:
+                states[name] = teams.TeamState(team, found, teams.conversation(team, found, live))
             for s in found.values():
                 if s is not None and s.cli == "agy" and not s.session_id.startswith("agy:"):
                     agy_updates[s.session_id] = s
@@ -578,6 +589,7 @@ class DashboardStore(Polled):
         # The first reading as soon as the list and its teams are read (the window's, a card over it till then): the
         # tokens and the plan limits (claude -p /usage: seconds) at the next one, which the window asks for at once.
         self.quick_first = quick_first
+        self.more = False  # the last reading left the tokens and the limits to the next one, to be asked for at once
         self.progress = progress  # told as the first reading goes (Told); from the poll's thread
 
     def take(self, session: Session) -> None:
@@ -632,9 +644,9 @@ class DashboardStore(Polled):
         rest(updates.values(), resting_ids(self.team_states))
         self.sessions.update(updates)
 
-    def read_teams(self, *, refresh_agy: bool = True) -> None:
+    def read_teams(self, *, refresh_agy: bool = True, soon: bool = False) -> None:
         self.team_states, agy_updates = read_team_states(list(self.sessions.values()), self.days,
-                                                         refresh_agy=refresh_agy)
+                                                         refresh_agy=refresh_agy, soon=soon)
         self.sessions.update(agy_updates)
         states = self.team_states.values()
         members = {s.session_id for state in states for s in state.sessions.values() if s is not None}
@@ -718,12 +730,14 @@ class DashboardStore(Polled):
         if self.limits_again:
             self.limits_again = False
             self.due.pop("limits", None)  # due now
-        quick = self.quick_first and self.polls == 0  # the list and its teams now, the rest at the next reading
+        first = self.quick_first and self.polls == 0
+        # The list and its teams now, the rest at the next reading; what they said, where that takes long, in between.
+        quick = self.more = first or any(not state.heard for state in self.team_states.values())
         refreshed_others = False
         if self.polls == 0:
             self.read_listed()
             self.tell(TEAMS_STEP)
-            self.read_teams(refresh_agy=True)  # who rests, before the first live read: the dashboard reads its teams with its list
+            self.read_teams(refresh_agy=True, soon=first)  # who rests, before the first live read: the dashboard reads its teams with its list
             self.due["others"] = self.clock() + OTHERS_SECONDS  # find_sessions has just read them
             refreshed_others = True
         elif relisting:
@@ -741,7 +755,7 @@ class DashboardStore(Polled):
                 self.sessions[taken.session_id] = taken
         self.read_live(full=relisting or self.polls % FULL_EVERY == 0)  # the first asks `claude agents --json`
         self.polls += 1
-        self.read_teams(refresh_agy=refreshed_others)
+        self.read_teams(refresh_agy=refreshed_others, soon=first)
         self.take_notes()
         if quick:
             pass  # the tokens, and the days kept back, at the next reading
@@ -749,6 +763,8 @@ class DashboardStore(Polled):
             self.read_tokens()
         elif not self.kept_back and self.report is not None:
             self.keep_back()
+        if not first:
+            teams.keep_said()
         if self.is_due("git", GIT_SECONDS):
             self.read_git()
         if not quick and self.is_due("limits", USAGE_SECONDS):

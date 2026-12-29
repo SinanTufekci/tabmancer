@@ -515,7 +515,7 @@ def read_store(store: DashboardStore, relay: Relay) -> None:
     relay, never the window: a window gone meanwhile is never let go of here, off the GUI thread."""
     try:
         snap, error = store.poll(), ""
-        if store.quick_first and store.polls == 1:  # the list and its teams (Loading ends): the rest now
+        while store.more:  # the list and its teams (Loading ends), then what they said: the rest now
             relay.early.emit(store, snap)
             snap = store.poll()
         first = bool(snap.agy_bar) and clis.main_cli() == "agy"  # agy the main CLI: its chain before the limits

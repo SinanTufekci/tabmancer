@@ -182,6 +182,8 @@ def committed(snap: DashSnapshot, members: list[Member], key: str, at: float) ->
 
 def said_in(snap: DashSnapshot) -> Iterator[tuple[str, set[str], list[Message]]]:
     for team, state in snap.team_states.items():
+        if not getattr(state, "heard", True):  # still being read: its first look is when it is in, so nothing old flies
+            continue
         yield team, members_named(state), list(getattr(state, "said", None) or [])
 
 
@@ -446,6 +448,8 @@ def fresh_teams(snap: DashSnapshot, now: float | None = None) -> frozenset[str]:
     """The teams just made in which at most one word to all was said."""
     now, out = time.time() if now is None else now, set()
     for team, state in snap.team_states.items():
+        if not getattr(state, "heard", True):
+            continue
         try:
             made = datetime.fromisoformat(str(state.team.created)).timestamp()
         except (AttributeError, ValueError):

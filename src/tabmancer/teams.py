@@ -26,15 +26,30 @@ import shutil
 import subprocess
 import time
 import unicodedata
+import zlib
 from collections import Counter, deque
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import BinaryIO
 
-from . import askhook, asking, asks, claudeupdate, clis, inbox, picks, router, teambus, teamtints, wakehook
-from .config import Busy, config_dir, locked, read_json, write_json
+from . import (
+    __version__,
+    askhook,
+    asking,
+    asks,
+    claudeupdate,
+    clis,
+    inbox,
+    picks,
+    router,
+    teambus,
+    teamtints,
+    wakehook,
+)
+from .config import Busy, config_dir, locked, read_json, write_json, write_text
 from .launch import Launch, Mode, team_window
 from .sessions import (
     Exit,
@@ -1943,14 +1958,121 @@ class Message:
 
 _cache: dict[str, tuple[int, list[dict]]] = {}  # transcript -> (bytes read, events found)
 
+# The same on the disk, so that a dashboard just opened reads only what was written since: the whole of every member's
+# transcript is hundreds of megabytes, and took seven seconds each time. It has the messages' words, as the transcripts
+# do: in the config folder and nowhere else, and gone from it with the transcript.
+SAID_FILE, SAID_FORMAT = "said.json", 1  # bump the format when _events finds other things, or keeps them otherwise
+SAID_AFTER = 16_000_000  # bytes read since it was saved: worth saving again
+SAID_MOST = 30_000_000  # letters in it: the transcripts written last first, the others are read again
+MARKED = 256  # bytes looked at, at the start and before where the reading stopped, to know a file again
+_kept: dict[str, dict] | None = None  # as read from the disk (None: not yet)
+_unsaved = 0
+
+
+def _said_stamp() -> str:
+    return f"{SAID_FORMAT}:{__version__}"
+
+
+def _mark(f: BinaryIO, offset: int) -> int:
+    """What stands at the file's start and just before there: another, and it is not the file that was read."""
+    f.seek(0)
+    start = f.read(min(MARKED, offset))
+    f.seek(max(0, offset - MARKED))
+    return zlib.crc32(f.read(min(MARKED, offset)), zlib.crc32(start))
+
+
+def _from_disk(path: Path) -> tuple[int, list[dict]]:
+    """What a dashboard before this one read of a transcript; nothing where that is not known for sure."""
+    global _kept, _unsaved
+    if _kept is None:
+        saved = read_json(SAID_FILE)
+        entries = saved.get("entries") if isinstance(saved, dict) and saved.get("stamp") == _said_stamp() else None
+        _kept = entries if isinstance(entries, dict) else {}
+        if not all(Path(key).exists() for key in _kept):  # a transcript is gone: its words go too, at the next saving
+            _unsaved = SAID_AFTER
+    entry = _kept.pop(str(path), None)  # from now on in _cache
+    try:
+        if not entry:
+            return 0, []
+        read = int(entry["read"])
+        with path.open("rb") as f:
+            if path.stat().st_size < read or _mark(f, read) != entry["mark"]:
+                return 0, []
+        return read, [dict(event, at=datetime.fromtimestamp(event["at"])) for event in entry["events"]]
+    except (OSError, KeyError, TypeError, ValueError, OverflowError):
+        return 0, []
+
+
+def keep_said() -> None:
+    """Saves what was read of the transcripts, once it is much. By the thread that reads them, one entry at a time: made
+    in one call the text would hold every other thread up."""
+    global _unsaved
+    if _unsaved < SAID_AFTER:
+        return
+    _unsaved = 0
+    wanted: list[tuple[int, str, str]] = []
+    for key in {*(_kept or {}), *(key for key in _cache if not key.endswith(ENDED))}:
+        offset, found = _cache.get(key, (0, []))
+        try:
+            written = Path(key).stat().st_mtime_ns
+            if key not in _cache:  # of a team not in the list now
+                text = json.dumps(_kept[key], ensure_ascii=False) if _kept else ""
+            elif not offset:
+                continue
+            else:
+                with open(key, "rb") as f:
+                    mark = _mark(f, offset)
+                text = json.dumps({"read": offset, "mark": mark, "events": [dict(event, at=event["at"].timestamp()) for event in found]},
+                                  ensure_ascii=False)
+        except (OSError, TypeError, ValueError, OverflowError):  # gone, or not to be read now
+            continue
+        wanted.append((written, key, text))
+    parts, long = [], 0
+    for _, key, text in sorted(wanted, reverse=True):
+        long += len(text)
+        if long > SAID_MOST:
+            break
+        parts.append(f"{json.dumps(key, ensure_ascii=False)}: {text}")
+    try:
+        write_text(SAID_FILE, f'{{"stamp": {json.dumps(_said_stamp())}, "entries": {{{", ".join(parts)}}}}}')
+    except OSError:
+        pass  # a read-only config folder only costs speed
+
+
+def unread(sessions: Iterable[Session | None]) -> int:
+    """How many bytes of these sessions' transcripts conversation() has still to read."""
+    out = 0
+    for session in sessions:
+        if session is None or session.path is None or session.cli != "claude":
+            continue
+        try:
+            size = session.path.stat().st_size
+        except OSError:
+            continue
+        read = _so_far(session.path)[0]
+        out += size - read if size >= read else size
+    return out
+
+
+def _so_far(path: Path) -> tuple[int, list[dict]]:
+    key = str(path)
+    if key not in _cache:
+        _cache[key] = _from_disk(path)
+    return _cache[key]
+
+
+ENDED = "|end"  # after a transcript's path: only its end was read
+
 
 def _events(path: Path, last: int = 0) -> list[dict]:
     """Sends, receipts and your prompts in a transcript, read incrementally; last: the first time only so many bytes
     from its end (0: all of it)."""
+    global _unsaved
     key = str(path)
-    if last and key not in _cache:
-        key += "|end"  # kept apart: its team, once it has one, reads all of it
-    offset, found = _cache.get(key, (0, []))
+    if last and not _cache.get(key, (0, []))[0]:
+        key += ENDED  # kept apart: its team, once it has one, reads all of it
+    offset, found = _cache.get(key, (0, [])) if key.endswith(ENDED) else _so_far(path)
+    before = offset
     try:
         size = path.stat().st_size
         if size < offset:
@@ -1971,6 +2093,8 @@ def _events(path: Path, last: int = 0) -> list[dict]:
                     wanted.append(raw)
     except OSError:
         return found
+    if not key.endswith(ENDED):
+        _unsaved += max(0, offset - before)
     found = list(found)
     taken = {event.get("id") for event in found if event.get("id")}  # messages received, by id
     for raw in wanted:
@@ -2077,10 +2201,11 @@ def _prompted(event: dict, sender: str, member: str, text: str) -> Message:
                    letters=long if long > PROMPT_SHOWN else 0)
 
 
-def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str, dict] | None = None) -> list[Message]:
-    """Everything said in the team, oldest first: your prompts, messages read, messages on their way."""
+def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str, dict] | None = None, last: int = 0) -> list[Message]:
+    """Everything said in the team, oldest first: your prompts, messages read, messages on their way. last: only so many
+    bytes from the end of a transcript not read yet (0: all of it)."""
     live = live_names() if live is None else live
-    heard = {member: _events(s.path) for member, s in sessions.items()
+    heard = {member: _events(s.path, last) for member, s in sessions.items()
              if s is not None and s.path is not None and s.cli not in ("agy", "codex")}
     pipes = _pipes(live, (event for events in heard.values() for event in events))
     received: list[Message] = []
@@ -2138,6 +2263,10 @@ class TeamState:
     team: Team
     sessions: dict[str, Session | None]
     said: list[Message]
+    # False: its transcripts are still to be read, which takes seconds, and nothing said is in here yet, not even that
+    # nothing was. lately is then what the open members said last, for who waits for whom.
+    heard: bool = True
+    lately: list[Message] = field(default_factory=list)
 
     def open_count(self) -> int:
         return sum(1 for s in self.sessions.values() if s is not None and s.exit is Exit.RUNNING)

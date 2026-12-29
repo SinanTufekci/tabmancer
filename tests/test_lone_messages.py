@@ -164,3 +164,17 @@ def test_the_store_reads_the_open_sessions_of_no_team(world, monkeypatch):
     read.sessions = dict(snap.sessions) | {"x": Session(session_id="x", path=w.folder / "gone.jsonl", cwd="", exit=Exit.CLEAN)}
     read.read_teams()
     assert [(m.sender, m.receiver, m.text) for m in read.lone_said] == [("notes", "mail", "a word")]
+
+
+def test_a_team_whose_words_are_still_being_read_shows_nothing_and_its_old_words_do_not_fly_in(world):
+    w = world(("n", "notes"))
+    w.say("n", sends("shop-lead", "the tests are red"))
+    w.say("shop-api-id", sends("shop-lead", "done", 1))
+    fresh, (snap, dots) = SM.Messages(), w.snap()
+    state = snap.team_states["shop"]
+    snap.team_states = {"shop": teams.TeamState(state.team, state.sessions, [], heard=False, lately=state.said)}
+    assert fresh.new(snap, dots) == [] and not SM.waiting_mail(snap, dots) and not SM.fresh_teams(snap)
+    snap, dots = w.snap()  # read now
+    assert fresh.new(snap, dots) == [] and SM.waiting_mail(snap, dots) == {"shop/lead": 1}
+    w.say("shop-api-id", sends("shop-lead", "and more", 0))
+    assert fresh.new(*w.snap()) == [("shop/api", "shop/lead")]
