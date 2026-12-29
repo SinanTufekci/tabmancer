@@ -383,7 +383,7 @@ def test_its_staff_comes_down_in_a_few_frames_and_is_down_when_they_are_told():
         flame, foot = bitfine.staff_ends(pose)
         high[n] = flame.y(), pose.squash, foot.y()
     assert high[-5][0] < high[-30][0] - 8  # up before it
-    assert high[1][0] - high[-5][0] > 20 and high[1][1] < 0.86 < 1.05 < high[-5][1]  # and down in six frames, pressed flat
+    assert high[1][0] - high[-5][0] > 20 and high[1][1] < 0.86 and high[-5][1] > 1.05  # and down in six frames, pressed flat
     assert high[11][1] > 0.95 and abs(high[1][2] - bitfine.BOX[1]) < 4  # up again, its staff's foot at its feet
 
 

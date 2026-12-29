@@ -126,9 +126,10 @@ class StaffLight:
         ax, ay, dx, dy = tip.x(), tip.y(), end.x(), end.y()
         far = math.dist((ax, ay), (dx, dy))
         way = 1 if one % 2 else -1
-        bx, by = ax + (dx - ax) * 0.12 + way * (0.05 + 0.05 * (one % 3)) * far, ay - 84 - (0.08 + 0.06 * (one % 3)) * far  # up out of the flame, over its head
-        side = -1 if dx >= ax else 1  # and level in under the face from the side it comes from: over its name, not across it
-        cx, cy = dx + side * (44 + 0.24 * far), dy + 2
+        steep = max(0.0, 1 - abs(dx - ax) / max(1.0, 0.5 * far)) * (far > 160)  # straight down from it: well out to a side, past the faces between
+        bx, by = ax + (dx - ax) * 0.12 + way * (0.05 + 0.05 * (one % 3) + 0.42 * steep) * far, ay - 84 - (0.08 + 0.06 * (one % 3)) * far  # up out of the flame, over its head
+        side = way if steep > 0.3 else -1 if dx >= ax else 1  # and level in under the face from the side it comes from: over its name, not across it
+        cx, cy = dx + side * (44 + (0.24 + 0.2 * steep) * far), dy + 2
         fine = []
         for i in range(97):
             t = i / 96
