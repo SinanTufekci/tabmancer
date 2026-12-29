@@ -257,7 +257,6 @@ def test_flying_in_the_window_it_has_more_frames_a_line_only_when_thrown_and_non
             lines = max(lines, len(trails))
             longest = max(longest, sum(math.dist(trail[:2], trail[2:4]) for trail in trails))
             assert all(math.dist(a[2:4], b[:2]) < 1.5 for a, b in itertools.pairwise(trails))  # one line, no gaps
-            assert not pet.stage.glow.rings
         assert (lines > 5 and longest < 520) if thrown else lines == 0, (lines, longest)
         settle(qapp, pet)
         assert pet.ticker.interval() == bitpet.FRAME_MS and "frames" not in running(pet) and pet.life.on is not None

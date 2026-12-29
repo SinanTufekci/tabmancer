@@ -503,6 +503,11 @@ a row, with a bow. **Right-click Tabmancer ▸ Jetpack trick** asks for one at f
 something, somebody waits for you or something is open for you to read, and it keeps off the faces in Space. In a small window
 the tricks are smaller; calm, it does none and drops when let go.
 
+About three times an hour, in Space, it casts a small spell: it writes a line of code in the air with its staff, such as
+`coffee()` or `print("boo")`, and the letters fly apart and turn into something small. They do nothing to your sessions or
+your files. **Right-click Tabmancer ▸ Cast a spell** asks for one. It writes only where the line covers no face, name or panel,
+and says so when there is no room, as over the list; while somebody waits for you, or calm, it casts none.
+
 In Space it goes up to the session's head instead, to a free place beside it that covers no face, name or bubble, and
 flies home a few seconds later: it calls when the session needs you, wonders at a question, cheers when it is done, and
 worries when an open session has stopped at a usage limit or lost its connection. With several that need you it goes to

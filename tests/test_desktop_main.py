@@ -2137,7 +2137,7 @@ def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pic
             assert area.y() + floors[dock.objectName()].y * bitpet.OCTANT + bitpet.SPRITE_H == pytest.approx(top)
     bottom = floors[bitpet.WINDOW_FLOOR]
     assert area.y() + bottom.y * bitpet.OCTANT + bitpet.SPRITE_H == pytest.approx(area.bottom() + 1)
-    assert bottom.left == 0 and bottom.right * bitpet.OCTANT == pytest.approx(area.width() - bitpet.SPRITE_W)
+    assert bottom.left * bitpet.OCTANT == bitpet.EDGE and bottom.right * bitpet.OCTANT == pytest.approx(area.width() - bitpet.SPRITE_W - bitpet.EDGE)
     here = life.ledge()
     assert here is not None and here.name == bitpet.HOME[0] == "dock-sessions"  # never dropped: home, on Sessions
     assert bit.geometry().bottom() + 1 == shown.docks["Sessions"].widget().mapTo(shown, QPoint(0, 0)).y()
