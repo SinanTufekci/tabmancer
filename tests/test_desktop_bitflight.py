@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QLabel
 from test_desktop_bitpet import own_pixel, qapp, running, settle, stage  # noqa: F401 - fixtures too
 
 from tabmancer.bitart import ACCENT
-from tabmancer.desktop import bitfine, bitoften, bitpet, bitstunts
+from tabmancer.desktop import bitfine, bitoften, bitpet, bitspeech, bitstunts
 from tabmancer.desktop.bitflight import Flight
 from tabmancer.desktop.bitstunts import Floor, Sky
 
@@ -300,3 +300,29 @@ def test_news_while_it_flies_waits_till_it_is_down(qapp, stage):  # noqa: F811
             break
     pet.aim()
     assert pet.planned is None and pet.life.action in ("cheer", "dance", "spin")
+
+
+def test_what_it_says_goes_softly_to_where_it_lands_and_waits_for_it_there(qapp, stage, monkeypatch):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    pet.life.lift()
+    pet.life.x, pet.life.y = 60.0, 150.0
+    pet.draw()
+    pet.say("somebody needs you", "#ffffff", 60.0)
+    clock = [bitspeech.time.monotonic() + 1.0]
+    monkeypatch.setattr(bitspeech.time, "monotonic", lambda: clock[0])
+    speech = pet.stage.speech
+    pet.speak()
+    pet.life.fling(20.0, -3.0)
+    was = speech.stood.center()
+    while pet.life.action in bitpet.FLYING:
+        pet.step()
+        pet.ticker.stop()
+        clock[0] += 0.016
+        speech.glide(clock[0])
+        now = speech.stood.center()
+        assert math.dist(was.toTuple(), now.toTuple()) < 45  # softly, not at once
+        assert speech.ends.y() - speech.stood.bottom() < 40  # and no long tail after Bit
+        was = now
+    assert abs(speech.stood.center().x() - pet.at.center().x()) < speech.stood.width() / 2 + 20
+    assert -20 < pet.at.top() - speech.stood.bottom() < 60

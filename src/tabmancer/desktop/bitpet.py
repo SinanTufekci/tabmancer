@@ -2793,9 +2793,9 @@ class Stage(QObject):
         self.card.hide()
 
     def speak(self, words: str, colour: str, over: QRect, off: QRect | None = None, spoken: Spoken | None = None, *,
-              face: bool = True, to: QRect | None = None) -> None:
-        """to: where Bit is going."""
-        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off, spoken=spoken, face=face, to=to)
+              face: bool = True, to: QRect | None = None, flying: bool = False) -> None:
+        """to: where Bit is going; flying: over is where its flight ends."""
+        self.speech.say(words, colour, over, top_bound=self.area().top(), off=off, spoken=spoken, face=face, to=to, flying=flying)
         self.raise_all()
 
     def hush(self) -> None:
@@ -2945,6 +2945,10 @@ class Pet(QWidget):
             return
         over = self.at if not self.at.isNull() else QRect(area.x() + 2 * BUBBLE_EDGE, area.bottom() + 1 - SPRITE_H,
                                                           SPRITE_W, SPRITE_H)
+        if self.life.flight is not None and not self.at.isNull() and (end := self.life.bound_for()) is not None:
+            there = QRect(area.x() + round(end[0] * OCTANT), area.y() + round(end[1] * OCTANT), SPRITE_W, SPRITE_H)
+            stage.speak(*self.speech, there, None, self.spoken, face=False, flying=True)
+            return
         stage.speak(*self.speech, over, self.head_of(self.visited) if self.life.there() else None, self.spoken, face=not self.at.isNull(),
                     to=None if self.at.isNull() or (to := self.life.bound_for()) is None else
                     QRect(area.x() + round(to[0] * OCTANT), area.y() + round(to[1] * OCTANT), SPRITE_W, SPRITE_H))
