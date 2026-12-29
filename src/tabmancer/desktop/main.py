@@ -160,6 +160,7 @@ from . import (
     limit,
     limitrows,
     listdraw,
+    loadspell,
     look,
     newsession,
     panelparts,
@@ -1022,7 +1023,7 @@ class MainWindow(QMainWindow):
         self.columns = Columns(self, list(docks.values()))  # their widths, kept over a narrower window
         teams = round(self.height() * TEAMS_SHARE)
         self.resizeDocks([docks["Teams"], docks["Preview"]], [teams, self.height() - teams], Qt.Orientation.Vertical)
-        self.loading: Loading | None = Loading(self, with_bit=self.pet.way != "away")
+        self.loading: Loading | None = loadspell.made(self, with_bit=self.pet.way != "away")
         self.loading.retry.connect(self.poll)
         self.loading.landed.connect(self.bit_landed)
         self.loading.over.connect(self.loading_over)

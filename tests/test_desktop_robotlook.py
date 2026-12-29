@@ -15,7 +15,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtGui import QImage, QPainter
+from PySide6.QtGui import QColor, QImage, QPainter
 
 from tabmancer import bitart
 from tabmancer.bitart import Arm, Pose
@@ -127,6 +127,23 @@ def test_its_ghost_is_on_the_other_side_than_its_staffs_flame(turn, monkeypatch)
     painter.end()
     flame = bitfine.staff_ends(pose)[0].x() - bitfine.BOX[0] / 2
     assert len(seen) == 1 and (seen[0] - 55) * flame < 0
+
+
+def test_the_line_behind_a_throw_is_in_its_spirits_light_not_the_accent():
+    from PySide6.QtWidgets import QApplication, QWidget
+    app = QApplication.instance() or QApplication([])
+    window = QWidget()
+    window.resize(200, 100)
+    glow = bitpet.Glow(window)
+    glow.colour = QColor("#d97757")
+    glow.trail(20, 50, 180, 50)
+    image = QImage(200, 100, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor("#0b0b0d"))
+    glow.render(image)
+    c = image.pixelColor(100, 50)
+    assert c.green() > c.blue() > c.red() + 20, c.getRgb()
+    glow.clear_puffs()
+    assert app is not None
 
 
 def test_a_call_is_red_on_its_star_its_flame_and_its_hem():
