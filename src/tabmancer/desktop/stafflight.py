@@ -96,9 +96,10 @@ def code_long(text: str, holds: float = HOLDS) -> float:
 
 
 def draw_code(p: QPainter, text: str, spots: Spots, t: float, to: tuple[float, float] | None = None, *, unit: int = 2,
-              holds: float = HOLDS, times: list[float] | None = None) -> None:
+              holds: float = HOLDS, times: list[float] | None = None, by: tuple[float, float] | None = None) -> None:
     """A line of code, t seconds after its first letter: each letter is lit in its turn (times: when, else EACH apart), stands so
-    long, and comes apart into its squares; they go to a place (None: they fall and are gone). In pixels, no smoothing on."""
+    long, and comes apart into its squares; they go to a place (None: they fall and are gone),
+    by: past there, not straight. In pixels, no smoothing on."""
     ages = [t - at for at in (times if times is not None else [n * EACH for n in range(len(text))])]
     for n, x, y in code_cells(text, spots, unit):
         age = ages[n]
@@ -112,7 +113,8 @@ def draw_code(p: QPainter, text: str, spots: Spots, t: float, to: tuple[float, f
             _box(p, x + (one - 0.5) * 16 * u, y + 26 * u * u, unit * (1 - u) + 0.6, SHADES[min(6, int(3 + u * 4))])
         elif u < 1:
             v, bend = u * u * (3 - 2 * u), math.sin(math.pi * u) * (one - 0.5)
-            _box(p, x + (to[0] - x) * v + bend * 46, y + (to[1] - y) * v - bend * 18, unit * (1 + 0.9 * math.sin(math.pi * u)), SHADES[int(4 * abs(u - 0.5))])
+            bx, by_ = by or ((x + to[0]) / 2, (y + to[1]) / 2)
+            _box(p, (1 - v) ** 2 * x + 2 * v * (1 - v) * bx + v * v * to[0] + bend * 40, (1 - v) ** 2 * y + 2 * v * (1 - v) * by_ + v * v * to[1] - bend * 14, unit * (1 + 0.9 * math.sin(math.pi * u)), SHADES[int(4 * abs(u - 0.5))])
 
 
 class Thrown:
@@ -205,16 +207,16 @@ class StaffLight:
         """The staff's foot is down there."""
         self.foot, self.at = QPointF(foot), now
 
-    def send(self, key: str, tip: QPointF, to: tuple[float, float], begun: float, long: float, one: int, few: bool = False) -> None:
+    def send(self, key: str, tip: QPointF, to: tuple[float, float], begun: float, long: float, one: int, few: int = 0) -> None:
         """Off from the flame (there on the screen) to a place in the space. one: which of them it is; they take different ways.
-        few: it writes a line of code on its way."""
+        few: they are only so many, and each writes a line of code on its way."""
         s, end = self.space.cam.s, self.space.to_screen(*to)
         start, there = (tip.x(), tip.y()), (end.x(), end.y())
         code, letters = "", []
         if few:
             code = LINES[self.written % len(LINES)]
             self.written += 1
-            fine, letters = self.round_way(start, there, code, one)
+            fine, letters = self.round_way(start, there, code, few - 1 - one)
         else:
             fine = self.straight_way(start, there, one)
         gone = [0.0]
@@ -248,20 +250,22 @@ class StaffLight:
         side = way if steep > 0.3 else -1 if dx >= ax else 1  # and level in under the face from the side it comes from: over its name, not across it
         return bezier(start, (bx, by), (dx + side * (44 + (0.24 + 0.2 * steep) * far), dy + 2), there, 96)
 
-    def round_way(self, start: tuple[float, float], there: tuple[float, float], code: str, one: int) -> tuple[Spots, Spots]:
+    def round_way(self, start: tuple[float, float], there: tuple[float, float], code: str, under: int) -> tuple[Spots, Spots]:
         """Up out of the flame, back over its head, round, and from left to right above it, where its line is written; then
-        down to the face. Each of them has its line above the last one's."""
+        down to the face. The next one's line goes under it, as code does: so none of them passes through another's. under: how
+        many are still to come there."""
         (ax, ay), (dx, dy) = start, there
         half = code_wide(code) / 2
         low = max(34.0, ay - 34)
-        cx, top = self.free_spot(half, ax - 38, low - 28 - 22 * (one % FEW))
+        cx, top = self.free_spot(half, ax - 38, low - 28 - 22 * max(0, under))
         left, right = (cx - half, top), (cx + half + 6, top)
         side = 1 if dx < right[0] + 40 else -1
+        out = max([right[0], *(self.space.to_screen(*way.letters[-1]).x() + 14 for way in self.ways.values() if way.code)])
         far = math.dist(right, there)
         letters = code_spots(code, cx, top)
         return [*bezier(start, (ax + 16, ay - 34), (cx + 34, low), (cx, low), 24), *bezier((cx, low), (left[0] - 34, low), (left[0] - 46, top), left, 30),
                 *bezier(left, (cx - half / 3, top), (cx + half / 3, top), right, 24),
-                *bezier(right, (right[0] + 50 + 0.2 * far, top), (dx + side * (50 + 0.3 * far), dy + 2), there, 60)], letters
+                *bezier(right, (out + 50 + 0.2 * far, top), (dx + side * (50 + 0.3 * far), dy + 2), there, 60)], letters
 
     def free_spot(self, half: float, x: float, y: float) -> tuple[float, float]:
         """The middle of a line of code near there that covers no head, no name and no other line."""
@@ -273,12 +277,13 @@ class StaffLight:
             if way.code:
                 a, b = self.space.to_screen(*way.letters[0]), self.space.to_screen(*way.letters[-1])
                 taken.append(QRectF(a.x() - 8, a.y() - 10, b.x() - a.x() + 16, 20))
+        above = max([-math.inf, *(self.space.to_screen(*way.letters[0]).y() + 18 for way in self.ways.values() if way.code)])
         best, least = (x, y), math.inf
-        for up in (0, -22, -44, -66, 14):
+        for up in (0, -14, -22, -44, -66, 14):
             for off in (0, -45, 45, -90, 90, -140, 140):
                 cx, cy = max(half + 60.0, min(self.space.width() - half - 60.0, x + off)), max(14.0, y + up)
                 line = QRectF(cx - half - 4, cy - 9, 2 * half + 8, 18)
-                cost = abs(cx - x) * 0.6 + abs(cy - y) + 4 * sum(both.width() * both.height() for box in taken if not (both := box.intersected(line)).isEmpty())
+                cost = abs(cx - x) * 0.6 + abs(cy - y) + (600 if cy < above else 0) + 4 * sum(both.width() * both.height() for box in taken if not (both := box.intersected(line)).isEmpty())
                 if cost < least:
                     best, least = (cx, cy), cost
         return best
@@ -314,14 +319,22 @@ class StaffLight:
         box = QRectF(first, last).normalized().adjusted(-8, -9, 8, 9)
         if now < way.lit[0] + HOLDS - 0.05:
             return [box.toAlignedRect()]
-        end, out = self.space.to_screen(*way.spots[-1]), [box.toAlignedRect()]
-        for k in range(6):
-            a, b = k / 6, (k + 1) / 6
-            wide = box.width() / 2 * (1 - a) + 26
-            xs = [box.center().x() + (end.x() - box.center().x()) * v for v in (a, b)]
-            ys = [box.center().y() + (end.y() - box.center().y()) * v for v in (a, b)]
-            out.append(QRectF(min(xs) - wide, min(ys) - 18, abs(xs[1] - xs[0]) + 2 * wide, abs(ys[1] - ys[0]) + 36).toAlignedRect())
+        end, out, by = self.space.to_screen(*way.spots[-1]), [box.toAlignedRect()], self.past(way)
+        mid = box.center()
+        fine = [((1 - v) ** 2 * mid.x() + 2 * v * (1 - v) * by[0] + v * v * end.x(), (1 - v) ** 2 * mid.y() + 2 * v * (1 - v) * by[1] + v * v * end.y())
+                for v in (0.0, 0.15, 0.3, 0.45, 0.6, 0.8, 1.0)]
+        for (ax, ay), (bx, by_), v in zip(fine, fine[1:], (0.0, 0.15, 0.3, 0.45, 0.6, 0.8), strict=False):
+            wide = box.width() / 2 * (1 - v) ** 2 + 26
+            out.append(QRectF(min(ax, bx) - wide, min(ay, by_) - 18, abs(ax - bx) + 2 * wide, abs(ay - by_) + 36).toAlignedRect())
         return out
+
+    def past(self, way: Way) -> tuple[float, float]:
+        """What its line comes apart into goes by there: out at its end first, then up or down, past the other lines."""
+        first, last = self.space.to_screen(*way.letters[0]), self.space.to_screen(*way.letters[-1])
+        end = self.space.to_screen(*way.spots[-1])
+        if end.x() > (first.x() + last.x()) / 2:
+            return max(end.x(), last.x() + 60), last.y()
+        return min(end.x(), first.x() - 60), first.y()
 
     def draw(self, p: QPainter, now: float) -> None:
         """In the screen's pixels, no smoothing on."""
@@ -346,7 +359,7 @@ class StaffLight:
             if k < 1 and not way.lit[0] - 0.012 < way.times[i] < way.lit[-1] + 0.012:  # none under what it writes
                 _box(p, x, y, 6.4 * (1 - k) ** 0.8 + 0.7 - (i % 3 == 1) * 1.2, SHADES[min(6, int(k * 7 + (i % 4 == 0)))])
         end = self.space.to_screen(*way.spots[-1])
-        draw_code(p, way.code, [self.space.to_screen(*at).toTuple() for at in way.letters], now, (end.x(), end.y()), times=way.lit)
+        draw_code(p, way.code, [self.space.to_screen(*at).toTuple() for at in way.letters], now, (end.x(), end.y()), times=way.lit, by=self.past(way))
         lit = self.seen(way, now)
         if len(lit) and now < way.there:
             at = self.space.to_screen(*way.spots[lit[-1]])
