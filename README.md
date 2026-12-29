@@ -240,8 +240,8 @@ In detail:
   your machine, by rules, not by a model. The stats export calls the accounts "account 1", "account 2".
 - **When a model is called.** An AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on the team), a
   report (`r` in the stats), the router (`Ctrl+R` in `n` or `T`, which sends the prompt or goal, the project's file names and its
-  README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends Sonnet the
-  prompt or goal, the project's file names and its README's start, to have it rewritten clearer (the terminal dashboard sends
+  README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends Sonnet (or
+  Antigravity, when that is your main CLI) the prompt or goal, the project's file names and its README's start, to have it rewritten clearer (the terminal dashboard sends
   the folder's name or path instead of the files).
 - **What it types into an open session.** Only what you send: your own words from the box in Space, your answer to a note in the
   inbox, the continue prompt for the ones stopped at a usage limit (`c`), the message `Ctrl+R` wrote for a team's lead (`Ctrl+S`),

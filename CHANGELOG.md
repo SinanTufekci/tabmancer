@@ -10,6 +10,8 @@
 - Route no longer leaves out a member called `cli`, `model` or `context`, no longer lays the plan for one project out on another you
   picked meanwhile, and says its reason whole. When only Fable's week is used up it still picks the other Claude models, and it
   gives a CLI that is nearly out small work only.
+- Installed with the Windows setup, `tabmancer updates`, `tabmancer doctor` and the note of a newer version point to the setup; before,
+  they named a `uv` command that could not upgrade it.
 - Improve and Route pressed together wait for each other, so no answer is thrown away. A text too long for one rewrite is left as it
   is; before, its end was gone.
 - **In Space, rest the mouse on a member's unread stack or its hourglass** and it says what it is: *api has not read 3 messages, the
