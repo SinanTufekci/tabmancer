@@ -1,7 +1,8 @@
 """Bit as the window draws it: bitart's poses, measures and colours, in curves with smooth edges at the size it is
 shown, by Qt's painter. The terminal draws the same poses pixel by pixel (bitart), and stays as it is.
 
-It is the same Bit, drawn finer, with what the pixels had no room for: legs and shoes it stands on (UP), arms with
+It is the small necromancer who brings closed sessions back: a tab for a head and cursors for eyes, a cape, and a staff in its
+right hand wherever that arm has nothing else to do (staff_of). Drawn finer, with what the pixels had no room for: legs and shoes it stands on (UP), arms with
 a soft elbow and white hands above the floor, lids over its two eyes (Eye), and the light of its lamps, its eyes and
 its jetpack. Every pose of bitart's can be drawn; a Fine one says more (a foot turned, an eye half shut).
 
@@ -10,14 +11,14 @@ light, a tall antenna and hanging legs reach out of it, by OVER (around gives th
 of its pixels are Bit's own (a click is only for those) comes with it.
 
 Painting is in three layers, so that a flame's flicker does not draw Bit again: what lies under it (its shadow, a jetpack
-on its back), Bit itself, and what lies over it (light, a jetpack turned to you, Z's and sparks)."""
+on its back, its cape, its staff), Bit itself, and what lies over it (light, a jetpack turned to you, Z's and sparks)."""
 
 from __future__ import annotations
 
 import functools
 import math
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import (
@@ -47,6 +48,40 @@ OVER = (16, 16, 16, 24)  # how far a picture reaches out of the box: left, top, 
 UP = 4.4  # design pixels the body stands higher than bitart's, for its legs
 
 EDGE = QColor(14, 17, 23, 185)  # the thin dark line round every part: it holds on a light ground too
+
+# How it is made up (Sinan's picks, 2026-12-29): each of these can be turned by itself.
+RAGGED = True  # its hem torn, its eyes in the spirit's light, a small tooth when it smiles; else whole, white and none
+GHOST = "sometimes"  # a closed tab's ghost about it: "never", "sometimes" (asleep, and as it brings sessions back) or "always"
+
+RED = bitart.RED
+SPIRIT: Colour = (150, 250, 205)  # its lamps and its staff's flame: paler than the green of a turn that is over
+FLAME_DARK: Colour = (30, 150, 120)  # what its flame's edge goes towards
+CAPE, CAPE_DARK, HEM = (86, 90, 164), (50, 53, 108), (134, 232, 196)
+LINING = _mix(CAPE_DARK, SPIRIT, 0.07)
+BONE, BONE_SHADE = (226, 218, 200), (164, 152, 140)
+
+
+def _lamp(colour: Colour) -> Colour:
+    """A lamp's colour: red for a call and pink for love stay, any other burns in the spirit's light."""
+    return colour if colour in (bitart.RED, bitart.PINK) else SPIRIT
+
+
+def _moon(colour: Colour) -> Colour:
+    """A white of bitart's, a little warmer."""
+    red, green, blue = colour
+    return min(255, round(red * 244 / 240)), min(255, round(green * 243 / 240)), min(255, round(blue * 236 / 240))
+
+
+HELMET, HELMET_MID, HELMET_SHADE, RIM = map(_moon, (bitart.HELMET, bitart.HELMET_MID, bitart.HELMET_SHADE, bitart.RIM))
+BODY, BODY_SHADE, PANEL = map(_moon, (bitart.BODY, bitart.BODY_SHADE, bitart.PANEL))
+LIMB, LIMB_SHADE = map(_moon, (bitart.LIMB, bitart.LIMB_SHADE))
+EYE = _mix(bitart.EYE, SPIRIT, 0.45) if RAGGED else bitart.EYE
+TAB, TAB_HALF, TAB_TOP = -15.5, 11.5, 14.0  # the open tab on its head, off its middle; the one behind it
+NEXT, NEXT_HALF, NEXT_TOP = 7.0, 9.5, 18.6
+HELD = Arm("bent", to=(99.0, 66.0), elbow=(87.0, 70.5))  # its arm with the staff, down
+BELOW, ABOVE = 10.5, 33.0  # how far its staff goes below the hand and above it
+FLICKER = (0, 1, 0, 3, 2, 0, 1, 2, 0, 3)  # which of its four, one after another
+FLARE = ("..#..", "..#..", ".#o#.", "##o##", "#oOo#", ".oOo.")  # the flame in squares: its edge, its light, its heart
 PRESENT, RIBBON = (149, 117, 205), (255, 213, 79)  # the week's present
 SOLID, NO_PEN, NO_BRUSH = Qt.PenStyle.SolidLine, Qt.PenStyle.NoPen, Qt.BrushStyle.NoBrush
 ROUND, JOIN = Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
@@ -114,6 +149,31 @@ class Fine(Pose):
     swing: tuple[float, float] = (0.0, 0.0)  # ...and swinging, degrees
     body: float | None = None  # the body's own turn, behind the head's (none: with it)
     lid: float = 0.0  # a present on the floor: how far its lid is off, 0 to 1
+    staff: float | None = None  # how much of its staff is there: 1 in its hand, 0 put away (none: as its arms have it)
+    blown: tuple[float, float] = (0.0, 0.0)  # its cape blown across and down, each -1 to 1
+    wave: float = 0.0  # how far on its waves are, while it is blown
+    flicker: int = 0  # the staff's flame, one of four
+    flare: float = 1.0  # how much larger or smaller that flame is than its arm has it
+    ghost: float = 0.0  # how much of the ghost is there
+    bob: float = 0.0  # how far on the ghost is, up and down
+    snug: bool = False  # its cape close about it, where there is little room
+    off: bool = False  # its eyes, cursors, off for a moment
+
+    def core(self) -> Fine:
+        """The pose without what is painted round the figure: the same figure has the same."""
+        s = math.sin(math.radians(self.turn if self.body is None else self.body))
+        round_ = {} if abs(s) < 0.02 or self.facing() else {"blown": self.blown, "wave": self.wave}
+        return replace(self, **{"blown": (0.0, 0.0), "wave": 0.0, **round_}, flicker=0, flare=1.0, ghost=0.0, bob=0.0)
+
+    def facing(self) -> bool:
+        """Its front to you, more or less: its cape is behind it."""
+        return math.cos(math.radians(self.turn if self.body is None else self.body)) >= 0
+
+
+def staff_of(pose: Pose) -> float:
+    """How much of its staff is in its hand: none with something else there, or a hand at its face."""
+    share = getattr(pose, "staff", None)
+    return share if share is not None else 1.0 if pose.prop is None and pose.right.kind in ("hang", "raise") else 0.0
 
 
 _POSE = tuple(f.name for f in fields(Pose))
@@ -125,8 +185,27 @@ def fine(pose: Pose) -> Fine:
 
 # --- strokes and shapes ---------------------------------------------------------------------------
 
+@functools.lru_cache(maxsize=2048)
+def _colour(red: int, green: int, blue: int, alpha: int) -> QColor:
+    return QColor(red, green, blue, alpha)
+
+
 def _q(colour: Colour, alpha: float = 255) -> QColor:
-    return QColor(*colour, max(0, min(255, round(alpha))))
+    """The colour as Qt has it: made once, so not to be changed."""
+    return _colour(*colour, 255 if alpha >= 255 else max(0, round(alpha)))
+
+
+@functools.lru_cache(maxsize=1024)
+def _pen(rgba: int, wide: float) -> QPen:
+    return QPen(QColor.fromRgba(rgba), wide, SOLID, ROUND, JOIN)
+
+
+@functools.lru_cache(maxsize=1024)
+def _halo(colour: Colour, alpha: int, r: float) -> QBrush:
+    soft = QRadialGradient(QPointF(0, 0), r)
+    for at, part in ((0.0, 1.0), (0.22, 0.62), (0.5, 0.2), (0.78, 0.05), (1.0, 0.0)):
+        soft.setColorAt(at, _q(colour, alpha * part))
+    return QBrush(soft)
 
 
 def _path(*points: tuple[float, float]) -> QPainterPath:
@@ -164,7 +243,7 @@ def _disc(p: QPainter, x: float, y: float, r: float, colour: QColor, ry: float |
 
 
 def _line(p: QPainter, path: QPainterPath, wide: float, colour: QColor) -> None:
-    p.setPen(QPen(colour, wide, SOLID, ROUND, JOIN))
+    p.setPen(_pen(colour.rgba(), wide))
     p.setBrush(NO_BRUSH)
     p.drawPath(path)
 
@@ -172,8 +251,8 @@ def _line(p: QPainter, path: QPainterPath, wide: float, colour: QColor) -> None:
 def _tube(p: QPainter, path: QPainterPath, wide: float) -> None:
     """A limb: its dark line, its shaded side and the light along it."""
     _line(p, path, wide + 2.5, EDGE)
-    _line(p, path, wide, _q(bitart.LIMB_SHADE))
-    _line(p, path, wide * 0.54, _q(bitart.LIMB))
+    _line(p, path, wide, _q(LIMB_SHADE))
+    _line(p, path, wide * 0.54, _q(LIMB))
 
 
 def _beside(path: QPainterPath, dx: float, dy: float) -> QPainterPath:
@@ -185,16 +264,16 @@ def _glow(p: QPainter, x: float, y: float, r: float, colour: Colour, alpha: floa
     """Light round a lamp: strong at it, gone at r."""
     if alpha < 2:
         return
-    soft = QRadialGradient(QPointF(0, 0), r)
-    for at, part in ((0.0, 1.0), (0.22, 0.62), (0.5, 0.2), (0.78, 0.05), (1.0, 0.0)):
-        soft.setColorAt(at, _q(colour, alpha * part))
+    full = max(1.0, round(r * 2) / 2)
     p.save()
     p.translate(x, y)
+    if full != r:
+        p.scale(r / full, r / full)
     if ry is not None:
         p.scale(1.0, ry / r)
     p.setPen(NO_PEN)
-    p.setBrush(soft)
-    p.drawEllipse(QPointF(0, 0), r, r)
+    p.setBrush(_halo(colour, round(alpha), full))
+    p.drawEllipse(QPointF(0, 0), full, full)
     p.restore()
 
 
@@ -237,10 +316,77 @@ class Round:
 
 
 @functools.lru_cache(maxsize=256)
-def _helmet(wide: float) -> tuple[QPainterPath, ...]:
-    """The helmet this wide, its shade in two steps and the light along its top."""
-    made = _box(wide, 20, 9.6, 55, 40)
-    return made, _beside(made, -1.8, -4.6), _beside(made, -0.8, -2.2), _beside(made, 0.5, 1.5)
+def _helmet(wide: float, tab: float = TAB, half: float = TAB_HALF) -> tuple[QPainterPath, ...]:
+    """The helmet this wide, a window's outline with its tab standing up from it, its shade in two steps and the light
+    along its top."""
+    left, right, foot = 55 + tab - half, 55 + tab + half, 23.4
+    up = QPainterPath(QPointF(left - 3.6, foot))
+    up.quadTo(left, foot, left, foot - 3.6)
+    up.lineTo(left, TAB_TOP + 3.4)
+    up.quadTo(left, TAB_TOP, left + 3.4, TAB_TOP)
+    up.lineTo(right - 3.4, TAB_TOP)
+    up.quadTo(right, TAB_TOP, right, TAB_TOP + 3.4)
+    up.lineTo(right, foot - 3.6)
+    up.quadTo(right, foot, right + 3.6, foot)
+    up.lineTo(right, foot + 6)
+    up.lineTo(left, foot + 6)
+    up.closeSubpath()
+    made = _box(wide, 18.4, 6.4, 55, 41.6).united(up).simplified()
+    return made, _beside(made, -1.8, -4.6), _beside(made, -0.8, -2.2), _beside(made, 0.5, 1.5), _stroked(made, 2.0)
+
+
+@functools.lru_cache(maxsize=1)
+def _tone() -> QLinearGradient:
+    tone = QLinearGradient(30, 20, 62, 62)
+    tone.setColorAt(0, _q(HELMET))
+    tone.setColorAt(0.45, _q(_mix(HELMET, HELMET_MID, 0.35)))
+    tone.setColorAt(1, _q(HELMET_MID))
+    return tone
+
+
+@functools.lru_cache(maxsize=256)
+def _tab(half: float, at: float) -> tuple[QPainterPath, ...]:
+    """The tab behind: lower, and in the shade."""
+    made = _box(half, 5.0, 2.8, at, NEXT_TOP + 5)
+    return made, _beside(made, 0, 1.2)
+
+
+@functools.lru_cache(maxsize=256)
+def _collar(c: float, s: float) -> tuple[QPainterPath, ...]:
+    """The collar about its middle, up from the neck in a curve on either side of the head: the whole, the outside
+    folded over at its edges, and the light on them."""
+    far, made = 44.5 * abs(c) + 27 * abs(s), [QPainterPath() for _ in range(3)]
+    for side in (-1, 1):
+        half = QPainterPath(QPointF(0, 66))
+        half.cubicTo(side * far * 0.8, 67, side * far * 1.04, 61, side * far, 43)
+        half.cubicTo(side * far * 0.94, 46.5, side * far * 0.86, 48, side * far * 0.6, 48)
+        half.lineTo(0, 48)
+        half.closeSubpath()
+        for path, part in zip(made, (half, _beside(half, -side * 2.6, -1.6),
+                                     _beside(half, 0, 1.5).intersected(_box(20, 12, 0.01, side * (far - 6), 48))), strict=True):
+            path.setFillRule(Qt.FillRule.WindingFill)
+            path.addPath(part)
+    return tuple(made)
+
+
+def _stroked(path: QPainterPath, wide: float) -> QPainterPath:
+    """A line of this width as a shape: for what is drawn often and kept, quicker to fill than to draw along."""
+    along = QPainterPathStroker(QPen(EDGE, wide, SOLID, ROUND, JOIN))
+    made = along.createStroke(path)
+    made.setFillRule(Qt.FillRule.WindingFill)
+    return made
+
+
+@functools.lru_cache(maxsize=48)
+def _staff(below: float) -> tuple[QPainterPath, ...]:
+    """Its staff, its hand at the origin, reaching so far below it: the dark round it, its shade and its light, and the
+    thread under its horns."""
+    horns = QPainterPath(QPointF(0.6, below))
+    horns.cubicTo(-2.6, -4, 3.4, -18, 0, -ABOVE + 2.5)
+    horns.moveTo(-3.6, -ABOVE - 5.5)
+    horns.cubicTo(-7.6, -ABOVE - 1.0, -4.6, -ABOVE + 3.2, 0, -ABOVE + 3.0)
+    horns.cubicTo(4.6, -ABOVE + 3.2, 7.6, -ABOVE - 1.0, 3.6, -ABOVE - 5.5)
+    return *(_stroked(horns, wide) for wide in (5.0, 3.0, 1.5)), _path((-1.6, -ABOVE + 6.2), (1.8, -ABOVE + 6.2))
 
 
 @functools.lru_cache(maxsize=256)
@@ -253,7 +399,7 @@ def _trunk(wide: float) -> tuple[QPainterPath, ...]:
 def _visor(turn: float) -> tuple[QPainterPath, ...]:
     """The glass on a head turned so far, its dark upper edge, its light lower one, and the shine across it."""
     front = Round(35, bitart.HEAD_DEPTH, turn)
-    glass = front.laid(_box(25, 12.5, 6.8, 55, 41.5))
+    glass = front.laid(_box(26, 12.7, 3.8, 55, 42.2))
 
     def slant(x: float, wide: float) -> QPainterPath:
         return front.laid(_shape(((x, 28), (x + wide, 28), (x + wide - 10, 39), (x - 10, 39)))).intersected(glass)
@@ -305,6 +451,17 @@ def _lidded(e: Eye, side: int) -> QPainterPath:
     return _shape(top + low[::-1])
 
 
+@functools.lru_cache(maxsize=1024)
+def _cursor(e: Eye, side: int) -> QPainterPath:
+    """An eye as a terminal writes it: a block, ^ when glad, _ when shut."""
+    if e.thick > 1:
+        if e.bow > 0:
+            return _shape(((-5.0, 1.6), (0, -4.2), (5.0, 1.6), (3.3, 3.4), (0, -0.4), (-3.3, 3.4)))
+        return _box(4.8, 1.25, 0.2, 0, 4.4)
+    flat = e.tilt if abs(e.tilt) > 0.2 else 0.0
+    return _lidded(Eye(e.w * 0.86, e.h * 1.3, e.top * 1.3, flat, 0.0, e.low * 1.3, 0.0, e.y, min(0.5, e.h), e.thick), side)
+
+
 @functools.lru_cache(maxsize=16)
 def _sign(kind: str) -> QPainterPath:
     """An eye that is a sign, about its middle."""
@@ -341,9 +498,23 @@ def shoulder(side: int) -> tuple[float, float]:
     return 55 + side * 18.6, 63.6
 
 
+def _held(arm: Arm) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Its arm with the staff, a little higher the further out it would hang."""
+    out = arm.angle - 9
+    up, away = max(-2.0, min(12.0, out * 0.22)), max(-1.0, min(3.0, out * 0.06))
+    return (HELD.elbow[0] + away, HELD.elbow[1] - up * 0.6), (HELD.to[0] + away, HELD.to[1] - up)
+
+
 def limb(side: int, arm: Arm, pose: Pose) -> tuple[tuple[float, float], tuple[float, float]]:
     """An arm's elbow and hand, as this Bit has them (its hands off the floor), before it turns."""
+    share = staff_of(pose) if side > 0 and arm.kind == "hang" else 0.0
+    if share >= 1:
+        return _held(arm)
     if arm.kind == "hang":
+        if share > 0:
+            (ex, ey), (hx, hy) = limb(side, arm, replace(fine(pose), staff=0.0))
+            (gx, gy), (tx, ty) = _held(arm)
+            return (ex + (gx - ex) * share, ey + (gy - ey) * share), (hx + (tx - hx) * share, hy + (ty - hy) * share)
         sx, sy = shoulder(side)
         a = math.radians(arm.angle)
         long, out = 5.4 if pose.sitting else 10.4, side * (1.6 + 2.2 * abs(math.sin(a)))
@@ -360,7 +531,15 @@ class Drawing:
     origin is where its feet's middle stands, k pixels of the painter a pixel of the window's."""
 
     def __init__(self, pose: Pose) -> None:
-        self.f = f = fine(pose)
+        f = fine(pose)
+        if GHOST == "always" and f.ghost < 1:
+            f = replace(f, ghost=1.0)
+        lamps = _lamp(f.beacon_colour), _lamp(f.chest_colour)
+        if lamps != (f.beacon_colour, f.chest_colour):
+            f = replace(f, beacon_colour=lamps[0], chest_colour=lamps[1])
+        self.f = f
+        self.staff = staff_of(f)
+        self.called = RED in (f.beacon_colour, f.chest_colour)  # somebody waits: its flame and its cape's hem are red as well
         self.turn_body = f.turn if f.body is None else f.body
         self.head_way, self.body_way = _way(f.turn), _way(self.turn_body)
         wide = f.wide or 1 + (1 - f.squash) * 0.4
@@ -374,9 +553,10 @@ class Drawing:
         self.lit = bitart.lights(bitart.replace(f, beacon=0.35 + 0.65 * f.beacon, chest=0.35 + 0.65 * f.chest))
         # an arm in front of the body: reaching there, or on the side turned to you
         near = 0.0 if f.prop is not None else -7.5
-        self.front = {side: self.turned(side * 20.5, 6.0 if arm.front else 0.0)[1] > near
+        self.front = {side: self.turned(side * 20.5, self.ahead(side, arm))[1] > near
                       for side, arm in ((-1, f.left), (1, f.right))}
         self.top = QTransform()
+        self.seen_eyes: list[tuple[QPainterPath, QTransform, QColor]] | None = None  # worked out once, for them and their light
 
     def turned(self, x: float, z: float = 0.0, head: bool = False) -> tuple[float, float]:
         """A point this far across and ahead of the middle, as it turns: how far across, how near."""
@@ -398,14 +578,6 @@ class Drawing:
         shape, on = _AREAS[part]
         return (getattr(self, on) * QTransform.fromTranslate(-55, -GROUND) * QTransform.fromScale(SX * k, SY * k)).map(shape())
 
-    # --- the shapes another look has otherwise (bitlooks) ---
-
-    helmet, torso, glass, shoe_shape, eye = map(staticmethod, (_helmet, _trunk, _visor, _shoe, _lidded))
-
-    @staticmethod
-    def small(part: str) -> tuple[QPainterPath, ...]:
-        return _small()[part]
-
     # --- the layers ---
 
     def under(self, p: QPainter, k: float = 1.0, jet: Jet | None = None, shadow: bool = True) -> None:
@@ -415,8 +587,14 @@ class Drawing:
             near = max(0.35, 1 - f.lift / 14)
             self.on(p, QTransform())
             _disc(p, 55 + f.hip[0] * 0.5, GROUND - 0.2, 23 * near, QColor(4, 6, 10, round(120 * near)), 1.7)
+        if f.facing():
+            self.cape(p)
         if jet is not None:
             self.jetpack(p, jet, near=False)
+        if self.staff > 0.02 and not self.front[1]:
+            self.wand(p)
+        if f.ghost > 0.02:
+            self.ghost(p)
         p.restore()
 
     def figure(self, p: QPainter, k: float = 1.0) -> None:
@@ -448,17 +626,152 @@ class Drawing:
         self.begin(p, k)
         if jet is not None:
             self.jetpack(p, jet, near=True)
+        if self.staff > 0.02 and self.front[1]:
+            self.wand(p)
+            self.on(p, self.body)
+            hx, hy = self.hand()
+            p.translate(hx, hy)
+            hand, lit = _small()["hand"]
+            _fill(p, hand, _q(HELMET_MID))
+            _fill(p, lit, _q(RIM))
         if light:
             p.setCompositionMode(PLUS)
             self.light(p)
+            if self.staff > 0.3:
+                at, part = self.flame_at()
+                self.on(p, part)
+                _glow(p, at.x(), at.y(), 12.0 * self.staff * max(0.2, self.f.flare), RED if self.called else SPIRIT, 90 * self.staff)
         p.restore()
         paint_effects(p, effects, k)
+
+    # --- its cape, its staff and its ghost ---
+
+    def cape(self, p: QPainter) -> None:
+        """From its neck to its knees: seen from the front its inside, the outside folded over at both edges. It hangs behind
+        it, goes where it is blown, and waves the more for it."""
+        c, s = self.body_way
+        (across, down), mag = self.f.blown, min(1.0, math.hypot(*self.f.blown))
+        near = 0.72 if self.f.snug else 1.0
+        top, foot = 55 + self.turned(0, -5 * near)[0], 55 + (self.turned(0, -10)[0] + 17 * across) * near
+        wide = (38 * abs(c) + 11 * abs(s) + 3 * mag * abs(c)) * near
+        above, low = 19 * abs(c) + 7 * abs(s), 74.5 + (5 if down > 0 else 13) * down - 5 * abs(across) * abs(s)
+        left, right = foot - wide, foot + wide
+        room = GROUND - 1 - self.body.map(QPointF(55, 0)).y()  # it ends at the floor, and lies on it if it sits
+        low = min(low, room / (self.f.squash or 1.0) - (5.5 if RAGGED else 2.0) - 4.5 * mag)
+        edge = self.hem(left, right, low, mag)
+        self.on(p, self.body)
+        made = QPainterPath(QPointF(top - above, 59.5))
+        made.cubicTo(top - above - 7, 62.5, left, 66, *edge[0])
+        for at in edge[1:]:
+            made.lineTo(*at)
+        made.cubicTo(right, 66, top + above + 7, 62.5, top + above, 59.5)
+        made.closeSubpath()
+        whole, fold, lit = _collar(round(c * near, 2), round(s * near, 2))
+        dark = made.translated(-top, 0)
+        dark.addPath(whole)
+        p.translate(top, 0)
+        p.setPen(QPen(EDGE, 2.2, SOLID, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.BevelJoin))  # one line for all of it, and quick
+        p.setBrush(NO_BRUSH)
+        p.drawPath(dark)
+        _fill(p, whole, _q(LINING if c >= 0 else CAPE))
+        _fill(p, fold, _q(CAPE))
+        _fill(p, lit, _q(HEM))
+        p.translate(-top, 0)
+        inside = c >= 0 and abs(s) < 0.6
+        _fill(p, made, _q(LINING if inside else CAPE))
+        if inside:
+            for side, points in ((-1, edge[:max(2, len(edge) // 5)]), (1, edge[-max(2, len(edge) // 5):][::-1])):
+                fold = QPainterPath(QPointF(top + side * above * 0.7, 59.5))
+                fold.lineTo(top + side * above, 59.5)
+                fold.cubicTo(top + side * (above + 7), 62.5, foot + side * wide, 66, *points[0])
+                for at in points[1:]:
+                    fold.lineTo(*at)
+                fold.quadTo(foot + side * wide * 0.72, 64, top + side * above * 0.7, 59.5)
+                fold.closeSubpath()
+                _fill(p, fold, _q(CAPE))
+        else:
+            for share in (-0.35, 0.3):
+                _line(p, _path((top + above * share, 63), (foot + wide * share, low - 2)), 1.6, _q(CAPE_DARK))
+        deep = 1.9 if RAGGED else 2.7
+        p.setPen(NO_PEN)
+        p.setBrush(_q(RED if self.called else HEM))
+        p.drawPolygon([QPointF(x, y) for x, y in edge] + [QPointF(x, y - deep) for x, y in reversed(edge)])
+
+    def hem(self, a: float, b: float, low: float, mag: float) -> list[tuple[float, float]]:
+        """The cape's lower edge from a to b: torn into strips of their own lengths, or in folds; blown, a wave runs along it."""
+        wave, span = self.f.wave, b - a
+
+        def waved(x: float) -> float:
+            return 3.4 * mag * math.sin(wave - (x - a) / span * 7) if mag > 0.02 else 0.0
+
+        if not RAGGED:
+            return [(x, low + 1.8 * math.sin(0.6 + i / 28 * 12.5) + waved(x)) for i in range(29) for x in (a + span * i / 28,)]
+        rags = RAGS if span > 40 else RAGS[:4]
+        made: list[tuple[float, float]] = []
+        whole = sum(share for share, _ in rags)
+        for i, (share, down) in enumerate(rags):
+            wide, y = span * share / whole, low + down - 1.5 + waved(a)
+            made += [(a + (1.4 if i else 0), y - 1.6), (a + wide * 0.6, y + 1.4), (a + wide - 1.4, y - 0.4)]
+            a += wide
+            if i < len(rags) - 1:
+                made.append((a, low - 7.5 + waved(a)))  # a slit up to the next
+        return made
+
+    def hand(self) -> tuple[float, float]:
+        """The hand with the staff, on the body."""
+        _, (x, y) = limb(1, self.f.right, self.f)
+        return 55 + self.turned(x - 55, self.ahead(1, self.f.right))[0], y
+
+    def slant(self) -> float:
+        """How its staff leans, in degrees: the higher the hand the further out."""
+        return max(0.0, min(14.0, (66.0 - self.hand()[1]) * 0.34)) * (1 if self.body_way[0] >= 0 else -1)
+
+    def flame_at(self) -> tuple[QPointF, QTransform]:
+        """The middle of its staff's flame, and the part it is on; its antenna's star with no staff there."""
+        if self.staff <= 0.3:
+            return QPointF(*self.tip()), self.head
+        (x, y), a, far = self.hand(), math.radians(self.slant()), (ABOVE + 6.5) * self.staff
+        return QPointF(x + math.sin(a) * far, y - math.cos(a) * far), self.body
+
+    def below(self) -> float:
+        """How far its staff reaches below the hand: the floor is under it."""
+        room = GROUND - 0.6 - self.body.map(QPointF(*self.hand())).y()
+        return round(max(4.0, min(BELOW, room + self.f.lift)) * 4) / 4
+
+    def foot_at(self) -> tuple[QPointF, QTransform]:
+        """The foot of its staff, and the part it is on."""
+        (x, y), a, far = self.hand(), math.radians(self.slant()), self.below() * self.staff
+        return QPointF(x - math.sin(a) * far, y + math.cos(a) * far), self.body
+
+    def wand(self, p: QPainter) -> None:
+        """The staff: grown, not turned, a flame of squares between its horns, larger as it is raised."""
+        (x, y), f = self.hand(), self.f
+        self.on(p, QTransform().translate(x, y).rotate(self.slant()).scale(self.staff, self.staff) * self.body)
+        dark, shade, light, thread = _staff(self.below())
+        _fill(p, dark, EDGE)
+        _fill(p, shade, _q(BONE_SHADE))
+        _fill(p, light, _q(BONE))
+        _line(p, thread, 2.0, _q(HEM))
+        p.translate(0, -ABOVE - 6.5)
+        size = 2.35 * (1 + 0.4 * max(0.0, min(1.0, (60.0 - y) / 35))) * max(0.0, f.flare)
+        p.scale(size, size)
+        lamp = RED if self.called else SPIRIT
+        for part, colour in zip(_flame(f.flicker % 4), (EDGE, _q(_mix(lamp, FLAME_DARK, 0.35)), _q(lamp), _q(_mix(lamp, (255, 255, 255), 0.8))), strict=True):
+            _fill(p, part, colour)
+
+    def ghost(self, p: QPainter) -> None:
+        """A closed tab's ghost, behind it."""
+        f, behind = self.f, -1 if self.f.turn % 360 < 180 else 1
+        self.on(p, QTransform.fromTranslate(0, -f.lift))
+        shut = f.lids is not None and f.lids[0].thick > 1 and f.lids[0].bow < 0
+        ghost(p, 55 + behind * 57, (38 if shut or f.sitting else 27) + 2.2 * math.sin(f.bob), f.bob, shut, behind * 7, f.ghost)
 
     # --- its parts ---
 
     def ahead(self, side: int, arm: Arm) -> float:
-        """How far before its body an arm is."""
-        return 6.0 if arm.front else 0.0
+        """How far before its body an arm is: the one with the staff so that the staff is beside the head, whichever way
+        it is turned."""
+        return self.body_way[1] * 24 * self.staff if side > 0 and self.staff > 0 else 6.0 if arm.front else 0.0
 
     def arm(self, p: QPainter, side: int) -> None:
         f = self.f
@@ -474,18 +787,18 @@ class Drawing:
         self.on(p, self.body)
         _line(p, path, 7.3, EDGE)
         _disc(p, hx, hy, 5.1, EDGE)
-        _line(p, path, 4.7, _q(bitart.LIMB_SHADE))
-        _line(p, path, 2.6, _q(bitart.LIMB))
+        _line(p, path, 4.7, _q(LIMB_SHADE))
+        _line(p, path, 2.6, _q(LIMB))
         if arm.kind != "hang" and f.prop is None and hy < 55:  # a hand held up: its thumb
             far = math.hypot(hx - fx, hy - fy) or 1.0
             ux, uy = (hx - fx) / far, (hy - fy) / far
             tx, ty = hx + uy * side * 3.4 + ux * 0.6, hy - ux * side * 3.4 + uy * 0.6
             _disc(p, tx, ty, 2.8, EDGE)
-            _disc(p, tx, ty, 1.7, _q(bitart.HELMET_MID))
-        hand, lit = self.small("hand")
+            _disc(p, tx, ty, 1.7, _q(HELMET_MID))
+        hand, lit = _small()["hand"]
         p.translate(hx, hy)
-        _fill(p, hand, _q(bitart.HELMET_MID))
-        _fill(p, lit, _q(bitart.RIM))
+        _fill(p, hand, _q(HELMET_MID))
+        _fill(p, lit, _q(RIM))
 
     def leg(self, p: QPainter, i: int, side: int) -> None:
         """From the hip to a shoe on the floor: the hip goes with the body, the shoe stays where it stands."""
@@ -507,11 +820,11 @@ class Drawing:
 
     def shoe(self, p: QPainter, part: QTransform, x: float, y: float, turn: float, wide: float) -> None:
         self.on(p, QTransform().translate(x, y + 3.2).rotate(turn).translate(0, -3.2) * part)
-        shoe, sole, lit = self.shoe_shape(_tenth(wide))
+        shoe, sole, lit = _shoe(_tenth(wide))
         _line(p, shoe, 2.2, EDGE)
-        _fill(p, shoe, _q(bitart.HELMET_MID))
+        _fill(p, shoe, _q(HELMET_MID))
         _fill(p, sole, _q(bitart.SOLE))
-        _fill(p, lit, _q(bitart.RIM, 150))
+        _fill(p, lit, _q(RIM, 150))
 
     def hanging(self, p: QPainter, i: int, side: int) -> None:
         """Sitting on an edge: a leg over it, swinging from the knee."""
@@ -532,35 +845,42 @@ class Drawing:
         _tube(p, _path((55 + side * 7, 74.6), (55 + side * 13.5, 75.2 - up * 0.4)), 5.0)
         p.translate(55 + side * 15.2, 73.4 - up)
         _line(p, _box(3.9, 4.0, 3.4), 2.0, EDGE)
-        _fill(p, _box(3.9, 4.0, 3.4), _q(bitart.HELMET_MID))
+        _fill(p, _box(3.9, 4.0, 3.4), _q(HELMET_MID))
         _fill(p, _box(2.6, 2.7, 2.2), _q(bitart.SOLE))
 
     def trunk(self, p: QPainter) -> None:
         f, front = self.f, Round(17.5, bitart.BODY_DEPTH, self.turn_body)
         self.on(p, self.body)
         _fill(p, _box(_tenth(8 * front.across), 2.6, 1.5, 55, 60.5), _q(bitart.NECK))
-        body, shade, under_head = self.torso(_tenth(17.5 * front.across))
+        body, shade, under_head = _trunk(_tenth(17.5 * front.across))
         tone = QLinearGradient(0, 59.5, 0, 72.5)
-        tone.setColorAt(0, _q(_mix(bitart.BODY, bitart.HELMET_MID, 0.5)))
-        tone.setColorAt(0.5, _q(bitart.BODY))
-        tone.setColorAt(1, _q(_mix(bitart.BODY, bitart.BODY_SHADE, 0.55)))
+        tone.setColorAt(0, _q(_mix(BODY, HELMET_MID, 0.5)))
+        tone.setColorAt(0.5, _q(BODY))
+        tone.setColorAt(1, _q(_mix(BODY, BODY_SHADE, 0.55)))
         _line(p, body, 2.0, EDGE)
         _fill(p, body, tone)
-        _fill(p, shade, _q(bitart.BODY_SHADE))
+        _fill(p, shade, _q(BODY_SHADE))
         _fill(p, under_head, QColor(20, 26, 36, 70))
         if front.seen:
             for side in (-1, 1):
                 x = front.x(55 + side * 12.5)
-                _line(p, _path((x, 63.6), (x, 68.4)), 1.1, _q(bitart.BODY_SHADE))
+                _line(p, _path((x, 63.6), (x, 68.4)), 1.1, _q(BODY_SHADE))
             self.on(p, front.put(55, 66) * self.body)
-            _fill(p, _box(7.5, 4.3, 2.0), _q(_mix(bitart.PANEL, bitart.NECK, 0.45)))
-            _fill(p, _box(7.5, 3.85, 1.9, 0, 0.45), _q(bitart.PANEL))
+            _fill(p, _box(7.5, 4.3, 2.0), _q(_mix(PANEL, bitart.NECK, 0.45)))
+            _fill(p, _box(7.5, 3.85, 1.9, 0, 0.45), _q(PANEL))
             _disc(p, 0, 0, 3.1, _q(self.lit[bitart.CHEST_LIGHT]))
             _disc(p, -0.8, -1.2, 1.05, _q(self.lit[bitart.CHEST_SHINE]), 0.8)
         back = Round(17.5, bitart.BODY_DEPTH, self.turn_body, back=True)
         if f.turn % 360 and back.seen and abs(back.gone) < 1.4:
             self.on(p, back.put(55, 66) * self.body)
-            _fill(p, _box(6, 3.6, 1.6), _q(bitart.PANEL))
+            _fill(p, _box(6, 3.6, 1.6), _q(PANEL))
+        if not f.facing():
+            self.cape(p)
+        self.on(p, self.body)
+        band = _box(_tenth(15 * front.across), 1.7, 1.2, 55, 61.4)
+        _line(p, band, 1.4, EDGE)
+        _fill(p, band, _q(CAPE))
+        _fill(p, _box(_tenth(15 * front.across), 0.6, 0.4, 55, 60.5), _q(HEM))
 
     def head_and_face(self, p: QPainter) -> None:
         f, front = self.f, Round(35, bitart.HEAD_DEPTH, self.f.turn)
@@ -571,55 +891,57 @@ class Drawing:
             if z <= 0.5:
                 self.ear(p, x, EDGE)
         self.on(p, self.head)
-        helmet, soft, shade, rim = self.helmet(wide)
-        tone = QLinearGradient(30, 20, 62, 62)
-        tone.setColorAt(0, _q(bitart.HELMET))
-        tone.setColorAt(0.45, _q(_mix(bitart.HELMET, bitart.HELMET_MID, 0.35)))
-        tone.setColorAt(1, _q(bitart.HELMET_MID))
-        _line(p, helmet, 2.0, EDGE)
-        _fill(p, helmet, tone)
-        _fill(p, soft, _q(_mix(bitart.HELMET_MID, bitart.HELMET_SHADE, 0.45)))
-        _fill(p, shade, _q(bitart.HELMET_SHADE))
-        _fill(p, rim, _q(bitart.RIM))
+        c, s = self.head_way
+        helmet, soft, shade, rim, dark = _helmet(wide, _tenth(TAB * c), _tenth(TAB_HALF * math.hypot(c, 0.9 * s)))
+        _fill(p, dark, EDGE)
+        _fill(p, helmet, _tone())
+        _fill(p, soft, _q(_mix(HELMET_MID, HELMET_SHADE, 0.45)))
+        _fill(p, shade, _q(HELMET_SHADE))
+        _fill(p, rim, _q(RIM))
         for x, z in ears:
             if z > 0.5:
-                self.ear(p, x, EDGE if abs(x - 55) > wide - 3 else _q(bitart.HELMET_SHADE))
+                self.ear(p, x, EDGE if abs(x - 55) > wide - 3 else _q(HELMET_SHADE))
         self.on(p, self.head)
         back = Round(35, bitart.HEAD_DEPTH, f.turn, back=True)
         if f.turn % 360 and back.seen:
             for y in (37, 42, 47):
-                _fill(p, back.laid(_box(9, 1.1, 1.1, 55, y)), _q(bitart.HELMET_SHADE))
+                _fill(p, back.laid(_box(9, 1.1, 1.1, 55, y)), _q(HELMET_SHADE))
         if front.seen:
             self.face(p, front)
 
     def antenna(self, p: QPainter) -> None:
-        x, y = self.tip()
+        """The tab behind, and its antenna out of the open one, a star at its tip."""
         self.on(p, self.head)
-        stem = QPainterPath(QPointF(55, 22))
-        stem.quadTo(QPointF(55 + (x - 55) * 0.18, 22 - (22 - y) * 0.55), QPointF(x, y + 1))
+        c, s = self.head_way
+        tab, lit = _tab(_tenth(NEXT_HALF * math.hypot(c, 0.9 * s)), _tenth(55 + NEXT * c))
+        _line(p, tab, 2.0, EDGE)
+        _fill(p, tab, _q(HELMET_SHADE))
+        _fill(p, lit, _q(HELMET_MID))
+        (x, y), foot = self.tip(), 55 + self.turned(TAB, head=True)[0]
+        stem = QPainterPath(QPointF(foot, 16))
+        stem.quadTo(QPointF(foot + (x - foot) * 0.18, 16 - (16 - y) * 0.55), QPointF(x, y + 1))
         _line(p, stem, 4.4, EDGE)
-        _line(p, stem, 2.6, _q(bitart.HELMET_SHADE))
-        _fill(p, _box(4.2, 1.5, 1.0, 55, 20.2), _q(bitart.HELMET_SHADE))
-        _disc(p, x, y, 5.3, EDGE)
-        _disc(p, x, y, 4.5, _q(self.lit[bitart.BEACON_RIM]))
-        _disc(p, x, y, 3.7, _q(self.lit[bitart.BEACON_LIGHT]))
-        _disc(p, x - 1.3, y - 1.4, 1.25, _q(self.lit[bitart.BEACON_SHINE]), 1.05)
+        _line(p, stem, 2.6, _q(HELMET_SHADE))
+        p.translate(x, y)
+        _line(p, _star(7.4, 3.5), 2.0, EDGE)
+        _fill(p, _star(7.4, 3.5), _q(self.lit[bitart.BEACON_LIGHT]))
+        _fill(p, _star(3.4, 1.7), _q(self.lit[bitart.BEACON_SHINE]))
 
     def tip(self) -> tuple[float, float]:
         a = math.radians(self.f.antenna + self.f.bend)
-        return 55 + self.turned(math.sin(a) * 10.6, head=True)[0], 20.5 - math.cos(a) * 10
+        return 55 + self.turned(TAB + math.sin(a) * 9.6, head=True)[0], 14.5 - math.cos(a) * 9
 
     def ear(self, p: QPainter, x: float, edge: QColor) -> None:
         self.on(p, QTransform.fromTranslate(x, 41) * self.head)
-        ear, shade = self.small("ear")
+        ear, shade = _small()["ear"]
         _line(p, ear, 1.8, edge)
-        _fill(p, ear, _q(bitart.HELMET_MID))
-        _fill(p, shade, _q(bitart.HELMET_SHADE))
-        _disc(p, 0, 0, 1.8, _q(bitart.HELMET_SHADE))
+        _fill(p, ear, _q(HELMET_MID))
+        _fill(p, shade, _q(HELMET_SHADE))
+        _disc(p, 0, 0, 1.8, _q(HELMET_SHADE))
 
     def face(self, p: QPainter, front: Round) -> None:
         f = self.f
-        glass, upper, lower, shine, thin = self.glass(round(f.turn * 2) / 2 % 360)
+        glass, upper, lower, shine, thin = _visor(round(f.turn * 2) / 2 % 360)
         _fill(p, glass, _q(bitart.VISOR))
         _fill(p, upper, _q(bitart.VISOR_EDGE))
         _fill(p, lower, _q((36, 44, 56)))
@@ -629,19 +951,28 @@ class Drawing:
         p.setClipPath(glass, Qt.ClipOperation.IntersectClip)
         if f.prop == "laptop":  # its screen on the glass
             _fill(p, front.laid(_box(17.5, 1.3, 0.8, 55, 52.6)), _q(bitart.VISOR_GLOW))
-        for path, place, colour, dot in self.eyes(front):
+        for path, place, colour in self.eyes(front):
             self.on(p, place)
             _fill(p, path, colour)
-            if dot:
-                _disc(p, -1.4, -2.1, 1.15, _q(bitart.EYE_SHINE))
+        if RAGGED and self.glad():
+            self.on(p, front.put(55, 48.6) * self.head)
+            smile, tooth = _smile()
+            _line(p, smile, 1.5, _q(EYE))
+            _fill(p, tooth, QColor(255, 255, 255))
         if f.blush:
             for side in (-1, 1):
                 self.on(p, front.put(55 + side * 11, 49.8) * self.head)
                 _fill(p, _box(2.8, 0.95, 0.9), _q(bitart.BLUSH))
         p.restore()
 
-    def eyes(self, front: Round) -> list[tuple[QPainterPath, QTransform, QColor, bool]]:
-        """Each eye: its shape, where it goes, its colour, and whether it is open enough for a catch light."""
+    def glad(self) -> bool:
+        lids = self.f.lids or ((EYES["happy"],) * 2 if self.f.eyes == "happy" else ())
+        return bool(lids) and all(e.thick > 1 and e.bow > 0 for e in lids)
+
+    def eyes(self, front: Round) -> list[tuple[QPainterPath, QTransform, QColor]]:
+        """Each eye: its shape, where it goes, and its colour."""
+        if self.seen_eyes is not None:
+            return self.seen_eyes
         f, found = self.f, []
         dx, dy = LOOKS.get(f.eyes, (0.0, 0.0))
         for i, side in enumerate((-1, 1)):
@@ -649,14 +980,13 @@ class Drawing:
             if own == "wink":
                 own = "happy" if side < 0 else "open"
             if f.lids is None and own in SIGNS:
-                path, dot = _sign(own), False
+                path = _sign(own)
             else:
-                eye = f.lids[i] if f.lids is not None else EYES.get(own, EYES["open"])
-                path = self.eye(_rounded_eye(eye), side)
-                dot = eye.low > 0 and max(-eye.h, eye.top) + abs(eye.tilt) * 2 < -3.2
-            colour = bitart.PINK if own == "heart" else bitart.YELLOW if own == "star" else bitart.EYE
+                path = _cursor(_rounded_eye(f.lids[i] if f.lids is not None else EYES.get(own, EYES["open"])), side)
+            colour = bitart.PINK if own == "heart" else bitart.YELLOW if own == "star" else EYE
             place = front.put(55 + side * 10 + f.look[0] + dx, 41 + f.look[1] + dy) * self.head
-            found.append((path, place, _q(colour), dot))
+            found.append((path, place, _q(colour, 34 if f.off else 255)))
+        self.seen_eyes = found
         return found
 
     # --- what it holds ---
@@ -683,7 +1013,7 @@ class Drawing:
             _line(p, handle, 1.5, _q(bitart.ACCENT))
             _line(p, _box(3.4, 4.0, 1.2), 1.8, EDGE)
             _fill(p, _box(3.4, 4.0, 1.2), _q(bitart.ACCENT))
-            _fill(p, _box(3.4, 0.8, 0.7, 0, -3.2), _q(bitart.RIM))
+            _fill(p, _box(3.4, 0.8, 0.7, 0, -3.2), _q(RIM))
         elif f.prop == "clipboard":
             _line(p, _box(7.5, 9.5, 1.4), 1.8, EDGE)
             _fill(p, _box(7.5, 9.5, 1.4), _q(bitart.CARD_SHADE))
@@ -736,7 +1066,7 @@ class Drawing:
             _fill(p, teeth.subtracted(hole), _q(bitart.STEEL))
         elif f.prop == "dots":
             for i in range(int(f.prop_turn) % 4):
-                _disc(p, i * 6 - 6, 0, 1.7, _q(bitart.EYE))
+                _disc(p, i * 6 - 6, 0, 1.7, _q(EYE))
 
     # --- its light and its jetpack ---
 
@@ -755,15 +1085,15 @@ class Drawing:
         if front.seen and abs(front.gone) < 1.45:
             self.on(p, self.head)
             p.save()
-            p.setClipPath(self.glass(round(f.turn * 2) / 2 % 360)[0], Qt.ClipOperation.IntersectClip)
+            p.setClipPath(_visor(round(f.turn * 2) / 2 % 360)[0], Qt.ClipOperation.IntersectClip)
             if f.prop == "laptop":
                 self.on(p, self.head)
                 _glow(p, front.x(55), 53.5, 19.0, bitart.SKY, 90 * (0.72 + 0.28 * f.chest), 9.5)
-            for path, place, colour, _ in self.eyes(front):
+            for path, place, colour in () if f.off else self.eyes(front):
                 box = path.boundingRect()
                 if box.height() > 3:
                     self.on(p, place)
-                    tone = (110, 210, 255) if colour == _q(bitart.EYE) else (colour.red(), colour.green(), colour.blue())
+                    tone = (110, 210, 255) if colour == _q(EYE) else (colour.red(), colour.green(), colour.blue())
                     _glow(p, box.center().x(), box.center().y(), box.width() / 2 + 4.5, tone, 58, box.height() / 2 + 4.5)
             p.restore()
         if f.prop == "bulb":
@@ -828,6 +1158,85 @@ class Drawing:
                 _fill(p, _shape(((sway * at * at, y - size * 1.5), (sway * at * at + size, y), (sway * at * at, y + size * 1.5),
                                  (sway * at * at - size, y))), QColor(255, 255, 250, 225 - 50 * i))
         p.restore()
+
+
+RAGS = ((0.15, 4.6), (0.12, 0.2), (0.16, 3.4), (0.14, 1.0), (0.17, 4.2), (0.11, 0.0), (0.15, 5.0))  # each strip: how wide a share, how far down
+
+
+@functools.lru_cache(maxsize=4)
+def _star(far: float, near: float) -> QPainterPath:
+    return _shape(((far, near)[i % 2] * math.sin(i * math.pi / 4), -(far, near)[i % 2] * math.cos(i * math.pi / 4)) for i in range(8))
+
+
+@functools.lru_cache(maxsize=1)
+def _smile() -> tuple[QPainterPath, QPainterPath]:
+    """A mouth, only as it smiles, and the one tooth in it."""
+    smile = QPainterPath(QPointF(-4.6, -0.6))
+    smile.quadTo(0, 2.4, 4.6, -0.6)
+    return smile, _shape(((0.9, 0.6), (4.1, -0.2), (2.7, 4.2)))
+
+
+@functools.lru_cache(maxsize=4)
+def _flame(flicker: int) -> tuple[QPainterPath, ...]:
+    """The flame about its middle, a square 1 wide: the dark round it, its edge, its light and its heart. Flickering, its tip
+    leans over and back, and is a square shorter."""
+    rows = [list(line) for line in FLARE]
+    if flicker == 1:
+        rows[0] = list("...#.")
+    elif flicker == 2:
+        rows[0] = list(".....")
+    elif flicker == 3:
+        rows[0], rows[1] = list(".#..."), list(".##..")
+    parts = [QPainterPath() for _ in range(4)]
+    for path in parts:
+        path.setFillRule(Qt.FillRule.WindingFill)
+    for row, line in enumerate(rows):
+        for at, mark in enumerate(line):
+            if mark != ".":
+                x, y = at - 2, row - 2.9
+                parts[0].addRect(QRectF(x - 0.95, y - 0.95, 1.9, 1.9))
+                parts["#oO".index(mark) + 1].addRect(QRectF(x - 0.52, y - 0.52, 1.04, 1.04))
+    return tuple(parts)
+
+
+def ghost(p: QPainter, x: float, y: float, wave: float = 0.0, shut: bool = False, lean: float = 0.0, share: float = 1.0) -> None:
+    """The ghost of a closed tab, its middle there, in design pixels: a tab with its corner up, a hem that waves, two eyes."""
+    wide, high = 10.5, 12.0
+    p.save()
+    p.translate(x, y)
+    p.rotate(lean)
+    p.scale(share, share)
+    made = QPainterPath(QPointF(-wide, high - 3))
+    made.lineTo(-wide, -high + 2.5)
+    made.quadTo(-wide, -high, -wide + 2.5, -high)
+    made.lineTo(-0.5, -high)
+    made.quadTo(1.6, -high, 1.6, -high + 4)
+    made.lineTo(wide - 3, -high + 4)
+    made.quadTo(wide, -high + 4, wide, -high + 7)
+    made.lineTo(wide, high - 3)
+    for i in range(3):  # three waves
+        a = wide - 2 * wide * i / 3
+        b = a - 2 * wide / 3
+        made.quadTo((a + b) / 2, high + 5.0 + 0.8 * math.sin(wave * 2 + i), b, high - 3)
+    made.closeSubpath()
+    _line(p, made, 2.2, EDGE)
+    _fill(p, made, _q(_mix(SPIRIT, (255, 255, 255), 0.68), 240))
+    for side in (-1, 1):
+        _fill(p, _box(1.9, 0.8, 0.1, side * 3.9, 0.6) if shut else _box(1.35, 2.0, 1.0, side * 3.9, -0.4), _q(bitart.VISOR))
+    p.restore()
+
+
+def flame_at(pose: Pose) -> QPointF:
+    """Where its staff's flame is in this pose, in Bit's own box (as nozzles)."""
+    return staff_ends(pose)[0]
+
+
+def staff_ends(pose: Pose) -> tuple[QPointF, QPointF]:
+    """Its staff's flame and its foot, in Bit's own box."""
+    drawing = Drawing(pose)
+    flame, foot = (part.map(at) for at, part in (drawing.flame_at(), drawing.foot_at()))
+    return (QPointF(BOX[0] / 2 + (flame.x() - 55) * SX, BOX[1] - 1 + (flame.y() - GROUND) * SY),
+            QPointF(BOX[0] / 2 + (foot.x() - 55) * SX, BOX[1] - 1 + (foot.y() - GROUND) * SY))
 
 
 def _plume(wide: float, long: float, sway: float) -> QPainterPath:
@@ -947,18 +1356,28 @@ def paint_effects(p: QPainter, effects: Iterable[Effect], k: float = 1.0) -> Non
 # --- pictures ---------------------------------------------------------------------------------------
 
 def paint(p: QPainter, frame: Frame, k: float = 1.0, *, jet: Jet | None = None, shadow: bool = True,
-          light: bool = True) -> None:
-    """All of Bit at once, its feet's middle at the painter's origin, k times the window's size."""
-    drawing = Drawing(frame.pose)
+          light: bool = True, beat: int = 0) -> None:
+    """All of Bit at once, its feet's middle at the painter's origin, k times the window's size. beat: frames gone by, for
+    its staff's flame; under its jetpack its cape flies behind it by itself."""
+    drawing = Drawing(in_wind(fine(frame.pose), jet, beat))
     drawing.under(p, k, jet, shadow)
     drawing.figure(p, k)
     drawing.over(p, k, jet, frame.effects, light)
 
 
-PIECES = {"chest": (55.0, 66.0), "screen": (55.0, 41.5), "antenna": (55.0, 14.5), "left ear": (17.0, 41.0),
+def in_wind(f: Fine, jet: Jet | None, beat: int) -> Fine:
+    """The pose with its flame at this frame, and its cape blown if nothing said how (Life does)."""
+    if jet is not None and jet[0] > 0.05 and f.blown == (0.0, 0.0):
+        hard = min(1.0, abs(f.lean) / 16)
+        away = math.copysign(0.75 * hard, -f.lean) if hard > 0.1 else 0.0
+        return replace(f, blown=(away, 0.12 + 0.1 * hard), wave=jet[1] * 0.4 % math.tau, flicker=FLICKER[(beat or jet[1]) // 4 % len(FLICKER)])
+    return replace(f, flicker=FLICKER[beat // 4 % len(FLICKER)]) if beat else f
+
+
+PIECES = {"chest": (55.0, 66.0), "screen": (55.0, 42.2), "antenna": (55.0 + TAB, 7.5), "left ear": (17.0, 41.0),
           "right ear": (93.0, 41.0)}  # the parts that come off (the update's workshop), and their middles
-_AREAS = {"chest": (lambda: _box(8.4, 5.2, 2.6, 55, 66), "body"), "screen": (lambda: _box(25.4, 12.9, 7.1, 55, 41.5), "head"),
-          "antenna": (lambda: _box(30, 17.3, 0.1, 55, 2.0), "head"),
+_AREAS = {"chest": (lambda: _box(8.4, 5.2, 2.6, 55, 66), "body"), "screen": (lambda: _box(26.4, 13.1, 4.1, 55, 42.2), "head"),
+          "antenna": (lambda: _box(12, 17.3, 0.1, 55 + TAB, -3.6), "head"),
           "left ear": (lambda: _box(6.6, 9, 0.1, 12.4, 41), "head"), "right ear": (lambda: _box(6.6, 9, 0.1, 97.6, 41), "head")}
 
 
@@ -967,36 +1386,36 @@ def piece(p: QPainter, name: str, k: float = 1.0, lamp: Colour = bitart.ACCENT) 
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.scale(SX * k, SY * k)
+    lamp = _lamp(lamp)
     shine = _mix(lamp, (255, 255, 255), 0.6)
     if name == "chest":
         _line(p, _box(7.5, 4.3, 2.0), 2.0, EDGE)
-        _fill(p, _box(7.5, 4.3, 2.0), _q(_mix(bitart.PANEL, bitart.NECK, 0.45)))
-        _fill(p, _box(7.5, 3.85, 1.9, 0, 0.45), _q(bitart.PANEL))
+        _fill(p, _box(7.5, 4.3, 2.0), _q(_mix(PANEL, bitart.NECK, 0.45)))
+        _fill(p, _box(7.5, 3.85, 1.9, 0, 0.45), _q(PANEL))
         _disc(p, 0, 0, 3.1, _q(lamp))
         _disc(p, -0.8, -1.2, 1.05, _q(shine), 0.8)
     elif name == "screen":
         glass, upper, lower, shine_, thin = _visor(0.0)
-        _line(p, _box(25, 12.5, 6.8), 3.6, _q((93, 103, 117)))  # by itself it has a rim: dark on dark is not seen
-        p.translate(-55, -41.5)
+        _line(p, _box(26, 12.7, 3.8), 3.6, _q((93, 103, 117)))  # by itself it has a rim: dark on dark is not seen
+        p.translate(-55, -42.2)
         for path, colour in ((glass, _q(bitart.VISOR)), (upper, _q(bitart.VISOR_EDGE)), (lower, _q((36, 44, 56))),
                              (shine_, _q(bitart.GLINT)), (thin, _q(bitart.GLINT, 150))):
             _fill(p, path, colour)
         for side in (-1, 1):
-            _fill(p, _lidded(_rounded_eye(EYES["open"]), side).translated(55 + side * 10, 41), _q(bitart.EYE))
+            _fill(p, _cursor(_rounded_eye(EYES["open"]), side).translated(55 + side * 10, 41), _q(EYE))
     elif name == "antenna":
-        _line(p, _path((0, 7), (0, -3)), 4.4, EDGE)
-        _line(p, _path((0, 7), (0, -3)), 2.6, _q(bitart.HELMET_SHADE))
-        _fill(p, _box(4.2, 1.5, 1.0, 0, 6.4), _q(bitart.HELMET_SHADE))
-        _disc(p, 0, -4, 5.3, EDGE)
-        _disc(p, 0, -4, 4.5, _q(_mix(lamp, bitart.NECK, 0.3)))
-        _disc(p, 0, -4, 3.7, _q(lamp))
-        _disc(p, -1.3, -5.4, 1.25, _q(shine), 1.05)
+        _line(p, _path((0, 7), (0, -1)), 4.4, EDGE)
+        _line(p, _path((0, 7), (0, -1)), 2.6, _q(HELMET_SHADE))
+        p.translate(0, -2)
+        _line(p, _star(7.4, 3.5), 2.0, EDGE)
+        _fill(p, _star(7.4, 3.5), _q(lamp))
+        _fill(p, _star(3.4, 1.7), _q(shine))
     else:
         ear, shade = _small()["ear"]
         _line(p, ear, 1.8, EDGE)
-        _fill(p, ear, _q(bitart.HELMET_MID))
-        _fill(p, shade, _q(bitart.HELMET_SHADE))
-        _disc(p, 0, 0, 1.8, _q(bitart.HELMET_SHADE))
+        _fill(p, ear, _q(HELMET_MID))
+        _fill(p, shade, _q(HELMET_SHADE))
+        _disc(p, 0, 0, 1.8, _q(HELMET_SHADE))
     p.restore()
 
 
@@ -1100,13 +1519,15 @@ class Sprite:
         on_image(self.image, ratio, self.drawing.figure)
         self.own = own_pixels(self.image, ratio)
 
-    def picture(self, effects: Iterable[Effect] = (), jet: Jet | None = None, shadow: bool = True) -> QPixmap:
+    def picture(self, effects: Iterable[Effect] = (), jet: Jet | None = None, shadow: bool = True, pose: Pose | None = None) -> QPixmap:
+        """All of it. pose: the same figure's (Fine.core), with its cape, its staff's flame and its ghost as they are now."""
+        drawing = self.drawing if pose is None else Drawing(pose)
         made = blank(self.ratio)
-        on_image(made, self.ratio, lambda p: self.drawing.under(p, 1.0, jet, shadow))
+        on_image(made, self.ratio, lambda p: drawing.under(p, 1.0, jet, shadow))
         p = QPainter(made)
         p.drawImage(0, 0, self.image)
         p.end()
-        on_image(made, self.ratio, lambda p: self.drawing.over(p, 1.0, jet, effects))
+        on_image(made, self.ratio, lambda p: drawing.over(p, 1.0, jet, effects))
         pixmap = QPixmap.fromImage(made)
         pixmap.setDevicePixelRatio(self.ratio)
         return pixmap

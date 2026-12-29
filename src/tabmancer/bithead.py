@@ -1,9 +1,10 @@
 """Bit's head, tabmancer's icon (Sinan's pick, 2026-12-26), as pixels and as an .ico file, with no Qt: the window draws
 its icon from these pixels (desktop/icon.py) and the desktop shortcut shows the .ico (shortcuts), so the two are one
-picture. Up to 40 px each size is laid out by hand in whole pixels: the white helmet with a dark rim (it holds on a light
-background as on a dark one), a large visor with two tall eyes, the orange beacon on its antenna. From 48 px on it is
-Bit as the window draws it, kept as pictures in icons/ (scripts/icon_art.py makes them). While someone needs you its
-beacon is red and its eyes are wide; sign() is the red mark with how many."""
+picture. Up to 40 px each size is laid out by hand in whole pixels: the white head, a window with its tab up, with a dark rim (it
+holds on a light background as on a dark one), a large visor with two cursors for eyes, the star over its tab and its
+cape's collar at both sides; its staff has no room there. From 48 px on it is Tabmancer as the window draws it, kept as
+pictures in icons/ (scripts/icon_art.py makes them). While someone needs you its star is red and its eyes are wide; sign()
+is the red mark with how many."""
 
 from __future__ import annotations
 
@@ -21,15 +22,15 @@ from .config import config_dir
 APP_ID = "Tabmancer.Desktop"  # the taskbar's name for the app, as Windows' AppUserModelID wants it: Company.Product
 PAINTS: dict[str, bitart.Colour] = {
     "rim": (24, 28, 34), "crown": (255, 255, 255), "helmet": bitart.HELMET, "mid": (211, 217, 224), "shade": (173, 182, 193),
-    "visor": (11, 15, 20), "glint": (44, 56, 70), "eye": (220, 244, 255), "antenna": (143, 153, 166), "beacon": bitart.ACCENT,
-    "beacon_hi": (245, 154, 114), "alert": (240, 82, 79), "alert_hi": (255, 138, 128), "sign": (217, 58, 55),
+    "visor": (11, 15, 20), "glint": (44, 56, 70), "eye": (188, 247, 232), "beacon": (150, 250, 205),
+    "beacon_hi": (240, 255, 248), "cape": (86, 90, 164), "hem": (134, 232, 196), "alert": (240, 82, 79), "alert_hi": (255, 138, 128), "sign": (217, 58, 55),
     "number": (255, 255, 255)}
 SIDES = ((1, 0), (-1, 0), (0, 1), (0, -1))
 # The .ico's sizes: the desktop at 100 to 200 % (32 to 64), the taskbar and lists (16 to 40, also at 125 and 150 %),
 # Explorer's large and extra large icons (128, 256; 256 kept as PNG, as Windows wants it there).
 ICO_SIZES = (16, 20, 24, 30, 32, 36, 40, 48, 64, 128, 256)
 # Versioned filename busts Windows Explorer's persistent per-path iconcache_*.db when the art changes.
-ICO_NAME = "tabmancer-v3.ico"
+ICO_NAME = "tabmancer-v4.ico"
 ART = Path(__file__).with_name("icons")
 LARGE = (48, 64, 128, 256)
 
@@ -46,19 +47,19 @@ class Plan:
     visor: Box
     visor_round: Cut
     eyes: tuple[int, int, int, int, int]  # the left one's column, the right one's, their row, how wide, how high
-    beacon: Box
-    beacon_round: Cut
-    ear: int  # how high; 0: none but a shade at its sides
+    tab: tuple[int, int, int]  # the open tab's first column, its top row, its last column
+    behind: tuple[int, int, int]  # the one behind it
+    star: tuple[int, int, int]  # its middle, and how far it reaches
 
 
 PLANS = {
-    16: Plan((1, 4, 14, 15), (2, 1), (3, 7, 12, 12), (1,), (5, 9, 8, 2, 3), (5, 0, 10, 4), (1,), 0),
-    20: Plan((2, 6, 17, 19), (3, 1), (4, 9, 15, 16), (1,), (6, 12, 11, 2, 4), (7, 0, 12, 4), (1,), 6),
-    24: Plan((2, 8, 21, 23), (3, 2, 1), (5, 11, 18, 20), (1,), (7, 14, 13, 3, 5), (9, 0, 14, 5), (2, 1), 7),
-    30: Plan((3, 9, 26, 29), (4, 2, 1, 1), (6, 13, 23, 25), (2, 1), (9, 17, 16, 4, 6), (11, 0, 18, 6), (2, 1), 9),
-    32: Plan((3, 9, 28, 31), (4, 2, 1, 1), (7, 14, 24, 27), (2, 1), (10, 18, 17, 4, 7), (12, 0, 19, 6), (2, 1), 9),
-    36: Plan((3, 11, 32, 35), (5, 3, 2, 1, 1), (7, 16, 28, 30), (2, 1), (11, 20, 19, 5, 8), (14, 0, 21, 7), (2, 1), 11),
-    40: Plan((3, 12, 36, 39), (5, 3, 2, 1, 1), (8, 17, 31, 34), (3, 1, 1), (12, 23, 21, 5, 9), (15, 0, 24, 8), (3, 2, 1), 12),
+    16: Plan((1, 6, 14, 15), (1,), (3, 8, 12, 13), (), (5, 9, 9, 2, 4), (1, 4, 8), (9, 5, 12), (4, 2, 2)),
+    20: Plan((1, 8, 18, 19), (1,), (3, 10, 16, 17), (1,), (6, 12, 11, 2, 6), (1, 5, 10), (11, 6, 15), (5, 2, 2)),
+    24: Plan((2, 9, 21, 23), (2, 1), (4, 12, 19, 21), (1,), (7, 14, 13, 3, 8), (2, 6, 12), (14, 7, 19), (7, 3, 2)),
+    30: Plan((3, 11, 26, 29), (2, 1), (5, 14, 24, 27), (1,), (9, 17, 16, 4, 9), (3, 7, 14), (16, 8, 23), (9, 3, 3)),
+    32: Plan((3, 12, 28, 31), (2, 1), (6, 15, 25, 28), (1,), (9, 19, 17, 4, 9), (3, 8, 15), (18, 9, 25), (9, 3, 3)),
+    36: Plan((3, 13, 32, 35), (3, 1, 1), (6, 17, 29, 32), (1,), (10, 21, 19, 5, 11), (3, 9, 17), (20, 10, 28), (10, 4, 3)),
+    40: Plan((3, 15, 36, 39), (3, 1, 1), (7, 19, 32, 35), (2, 1), (12, 23, 21, 5, 12), (3, 10, 19), (22, 11, 31), (11, 4, 4)),
 }
 
 
@@ -92,51 +93,49 @@ def pixels(size: int, alert: bool = False) -> dict[tuple[int, int], str]:
     clear. alert: someone needs you."""
     plan, sheet = PLANS[size], Sheet(size)
     left, top, right, foot = plan.helmet
-    glass = plan.visor
-    if plan.ear:
-        y = (glass[1] + glass[3] - plan.ear) // 2 + 1
-        sheet.box((left - 2, y, right + 2, y + plan.ear - 1), "rim", (1,))
-        sheet.box((left - 1, y + 1, right + 1, y + plan.ear - 2), "shade")
-    middle, under = (plan.beacon[0] + plan.beacon[2]) // 2, plan.beacon[3]
-    large = size >= 24
-    sheet.box((middle - large, under, middle + 1 + large, top + 1), "rim")
-    if top - under > 1 or large:
-        sheet.box((middle, under, middle + 1, top), "antenna")
+    glass, large = plan.visor, size >= 24
+    lamp, lit, hem = ("alert", "alert_hi", "alert") if alert else ("beacon", "beacon_hi", "hem")
+    collar = (glass[1] + glass[3]) // 2 + 1  # up to here on either side of the head, its edge lit
+    for x, out in ((0, 1), (size - 1, -1)):
+        wide = left - 1 if large else 0
+        for step in range(wide + 1):
+            sheet.box((x + out * step, collar + step - large, x + out * step, foot - (step == 0)), "rim" if large else "cape")
+            sheet.box((x + out * step, collar + step, x + out * step, foot - 1), "cape")
+            sheet.box((x + out * step, collar + step, x + out * step, collar + step + (size >= 30)), hem)
+    first, over, last = plan.behind
+    sheet.box((first, over, last, top + 1), "rim", (1,))
+    sheet.box((first + 1, over + 1, last - 1, top + 1), "shade")
     sheet.box(plan.helmet, "rim", plan.round)
-    sheet.box(inside(plan.helmet), "helmet",
-              (plan.round[0] - 1, *plan.round[1:]) if large else plan.round[:1] if size >= 20 else (1,))
+    first, over, last = plan.tab
+    corner = (2, 1) if large else (1,)
+    sheet.box((first, over, last, top + 6), "rim", corner)
+    sheet.box(inside(plan.helmet), "helmet", (plan.round[0] - 1, *plan.round[2:]))
+    sheet.box((first + 1, over + 1, last - 1, top + 3), "helmet", corner[1:])
     high = foot - top
     for x, y in [at for at, paint in sheet.at.items() if paint == "helmet"]:
         if y > foot - 1 - max(1, round(high * 0.08)):
             sheet.dot(x, y, "shade")
-        elif y > foot - 1 - max(2, round(high * 0.21)) or x > right - 1 - max(1, round(size / 28)):
+        elif y > foot - 1 - max(2, round(high * 0.14)) or x > right - 1 - max(1, round(size / 28)):
             sheet.dot(x, y, "mid")
         elif sheet.at.get((x, y - 1), "rim") == "rim" and y < glass[1]:
             sheet.dot(x, y, "crown")
     if large:
-        sheet.box(inside(glass, -1), "shade", (plan.visor_round[0], *plan.visor_round))
+        sheet.box(inside(glass, -1), "shade", plan.visor_round)
     sheet.box(glass, "visor", plan.visor_round)
     if large:  # the shine across it
         long = max(3, size // 7)
         for step in range(long):
             for wide in range(1 + (size >= 30)):
-                x, y = glass[0] + plan.visor_round[0] + long - 1 - step + wide, glass[1] + 1 + step
+                x, y = glass[0] + len(plan.visor_round) + long - 1 - step + wide, glass[1] + 1 + step
                 if sheet.at.get((x, y)) == "visor":
                     sheet.dot(x, y, "glint")
     draw_eyes(sheet, plan.eyes, alert)
-    if not plan.ear:
-        for y in range(8, 12):
-            sheet.dot(0, y, "shade")
-            sheet.dot(size - 1, y, "shade")
-    lamp, lit = ("alert", "alert_hi") if alert else ("beacon", "beacon_hi")
-    sheet.box(plan.beacon, "rim", plan.beacon_round)
-    sheet.box(inside(plan.beacon), lamp, plan.beacon_round[1:] if large else ())
-    x, y = plan.beacon[0] + 1 + large, plan.beacon[1] + 1 + (size >= 36)
-    sheet.dot(x, y, lit)
-    if large:
-        more = size >= 36
-        sheet.dot(x + more, y, lit)
-        sheet.dot(x - 1 + more, y + 1, lit)
+    x, y, far = plan.star
+    for reach, paint in ((far + 1, "rim"), (far, lamp), (far // 2, lit)):
+        for dx in range(-reach, reach + 1):
+            for dy in range(-reach, reach + 1):
+                if abs(dx) + abs(dy) <= reach and (reach < 3 or not large or min(abs(dx), abs(dy)) < 2):
+                    sheet.dot(x + dx, y + dy, paint)
     return sheet.at
 
 
@@ -149,7 +148,7 @@ def draw_eyes(sheet: Sheet, eyes: tuple[int, int, int, int, int], alert: bool) -
         one, other = one - aside, other - (aside if size < 30 else 0)
         wide += size >= 30
     for x in (one, other):
-        sheet.box((x, y, x + wide - 1, y + high - 1), "eye", (1,) if wide >= 4 else ())
+        sheet.box((x, y, x + wide - 1, y + high - 1), "eye")
         if alert and size >= 30:
             sheet.box((x + wide // 2 - (wide % 2 == 0), y + high // 2 - 1, x + wide // 2, y + high // 2), "visor")
 

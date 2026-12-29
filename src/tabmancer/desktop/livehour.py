@@ -647,7 +647,7 @@ class LiveHour(FaceMotion, QAbstractScrollArea):
         context = bitmoves.Context(beat=self.bit_beat, frame=self.bit_beat) if moves else bitmoves.Context()
         p.save()
         p.translate(box.left() + BIT_ROOM / 2 - 2, box.bottom() + 1)
-        bitfine.paint(p, bitmoves.frame(action, context), BIT, shadow=False)
+        bitfine.paint(p, bitmoves.frame(action, context), BIT, shadow=False, beat=self.bit_beat if moves else 0)
         p.restore()
 
     # --- who needs you out of sight -----------------------------------------------------------------

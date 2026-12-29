@@ -188,5 +188,5 @@ def draw(p: QPainter, x: float, y: float, frame: Frame, k: float, unit: float = 
     p.translate(x, y)
     p.scale(unit, unit)
     frame = Frame(bitart.themed(frame.pose, ACCENT), frame.effects)
-    bitfine.paint(p, frame, k, jet=(jet, round(beat * FPS), 1) if jet else None, shadow=shadow)
+    bitfine.paint(p, frame, k, jet=(jet, round(beat * FPS), 1) if jet else None, shadow=shadow, beat=round(beat * FPS))
     p.restore()

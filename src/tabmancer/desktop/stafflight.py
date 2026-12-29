@@ -27,6 +27,7 @@ if TYPE_CHECKING:
 TRAIL = "spirit"  # what flies: "spirit", a small ghost with a tail; "script", a cursor that writes
 LIT, LIGHT, DEEP = QColor(232, 255, 246), QColor(*SPIRIT), QColor(38, 150, 122)
 SHADES = tuple(mixed(LIT.name(), LIGHT.name(), k / 2) for k in range(3)) + tuple(mixed(LIGHT.name(), DEEP.name(), k / 4) for k in range(1, 5))
+PIECE = 10
 APART = 4.0  # pixels from one square of a tail to the next
 TAIL, INK = 0.30, 0.46  # seconds each is seen: a square, a sign
 SIGN_EVERY = 8  # squares from one sign to the next
@@ -44,6 +45,42 @@ def _box(p: QPainter, x: float, y: float, side: float, colour: QColor) -> None:
     """A square about a place, on whole pixels: it never blurs."""
     s = max(1, round(side))
     p.fillRect(round(x - s / 2), round(y - s / 2), s, s, colour)
+
+
+class Thrown:
+    """What a blow on the floor throws off: a bright square there first, then squares that run to both sides, each its own
+    size and for its own while, and a few up in the air. size: 1 for the staff's, less for a smaller blow."""
+
+    def __init__(self, size: float = 1.0, seed: int = 5) -> None:
+        self.size, rng = size, random.Random(seed)
+        self.bits: list[tuple[float, float, float, float, float]] = []  # how far off, when it is lit, for how long, how large, how high it jumps
+        many = max(3, round(REACH * size))
+        for side in (-1, 1):
+            for i in range(many):
+                far = (i + 1) / many
+                self.bits.append((side * (6 + 104 * size * far ** 1.1 + rng.uniform(-3, 3)), RUN * far ** 1.5, rng.uniform(0.10, 0.17) + 0.08 * (1 - far),
+                                  rng.uniform(3.8, 8.6) * (1 - 0.45 * far) * size ** 0.5, rng.uniform(1, 11) * (1 - 0.5 * far) * size))
+
+    def area(self, x: float, y: float) -> QRect:
+        wide = 20 + 110 * self.size
+        return QRectF(x - wide, y - 40 * self.size - 6, 2 * wide, 40 * self.size + 20).toAlignedRect()
+
+    def draw(self, p: QPainter, x: float, y: float, t: float) -> None:
+        """t seconds after the blow there, in pixels with no smoothing on; over after HIT."""
+        if not 0 <= t < HIT:
+            return
+        for off, lit, long, side, high in self.bits:
+            age = (t - lit) / long
+            if 0 <= age < 1:
+                hop = high * math.sin(math.pi * (0.25 + age * 0.75))
+                _box(p, x + off * (1 + 0.05 * age), y - hop, side * (1 - age) ** 0.7 + 0.6, SHADES[int(age * 7)])
+        for i in range(6):
+            u = t / (0.30 + 0.035 * i)
+            if u < 1:
+                _box(p, x + (i - 2.5) * 13 * u * self.size, y - (58 + 7 * (i % 3)) * u * (1 - u) * 1.7 * self.size - 2, 4.6 * (1 - u) + 1, SHADES[min(6, int(1 + u * 6))])
+        if t < 0.14:
+            k = t / 0.14
+            _box(p, x, y - 2, (13 * (1 - k) ** 0.6 + 2) * self.size ** 0.5, LIT if k < 0.6 else LIGHT)
 
 
 @dataclass
@@ -68,7 +105,7 @@ class StaffLight:
         self.ways: dict[str, Way] = {}
         self.foot: QPointF | None = None  # where it struck
         self.at = -math.inf
-        self.bits: list[tuple[float, float, float, float, float]] = []
+        self.thrown = Thrown()
 
     def clear(self) -> None:
         self.ways.clear()
@@ -81,14 +118,7 @@ class StaffLight:
 
     def strike(self, foot: QPointF, now: float) -> None:
         """The staff's foot is down there."""
-        rng = random.Random(5)
         self.foot, self.at = QPointF(foot), now
-        self.bits = []
-        for side in (-1, 1):  # how far off, when it is lit, for how long, how large, how high it jumps
-            for i in range(REACH):
-                far = (i + 1) / REACH
-                self.bits.append((side * (6 + 104 * far ** 1.1 + rng.uniform(-3, 3)), RUN * far ** 1.5, rng.uniform(0.10, 0.17) + 0.08 * (1 - far),
-                                  rng.uniform(3.8, 8.6) * (1 - 0.45 * far), rng.uniform(1, 11) * (1 - 0.5 * far)))
 
     def send(self, key: str, tip: QPointF, to: tuple[float, float], begun: float, long: float, one: int) -> None:
         """Off from the flame (there on the screen) to a place in the space. one: which of them it is; they take different ways."""
@@ -133,42 +163,24 @@ class StaffLight:
             del self.ways[key]
         areas = []
         if self.foot is not None and now < self.at + HIT + 0.05:
-            areas.append(QRectF(self.foot.x() - 130, self.foot.y() - 40, 260, 56).toAlignedRect())
-        for way in self.ways.values():
-            lit = self.seen(way, now)
-            if not len(lit):
-                lit = range(len(way.spots) - 1, len(way.spots))
-            places = [self.space.to_screen(*way.spots[i]) for i in (*lit[::6], lit[-1])]
-            xs, ys = [at.x() for at in places], [at.y() for at in places]
-            areas.append(QRectF(min(xs) - 36, min(ys) - 36, max(xs) - min(xs) + 72, max(ys) - min(ys) + 72).toAlignedRect())
+            areas.append(self.thrown.area(self.foot.x(), self.foot.y()))
+        for way in self.ways.values():  # a piece of it at a time: one rectangle about all of it had every head within drawn again
+            lit, near = self.seen(way, now - 0.02), 18 if TRAIL == "script" else 12
+            for first in range(lit.start, len(way.spots) if now > way.there - 0.05 else min(len(way.spots), lit.stop + 12), PIECE):
+                a, b = (self.space.to_screen(*way.spots[min(i, len(way.spots) - 1)]) for i in (first, first + PIECE))
+                areas.append(QRectF(a, b).normalized().adjusted(-near, -near, near, near).toAlignedRect())
+            if now > way.there - 0.03:
+                end = self.space.to_screen(*way.spots[-1])
+                areas.append(QRectF(end.x() - 44, end.y() - 28, 88, 52).toAlignedRect())
         return areas
 
     def draw(self, p: QPainter, now: float) -> None:
         """In the screen's pixels, no smoothing on."""
-        self.draw_strike(p, now)
+        if self.foot is not None:
+            self.thrown.draw(p, self.foot.x(), self.foot.y(), now - self.at)
         for way in self.ways.values():
             (self.draw_script if TRAIL == "script" else self.draw_spirit)(p, way, now)
             self.draw_splash(p, way, now)
-
-    def draw_strike(self, p: QPainter, now: float) -> None:
-        """First a bright square under its foot, then what it threw off runs to both sides and is gone."""
-        t = now - self.at
-        if self.foot is None or not 0 <= t < HIT:
-            return
-        x, y = self.foot.x(), self.foot.y()
-        for off, lit, long, side, high in self.bits:
-            age = (t - lit) / long
-            if 0 <= age < 1:
-                hop = high * math.sin(math.pi * min(1.0, 0.25 + age * 0.75))
-                _box(p, x + off * (1 + 0.05 * age), y - hop, side * (1 - age) ** 0.7 + 0.6, SHADES[min(6, int(age * 7))])
-        for i in range(6):  # and a few up in the air, that fall again
-            u = t / (0.30 + 0.035 * i)
-            if u < 1:
-                way = (i - 2.5) * 11
-                _box(p, x + way * u * 1.2, y - (58 + 7 * (i % 3)) * u * (1 - u) * 1.7 - 2, 4.6 * (1 - u) + 1, SHADES[min(6, int(1 + u * 6))])
-        if t < 0.14:
-            k = t / 0.14
-            _box(p, x, y - 2, 13 * (1 - k) ** 0.6 + 2, LIT if k < 0.6 else LIGHT)
 
     def places(self, way: Way, lit: range, now: float, wave: float) -> Iterator[tuple[int, float, float, float]]:
         """The lit squares of a tail: which, where on the screen, how long it has been there."""
@@ -231,4 +243,4 @@ class StaffLight:
                  5.0 * (1 - u) + 0.6, SHADES[min(6, int(u * 7))])
 
 
-__all__ = ["TRAIL", "StaffLight"]
+__all__ = ["TRAIL", "StaffLight", "Thrown"]
