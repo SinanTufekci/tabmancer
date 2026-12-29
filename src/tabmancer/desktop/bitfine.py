@@ -456,11 +456,15 @@ class Drawing:
 
     # --- its parts ---
 
+    def ahead(self, side: int, arm: Arm) -> float:
+        """How far before its body an arm is."""
+        return 6.0 if arm.front else 0.0
+
     def arm(self, p: QPainter, side: int) -> None:
         f = self.f
         arm: Arm = f.left if side < 0 else f.right
         (sx, sy), ((ex, ey), (hx, hy)) = shoulder(side), limb(side, arm, f)
-        ahead = 6.0 if arm.front else 0.0
+        ahead = self.ahead(side, arm)
         sx, ex, hx = (55 + self.turned(x - 55, ahead)[0] for x in (sx, ex, hx))
         fx, fy = ex + (hx - ex) * 0.45, ey + (hy - ey) * 0.45  # one soft bend through the elbow
         path = QPainterPath(QPointF(sx, sy))

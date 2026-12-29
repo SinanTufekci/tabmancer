@@ -7,17 +7,20 @@ import contextlib
 import functools
 import math
 from collections.abc import Iterator
+from dataclasses import replace
 
 from PySide6.QtCore import QPointF
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QTransform
 
 from .. import bitart
-from ..bitart import Colour, _mix
+from ..bitart import Arm, Colour, Pose, _mix
 from . import bitfine
 from .bitfine import (
     EDGE,
+    EYES,
     Drawing,
     Eye,
+    Fine,
     Jet,
     Round,
     _beside,
@@ -29,6 +32,7 @@ from .bitfine import (
     _q,
     _shape,
     _tenth,
+    fine,
 )
 
 CAPE, CAPE_DARK, CAPE_LIT = (104, 88, 190), (70, 58, 140), (140, 124, 224)
@@ -229,14 +233,15 @@ class Pixels(Drawing):
 class Mancer(TabHead):
     """The tab for a head, a short cape, and its antenna a wand."""
     tint = LILAC
+    hem, low, collar = 33.0, 74.0, False  # half its cape's width and how far down it goes; whether its collar stands up
     wind = 0.0  # how hard its cape is blown back, 0 to 1
     wave = 0.0
 
     def cape(self, p: QPainter) -> None:
         c, s = self.body_way
         top, foot = 55 + self.turned(0, -7)[0], 55 + self.turned(0, -11 - 15 * self.wind)[0]
-        above, below = 15.5 * abs(c) + 5 * abs(s), (33 + 2 * self.wind) * abs(c) + 9 * abs(s)
-        low = 74.0 + 5 * self.wind * abs(c) - 5 * self.wind * abs(s)
+        above, below = 15.5 * abs(c) + 5 * abs(s), (self.hem + 2 * self.wind) * abs(c) + 9 * abs(s)
+        low = self.low + 5 * self.wind * abs(c) - 5 * self.wind * abs(s)
         made = QPainterPath(QPointF(top - above, 59.5))
         made.cubicTo(top - above - 4, 65, foot - below, 67, foot - below, low)
         n = 4
@@ -247,6 +252,12 @@ class Mancer(TabHead):
         made.cubicTo(foot + below, 67, top + above + 4, 65, top + above, 59.5)
         made.closeSubpath()
         self.on(p, self.body)
+        if self.collar:  # it stands up behind the head and out past it, under the ears
+            up = 45 * abs(c) + 24 * abs(s)
+            stands = _shape(((top - above, 68), (top - up + 5, 60), (top - up, 46), (top - up + 14, 51), (top + up - 14, 51), (top + up, 46), (top + up - 5, 60), (top + above, 68)))
+            _line(p, stands, 2.2, EDGE)
+            _fill(p, stands, _q(CAPE))
+            _fill(p, _beside(stands, 0, 1.5), _q(CAPE_LIT))
         _line(p, made, 2.2, EDGE)
         _fill(p, made, _q(CAPE if c < 0 or abs(s) > 0.6 else _mix(CAPE, CAPE_DARK, 0.45)))
         for i in (1, 3):
@@ -274,6 +285,9 @@ class Mancer(TabHead):
         _fill(p, _box(15 * across, 0.6, 0.4, 55, 60.5), _q(CAPE_LIT))
 
     def antenna(self, p: QPainter) -> None:
+        self.antenna_star(p)
+
+    def antenna_star(self, p: QPainter) -> None:
         x, y = self.stem(p)
 
         def star(far: float, near: float) -> QPainterPath:
@@ -284,7 +298,171 @@ class Mancer(TabHead):
         _fill(p, star(3.4, 1.7), _q(self.lit[bitart.BEACON_SHINE]))
 
 
-LOOKS: dict[str, type[Drawing]] = {"now": Drawing, "A": TabHead, "B": Pixels, "C": Mancer}
+# --- the necromancer, in three doses ---
+
+SPIRIT: Colour = (150, 250, 205)  # paler than the green of a turn that is over
+BONE, BONE_SHADE = (226, 218, 200), (164, 152, 140)
+HELD = Arm("bent", to=(99.0, 66.0), elbow=(87.0, 70.5))  # the arm with the staff, down
+RAISED = Arm("bent", to=(97.0, 25.0), elbow=(99.0, 52.0))  # and up
+BELOW, ABOVE = 10.5, 33.0  # how far its staff goes below the hand and above it
+FLAME = ("..#..", ".##..", ".###.", ".#o#.", "..o..")  # its spirit, in squares
+SQUARE = 2.7
+
+
+def holding(pose: Pose) -> Fine:
+    """The pose with the staff in its right hand where that arm only hangs: to be asked for (bitbody.Body.step), not drawn over."""
+    pose = fine(pose)
+    return replace(pose, right=HELD) if pose.right.kind == "hang" and pose.prop is None else pose
+
+
+def raising(k: float, t: float = 0.0) -> Fine:
+    """The staff going up (k from 0, down, to 1, up) and held there, t seconds in: it looks up at it and leans into it."""
+    k = max(0.0, min(1.0, k))
+    (ax, ay), (bx, by), (cx, cy), (dx, dy) = HELD.elbow, RAISED.elbow, HELD.to, RAISED.to
+    arm = Arm("bent", to=(cx + (dx - cx) * k + 5 * math.sin(math.pi * k), cy + (dy - cy) * k), elbow=(ax + (bx - ax) * k, ay + (by - ay) * k))
+    return Fine(right=arm, left=Arm(angle=8 + 44 * k + 3 * k * math.sin(t * 5)), tilt=-5 * k, lean=-3 * k, head_y=-1.5 * k,
+                look=(2.5 * k, -2.4 * k), lids=(EYES["open"].to(EYES["focused"], 0.52 * k),) * 2,
+                beacon=0.6 + 0.4 * k, chest=0.6 + 0.4 * k)
+
+
+class Spirit(Mancer):
+    """N1: the light of its lamps a spirit's, not orange; a red one stays red."""
+    staff = False
+
+    def __init__(self, pose: Pose) -> None:
+        pose = fine(pose)
+        super().__init__(replace(pose, beacon_colour=SPIRIT if pose.beacon_colour == bitart.ACCENT else pose.beacon_colour,
+                                 chest_colour=SPIRIT if pose.chest_colour == bitart.ACCENT else pose.chest_colour))
+
+    def wand(self) -> tuple[QPointF, QTransform]:
+        """Where its magic comes from, in the design coordinates of a part, and that part: its antenna's star."""
+        return QPointF(*self.tip()), self.head
+
+
+class Staffed(Spirit):
+    """N2: a staff in its hand, a larger cape with its collar up."""
+    hem, low, collar, staff = 39.0, 76.0, True, True
+
+    def ahead(self, side: int, arm: Arm) -> float:
+        return 20.0 if side > 0 and self.f.prop is None and arm.kind != "hang" else super().ahead(side, arm)
+
+    def wand(self) -> tuple[QPointF, QTransform]:
+        """The middle of the flame on its staff; its antenna's star while its hands are full."""
+        if self.f.prop is not None or self.f.right.kind == "hang":
+            return super().wand()
+        (x, y), a = self.hand(), self.slant()
+        far = ABOVE + 6.5
+        return QPointF(x + math.sin(a) * far, y - math.cos(a) * far), self.body
+
+    def hand(self) -> tuple[float, float]:
+        _, (x, y) = bitfine.limb(1, self.f.right, self.f)
+        return 55 + self.turned(x - 55, 20.0)[0], y
+
+    def slant(self) -> float:
+        """The higher the hand the more it leans out."""
+        return math.radians(max(0.0, min(14.0, (66.0 - self.hand()[1]) * 0.34))) * (1 if self.body_way[0] >= 0 else -1)
+
+    def arm(self, p: QPainter, side: int) -> None:
+        if side > 0 and self.f.prop is None and self.f.right.kind != "hang":
+            (x, y), a = self.hand(), self.slant()
+            self.on(p, QTransform().translate(x, y).rotate(math.degrees(a)) * self.body)
+            for wide, colour in ((5.4, EDGE), (3.2, _q(BONE_SHADE)), (1.6, _q(BONE))):
+                _line(p, _path((0, BELOW), (0, -ABOVE + 2)), wide, colour)
+                _line(p, _path((-3.2, -ABOVE + 0.2), (0, -ABOVE + 2.6), (3.2, -ABOVE + 0.2)), wide * 0.86, colour)
+            squares = [(at, row, mark) for row, line in enumerate(FLAME) for at, mark in enumerate(line) if mark != "."]
+            for grown, dark in ((1.1, True), (0.0, False)):
+                for at, row, mark in squares:
+                    box = _box(SQUARE / 2 + grown, SQUARE / 2 + grown, 0.01, (at - 2) * SQUARE, -ABOVE - 1.6 + (row - 4) * SQUARE)
+                    _fill(p, box, EDGE if dark else _q((240, 255, 248) if mark == "o" else SPIRIT))
+        super().arm(p, side)
+
+    def light(self, p: QPainter) -> None:
+        super().light(p)
+        at, part = self.wand()
+        if part is self.body:
+            self.on(p, part)
+            bitfine._glow(p, at.x(), at.y(), 12.0, SPIRIT, 90)
+
+
+@functools.lru_cache(maxsize=256)
+def _hood(wide: float, peak: float) -> QPainterPath:
+    """A hood round a head this wide, drawn up to a point over its tab."""
+    w = wide + 5.4
+    made = QPainterPath(QPointF(55 - w, 61))
+    made.lineTo(55 - w, 37)
+    made.cubicTo(55 - w, 20, peak - 13, 18, peak - 3.0, 6.5)
+    made.quadTo(peak, 4.0, peak + 3.4, 6.5)
+    made.cubicTo(peak + 12, 16.5, 55 + w, 12, 55 + w, 37)
+    made.lineTo(55 + w, 61)
+    made.quadTo(55, 61.5, 55 - w, 61)
+    made.closeSubpath()
+    return made
+
+
+@functools.lru_cache(maxsize=512)
+def _opening(turn: float) -> QPainterPath:
+    made = QPainterPath(QPointF(22.6, 70))
+    made.lineTo(22.6, 36)
+    made.cubicTo(22.6, 20, 30, 12.0, 39.5, 12.0)
+    made.cubicTo(60, 12.0, 87.4, 17, 87.4, 36)
+    made.lineTo(87.4, 70)
+    made.closeSubpath()
+    return Round(35, bitart.HEAD_DEPTH, turn).laid(made)
+
+
+class Hooded(Staffed):
+    """N3: a hood over its tabs, its screen lit inside."""
+    collar = False
+
+    def ear(self, p: QPainter, x: float, edge: QColor) -> None:
+        """Under the hood."""
+
+    def stem(self, p: QPainter) -> tuple[float, float]:
+        x, y = self.tip()
+        self.on(p, self.head)
+        return x, y
+
+    def tip(self) -> tuple[float, float]:
+        a = math.radians(self.f.antenna + self.f.bend)
+        return 55 + self.turned(TAB + math.sin(a) * 8, head=True)[0], 7.5 - math.cos(a) * 7
+
+    def antenna(self, p: QPainter) -> None:
+        """The inside of the hood, and the tab behind; its star comes last (head_and_face)."""
+        self.on(p, self.head)
+        hood = self.hood()
+        _line(p, hood, 2.2, EDGE)
+        _fill(p, hood, _q(_mix(CAPE_DARK, (0, 0, 0), 0.55)))
+        self.second(p)
+
+    def hood(self) -> QPainterPath:
+        c, s = self.head_way
+        return _hood(_tenth(35 * math.hypot(c, bitart.HEAD_DEPTH * s)), _tenth(55 + TAB * c - 5 * s))
+
+    def head_and_face(self, p: QPainter) -> None:
+        super().head_and_face(p)
+        self.on(p, self.head)
+        turn = round(self.f.turn * 2) / 2 % 360
+        cloth = self.hood()
+        if Round(35, bitart.HEAD_DEPTH, turn).seen:
+            cloth = cloth.subtracted(_opening(turn))
+        _line(p, cloth, 1.4, EDGE)
+        _fill(p, cloth, _q(CAPE))
+        _fill(p, _beside(cloth, -2.6, -1.0), _q(_mix(CAPE, CAPE_DARK, 0.7)))
+        _fill(p, _beside(cloth, 0.7, 1.5), _q(CAPE_LIT))
+        self.antenna_star(p)
+
+
+LOOKS: dict[str, type[Drawing]] = {"now": Drawing, "A": TabHead, "B": Pixels, "C": Mancer, "N1": Spirit, "N2": Staffed, "N3": Hooded}
+
+
+def wand_tip(look: str, pose: Pose) -> QPointF:
+    """Where its magic comes from in this pose, in Bit's own box (as bitfine.nozzles): N1 its star, N2 and N3 the staff's flame."""
+    kind = LOOKS[look]
+    if not issubclass(kind, Spirit):
+        raise TypeError(f"no magic in the look {look}")
+    at, part = kind(pose).wand()
+    at = part.map(at)
+    return QPointF(bitfine.BOX[0] / 2 + (at.x() - 55) * bitfine.SX, bitfine.BOX[1] - 1 + (at.y() - bitart.GROUND) * bitfine.SY)
 
 
 def paint(p: QPainter, look: str, frame: bitart.Frame, k: float = 1.0, *, jet: Jet | None = None, shadow: bool = True,
