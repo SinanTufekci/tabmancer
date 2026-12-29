@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 
 from . import viewmodel as VM
-from .config import config_dir, read_json, write_json
+from .config import Busy, config_dir, locked, read_json, tries_here, write_json
 from .sessions import Exit, Session, folder_key
 
 FILE = "marks.json"
@@ -102,14 +102,17 @@ def change(how: Callable[[Marks], T]) -> tuple[Marks, T] | Refused:
     """marks.json changed as it is now, not as this dashboard read it last (another one, or a window,
     may have changed it since): read, how(marks), saved. The marks as saved, and what how gave. Refused,
     for the caller to say, when the file stays as it was: UNREAD, how never called, when it is there but
-    could not be read (Marks.read); UNSAVED when the change could not be written."""
-    marks = Marks.read()
-    if marks is None:
-        return UNREAD
-    done = how(marks)
-    if not marks.save():
+    could not be read (Marks.read); UNSAVED when the change could not be written, or another tabmancer was changing the
+    file all the while (config.locked: of two pins at the same moment one was gone)."""
+    try:
+        with locked(FILE, tries_here()):
+            marks = Marks.read()
+            if marks is None:
+                return UNREAD
+            done = how(marks)
+            return (marks, done) if marks.save() else UNSAVED
+    except Busy:
         return UNSAVED
-    return marks, done
 
 
 def counted(sessions: list[Session]) -> str:

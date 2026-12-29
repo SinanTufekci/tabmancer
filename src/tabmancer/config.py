@@ -179,6 +179,11 @@ def locked(name: str, tries: int | None = None) -> Iterator[None]:
             pass  # taken over as stale meanwhile, or held: it goes stale
 
 
+def tries_here() -> int:
+    """How often a lock is tried on this thread: the main one may be a window's, and only waits a moment."""
+    return UI_TRIES if threading.current_thread() is threading.main_thread() else BUSY_TRIES
+
+
 Kept = TypeVar("Kept", dict, list)
 
 
@@ -217,7 +222,7 @@ def change_json(name: str, change: Callable[[dict], object]) -> bool:
     if config_dir() / f"{name}.lock" in getattr(_MINE, "names", ()):
         return _change(name, change)
     try:
-        with locked(name, UI_TRIES if threading.current_thread() is threading.main_thread() else None):
+        with locked(name, tries_here()):
             return _change(name, change)
     except Busy:
         return False
