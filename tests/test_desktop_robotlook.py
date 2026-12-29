@@ -16,6 +16,7 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtGui import QColor, QImage, QPainter
+from test_desktop_bitpet import qapp, settle, stage  # noqa: F401 - fixtures too
 
 from tabmancer import bitart
 from tabmancer.bitart import Arm, Pose
@@ -192,3 +193,28 @@ def test_where_its_staffs_flame_and_foot_are_is_where_they_are_drawn():
         c = image.pixelColor(round(x), round(y))
         assert c.green() > 200 and c.alpha() == 255, (pose, c.getRgb())
         assert foot.y() > flame.y() + 20 and foot.y() <= bitfine.BOX[1]
+
+
+def test_at_the_windows_sides_all_of_it_is_in_sight(qapp, stage):  # noqa: F811
+    host, pet, _ = stage()
+    settle(qapp, pet)
+    for along in (0.0, 1.0):
+        assert pet.life.put_on(bitpet.WINDOW_FLOOR, along)
+        pet.life.rest()
+        pet.draw()
+        assert pet.at.left() >= bitpet.EDGE - 1 and pet.at.right() <= host.width() - bitpet.EDGE + 1
+
+
+def test_what_it_pushes_off_with_is_squares_on_the_floor_and_in_the_air(qapp, stage):  # noqa: F811
+    _host, pet, _ = stage()
+    settle(qapp, pet)
+    glow, life = pet.stage.glow, pet.life
+    life.put_on(bitpet.WINDOW_FLOOR, 0.5)
+    life.rest()
+    life.fx_events.append(("ring", life.x, life.y, 0.0, 0.0))
+    pet.step()
+    assert glow.blows and not glow.puffs
+    glow.clear_puffs()
+    life.fx_events.append(("ring", life.x, life.y - 40.0, 0.0, 0.0))
+    pet.step()
+    assert len(glow.puffs) == 6 and not glow.blows and all(puff[6] == 4.0 for puff in glow.puffs)

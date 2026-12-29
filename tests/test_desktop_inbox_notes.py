@@ -268,18 +268,19 @@ def test_long_words_break_inside_it_and_scroll(shown, qapp, words):
     assert said.verticalScrollBar().maximum() > 0
     lines = said.document().firstBlock().layout()
     assert max(lines.lineAt(k).width() for k in range(lines.lineCount())) <= said.viewport().width()  # no letter under the bar
-    assert view.tall(296) < 340
+    assert view.tall(296) < 340 + view.needs.height()
 
 
 def test_it_is_as_high_as_what_is_in_it(shown, qapp):
     view = shown(note("api"), note("ui", 9))
     closed = view.tall(296)
-    assert closed == sum(row.heightForWidth(296) for row in view.rows.values()) + 1
+    head = view.needs.height() + 1  # NEEDS YOU over them
+    assert closed == head + sum(row.heightForWidth(296) for row in view.rows.values()) + 1
     view.open("note-api")
     assert view.tall(296) > closed
     view.open("note-api")
     view.set_low(True)
-    assert view.tall(296) == 2 * inboxnotes.NoteRow.LOW + 1
+    assert view.tall(296) == head + 2 * inboxnotes.NoteRow.LOW + 1
     view.set([])
     assert 0 < view.tall(296) < 40 and view.none.isVisible()
 
@@ -294,6 +295,6 @@ def test_read_again_with_nothing_new_makes_nothing_anew(shown, qapp):
         part.draw = lambda *a, was=monkey: (painted.append(1), was(*a))
     for _ in range(5):
         view.set([slip(note("api")), slip(note("ui", 9))])
-    assert view.rows == rows and [view.col.itemAt(k).widget() for k in range(3)] == [rows["note-api"], rows["note-ui"], view.whole]
+    assert view.rows == rows and [view.col.itemAt(k).widget() for k in range(1, 4)] == [rows["note-api"], rows["note-ui"], view.whole]
     qapp.processEvents()
     assert painted == [] or len(painted) <= 3  # at most the one picture the relayout asks for

@@ -225,6 +225,7 @@ GUEST = QSize(82, 72)  # the free room it asks for by a head: its box, and round
 GUEST_AT = QPoint((GUEST.width() - 66) // 2, 6)  # its box in there
 FLAMES, NAME = 16, 26  # pixels its flames reach under it, and a head's name under the head: it flies past clear of both
 GUEST_MS = 500  # the heads move, and the view: its place there asked for again this often
+EDGE = 10  # pixels it stays in from the window's sides: its staff and its cape reach out of its picture
 OVER_BIT = (UPDATE_CARD, "quick-tour-card")  # drawn over Bit (Stage.raise_all)
 # Open for you to read or answer, wherever in the window it is: no trick by itself then.
 READING = (*OVER_BIT, "canvas-answer-card", "canvas-permit-card", "away-cover", "loading")
@@ -2465,7 +2466,6 @@ class Glow(QWidget):
         self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind, sooner]
         self.blows: list[tuple[stafflight.Thrown, float, float, list[float]]] = []  # its staff's foot on a floor: what jumps, where, for how long now
         self.spell: bitspells.Show | None = None  # the one it casts
-        self.rings: list[list[float]] = []  # expanding shock-rings: [x, y, rad, max_rad, alpha, kind]
         self._puff_rect = QRect()
         self._lights_rect = QRect()
         self.fader = QVariantAnimation(self)
@@ -2515,7 +2515,7 @@ class Glow(QWidget):
         return QRect()
 
     def has_fx(self) -> bool:
-        return bool(self.puffs or self.trails or self.rings or self.blows or self.spell)
+        return bool(self.puffs or self.trails or self.blows or self.spell)
 
     def _fx_bounds(self) -> QRect:
         box = self._puffs_bounds()
@@ -2528,15 +2528,6 @@ class Glow(QWidget):
                          max(1, math.ceil(x1) - math.floor(x0) + 7),
                          max(1, math.ceil(y1) - math.floor(y0) + 7))
             box = tbox if box.isNull() else box.united(tbox)
-        if self.rings:
-            x0 = min(r[0] - r[2] for r in self.rings)
-            y0 = min(r[1] - r[2] for r in self.rings)
-            x1 = max(r[0] + r[2] for r in self.rings)
-            y1 = max(r[1] + r[2] for r in self.rings)
-            rbox = QRect(math.floor(x0) - 4, math.floor(y0) - 4,
-                         max(1, math.ceil(x1) - math.floor(x0) + 9),
-                         max(1, math.ceil(y1) - math.floor(y0) + 9))
-            box = rbox if box.isNull() else box.united(rbox)
         if self.spell is not None:
             box = box.united(self.spell.area())
         for thrown, x, y, _ in self.blows:
@@ -2610,22 +2601,14 @@ class Glow(QWidget):
         self.show()
         self.update(thrown.area(x, y))
 
-    def ring(self, x: float, y: float, max_rad: float = 24.0, *, plasma: bool = True, cushion: bool = False) -> None:
-        """Spawn an expanding translucent shock-ring (or perspective hover-cushion ripple beneath Bit)."""
-        self._ensure_canvas()
-        if len(self.rings) >= 8:
-            del self.rings[0]
-        kind = 2.0 if cushion else (1.0 if plasma else 0.0)
-        alpha = 115.0 if cushion else 175.0
-        self.rings.append([x, y, 5.0, max_rad, alpha, kind])
-        box = self._puff_box(x, y, 7.0)
-        self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
-        if not self.isVisible():
-            self.show()
-        self.update(box)
+    def splash(self, x: float, y: float) -> None:
+        """A few squares off to both sides, in the air under it: where its flames push hard once."""
+        for side in (-1, 1):
+            for off, vy in ((1.0, 0.1), (1.7, -0.35), (2.5, 0.25)):
+                self.puff(x + side * 5.0 * off, y, side * off, vy, spirit=True)
 
     def tick_puffs(self) -> bool:
-        """Advance and fade puffs, motion trails, and shock-rings one frame; hides overlay once empty & unlit. The line behind a
+        """Advance and fade puffs, motion trails and blows one frame; hides overlay once empty & unlit. The line behind a
         throw thins out sooner where it was quicker: it is as long on the window, however hard Bit is thrown."""
         if not self.has_fx():
             return False
@@ -2655,13 +2638,6 @@ class Glow(QWidget):
                 alive_trails.append(tr)
         self.trails = alive_trails
 
-        alive_rings: list[list[float]] = []
-        for rg in self.rings:
-            rg[2] += (rg[3] - rg[2]) * 0.28 + 1.2
-            rg[4] -= 18.0
-            if rg[4] > 10.0 and rg[2] <= rg[3] + 2.0:
-                alive_rings.append(rg)
-        self.rings = alive_rings
         for *_, gone in self.blows:
             gone[0] += 1 / FPS
         self.blows = [one for one in self.blows if one[3][0] < stafflight.HIT]
@@ -2683,7 +2659,6 @@ class Glow(QWidget):
         if self.has_fx():
             self.puffs.clear()
             self.trails.clear()
-            self.rings.clear()
             self.blows.clear()
             self.spell = None
             dirty, self._puff_rect = self._puff_rect, QRect()
@@ -2795,22 +2770,6 @@ class Glow(QWidget):
                 pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                 painter.setPen(pen)
                 painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
-        if self.rings:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            for rx, ry, rad, _max_r, alpha, kind in self.rings:
-                if rx + rad + 3 < c_left or rx - rad - 3 > c_right or ry + rad + 3 < c_top or ry - rad - 3 > c_bottom:
-                    continue
-                a = max(0, min(255, round(alpha)))
-                # on the floor or on the air under its flames a ring lies flat, on a wall it stands; the wider, the
-                # thinner, a second one inside it
-                flat = rad * 0.34 if kind > 0.5 else rad
-                col = QColor(150, 224, 255, a) if kind > 0.5 else QColor(255, 186, 98, a)
-                painter.setPen(QPen(col, max(0.6, (1.3 if kind > 1.5 else 1.9) * (1 - 0.6 * rad / max(1.0, _max_r)))))
-                painter.drawEllipse(QPointF(rx, ry), rad, flat)
-                if rad > 9.0:
-                    col.setAlpha(round(a * 0.4))
-                    painter.setPen(QPen(col, 0.7))
-                    painter.drawEllipse(QPointF(rx, ry), rad * 0.66, flat * 0.66)
         if self.puffs:
             painter.setPen(Qt.PenStyle.NoPen)
             for px, py, rad, alpha, _vx, _vy, kind in self.puffs:
@@ -4194,7 +4153,11 @@ class Pet(QWidget):
                         for sx in (-1.3, 1.3):
                             glow.puff(px + sx * 6.0, py, sx * 1.1, -0.5, spark=False)
                     elif kind == "ring":
-                        glow.ring(px, area.y() + oy * OCTANT + SPRITE_H - 2.0, max_rad=30.0, plasma=True)
+                        foot = area.y() + oy * OCTANT + SPRITE_H
+                        if any(abs(ledge.y - oy) < 1.0 and ledge.left - 1.0 <= ox <= ledge.right + 1.0 for ledge in self.life.ledges):
+                            glow.blow(px, foot, 0.3)
+                        else:
+                            glow.splash(px, foot - 2.0)
                     elif kind == "heart":
                         for k in (-1, 0, 1):
                             glow.puff(px + k * 8.0, py - 10.0, k * 0.45, -1.05 - abs(k) * 0.15, rose=True)
@@ -4287,7 +4250,7 @@ class Pet(QWidget):
                 glow.puff(one.x() + rng.uniform(-2.0, 2.0), one.y(), rng.uniform(-0.5, 0.5), 1.2, plasma=bitfine.FLIGHT == "jet", spirit=bitfine.FLIGHT == "spirit")
             if life.action == "hover" and beat % 22 == 0:
                 middle = (ends[0] + ends[1]) / 2
-                glow.ring(middle.x(), middle.y() + 9.0, max_rad=max(18.0, self.at.width() * 0.34), cushion=True)
+                glow.splash(middle.x(), middle.y() + 9.0)
             return
         if beat % 3 == 0:
             glow.puff(one.x() + down_x * 6, one.y() + down_y * 6, down_x * 0.7 + rng.uniform(-0.2, 0.2), down_y * 0.6)
@@ -4403,6 +4366,10 @@ class Pet(QWidget):
                 found.append(Ledge(name, level, left, right, slim, deep))
                 self.boxes[name] = box
         found.append(Ledge(WINDOW_FLOOR, high, 0.0, wide))
+        for n, ledge in enumerate(found):
+            near, far = max(ledge.left, EDGE / OCTANT), min(ledge.right, wide - EDGE / OCTANT)
+            if near <= far and not ledge.slim:
+                found[n] = dataclasses.replace(ledge, left=near, right=far)
         for over in [ledge for ledge in found if ledge.deep]:
             found = [kept for ledge in found if (kept := ledge if ledge is over else in_sight(ledge, over))]
         return found
