@@ -19,10 +19,22 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import QObject, QPointF
+from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import launch, sessions, teams
-from tabmancer.desktop import bitpet, frame, look, main, opening, raisedesk, spaceraise
+from tabmancer.desktop import (
+    bitacts,
+    bitfine,
+    bitpet,
+    frame,
+    look,
+    main,
+    opening,
+    raisedesk,
+    spaceraise,
+    stafflight,
+)
 from tabmancer.desktop import graphspace as G
 from tabmancer.sessions import Status
 
@@ -75,13 +87,14 @@ def space(qapp, monkeypatch):
     made.space.deleteLater()
 
 
+STAFF = QPointF(324, 260), QPointF(324, 300)  # its flame, its foot
 IDS = [f"{name}-id" for name in NAMES]
 
 
 def test_each_wakes_once_its_squares_are_in_the_lead_last_and_no_rings_with_it(space):
     raising = space.raising
     assert raising.can([*IDS, "nobody"]) == IDS
-    raising.begin(IDS, 0.5, lambda: QPointF(300, 300))
+    raising.begin(IDS, 0.5, lambda: STAFF)
     space.reading(*IDS)  # open at once: seen so, and not shown yet
     assert not space.live() and all(raising.hides(raising.node(s)) for s in IDS)
     woke = {}
@@ -129,7 +142,7 @@ def test_a_late_one_waits_in_squares_and_one_that_never_comes_falls_apart(space)
 
 
 def test_without_tabmancer_they_come_back_at_once_and_all_the_same(space):
-    at = [QPointF(300, 300)]
+    at = [STAFF]
     space.raising.begin(["api-id"], 5.0, lambda: at[0])
     space.go(0.2)
     at[0] = None  # taken away before its staff came down
@@ -191,17 +204,85 @@ def test_thirty_at_once_are_back_in_a_few_seconds(qapp, monkeypatch):
 
 def test_every_frame_of_it_can_be_drawn_and_leaves_the_faces_as_they_were(space, monkeypatch):
     before = space.space.grab().toImage()
-    space.raising.begin(IDS, 0.3, lambda: QPointF(200, 420))
+    space.raising.begin(IDS, 0.3, lambda: (QPointF(224, 380), QPointF(200, 420)))
     seen = set()
     for _ in range(12):
         space.go(0.1)
-        seen.add(space.space.grab().toImage().pixelColor(200, 422).name())
-    assert len(seen) > 1  # its ledge under it
+        seen.add(space.space.grab().toImage().pixelColor(200, 418).name())
+    assert len(seen) > 1  # what its staff strikes out of the floor
     space.go(spaceraise.WAITS + 4)
     assert not space.raising.busy()
     after = space.space.grab().toImage()
     off = sum(before.pixelColor(x, y) != after.pixelColor(x, y) for x in range(0, 900, 6) for y in range(0, 560, 6))
     assert off < 60  # the stars move; the heads are there again
+
+
+def test_what_the_staff_sends_comes_from_its_flame_and_nothing_of_it_stays(space):
+    light = space.raising.light
+    space.raising.begin(IDS, 0.2, lambda: STAFF)
+    ways = {}
+    for _ in range(150):
+        space.go(1 / 60)
+        ways |= light.ways
+    assert set(ways) == set(IDS)
+    for session, way in ways.items():
+        n = space.raising.node(session)
+        assert math.dist(space.space.to_screen(*way.spots[0]).toTuple(), STAFF[0].toTuple()) < 2
+        assert abs(way.spots[-1][0] - n.x) < 1 and n.radius < way.spots[-1][1] - n.y < 1.5 * n.radius  # under its face, over its name
+        assert way.there == pytest.approx(space.raising.rising[session].sets_off, abs=0.01)
+        assert way.times == sorted(way.times)
+    space.go(1.0)
+    assert not light.ways and not light.busy(space.at)
+
+
+def test_a_blow_is_drawn_and_gone(qapp):
+    def lit(t):
+        picture = QImage(300, 120, QImage.Format.Format_RGB32)
+        picture.fill(0)
+        p = QPainter(picture)
+        stafflight.Thrown().draw(p, 150, 90, t)
+        p.end()
+        return {x for x in range(300) for y in range(120) if picture.pixel(x, y) & 0xFFFFFF}
+    at_once, later = lit(0.0), lit(0.2)
+    assert at_once and max(abs(x - 150) for x in at_once) < 14  # from the staff's foot
+    assert min(later) < 90 and max(later) > 210 and not lit(stafflight.HIT)
+    assert len(lit(0.45)) < 20  # and it does not lie there
+
+
+
+def test_a_few_have_a_line_of_code_each_and_are_no_later_for_it(space):
+    space.raising.begin(IDS[:1], 0.0, lambda: STAFF)
+    one = space.raising.rising[IDS[0]]
+    assert one.writes and one.sets_off + one.gathers == pytest.approx(space.at + spaceraise.TRAVELS + spaceraise.GATHERS)
+    space.go(1 / 30)
+    way = space.raising.light.ways[IDS[0]]
+    assert way.code in stafflight.LINES and len(way.letters) == len(way.lit) == len(way.code)
+    assert way.lit == sorted(way.lit) and way.lit[-1] < way.there  # from left to right, while its cursor passes
+    assert [x for x, _ in way.letters] == sorted(x for x, _ in way.letters)
+
+
+def test_every_line_has_its_letters_and_none_takes_anything_away():
+    for line in stafflight.LINES:
+        assert stafflight.code_cells(line, stafflight.code_spots(line, 100, 50))
+        assert not {"rm", "reset", "drop", "clean", "kill"} & set(line.replace("(", " ").split())
+    assert set("abcdefghijklmnopqrstuvwxyz0123456789 ()\":+_.") <= stafflight.GLYPHS.keys()
+    assert all(row < 1 << wide for wide, *rows in stafflight.GLYPHS.values() for row in rows)
+
+
+def test_a_line_of_code_comes_apart_and_is_gone(qapp):
+    text, spots = "resume()", stafflight.code_spots("resume()", 100, 30)
+
+    def drawn(t, to=None):
+        picture = QImage(200, 120, QImage.Format.Format_RGB32)
+        picture.fill(0)
+        p = QPainter(picture)
+        stafflight.draw_code(p, text, spots, t, to)
+        p.end()
+        return {(x, y) for x in range(200) for y in range(120) if picture.pixel(x, y) & 0xFFFFFF}
+    assert 0 < len(drawn(0.03)) < len(drawn(0.3)) == 4 * len(stafflight.code_cells(text, spots))
+    late = stafflight.code_long(text) - 0.1
+    assert max(y for _, y in drawn(late, (100, 100))) > 85  # there, where it is to go
+    assert not drawn(stafflight.code_long(text)) and not drawn(stafflight.code_long(text), (100, 100))
 
 
 # --- the desk --------------------------------------------------------------------------------------------------------
@@ -222,8 +303,8 @@ class FakePet:
         self.calls.append("conjure")
         return True
 
-    def stands_at(self, space):
-        return QPointF(300, 300)
+    def staff_at(self, space):
+        return STAFF
 
     def raised(self):
         self.calls.append("raised")
@@ -315,13 +396,31 @@ def test_it_flies_there_raises_its_staff_and_comes_down_when_all_is_done():
     after = b.start_rite(400.0, 200.0, (250.0, 60.0), 1)
     assert 0.8 < after < 1.5 and b.at_rite()
     fly(b, after - 0.1)
-    assert b.now.act == "raise" and math.dist((b.x, b.y), (250.0, 60.0)) < 1 and b.direction == 1
+    assert b.now.act == "raise" and b.x == 250.0 and 0 < 60.0 - b.y < bitpet.REARS and b.direction == 1
+    fly(b, 0.4)
+    assert b.now.act == "stand" and b.jetpack_state() is None and math.dist((b.x, b.y), (250.0, 60.0)) < 1  # on what it struck
     fly(b, 3)
-    assert b.now.act == "stand" and b.jetpack_state() is None and math.dist((b.x, b.y), (250.0, 60.0)) < 1
+    assert b.now.act == "wait" and b.jetpack_state() is not None and math.dist((b.x, b.y), (250.0, 60.0)) < 1
     b.end_rite()
     assert not b.at_rite()
     fly(b, 5)
     assert b.action not in bitpet.AIR and b.on == bitpet.WINDOW_FLOOR and b.y == 200.0
+
+
+def test_its_staff_comes_down_in_a_few_frames_and_is_down_when_they_are_told():
+    """The arm's own spring once made a third of a second of it, and nobody saw a blow."""
+    b, high = life(), {}
+    after = b.start_rite(400.0, 200.0, (250.0, 60.0), 1)
+    b.picture(bitpet.bitart.ACCENT)
+    for n in range(-30, 12):
+        while b.air < after + n / 60 - 1e-6:
+            b.advance(400.0, 200.0, 1 / 60)
+        pose = b.picture(bitpet.bitart.ACCENT).pose
+        flame, foot = bitfine.staff_ends(pose)
+        high[n] = flame.y(), pose.squash, foot.y()
+    assert high[-5][0] < high[-30][0] - 8  # up before it
+    assert high[1][0] - high[-5][0] > 20 and high[1][1] < 0.86 and high[-5][1] > 1.05  # and down in six frames, pressed flat
+    assert high[11][1] > 0.95 and abs(high[1][2] - bitfine.BOX[1]) < 4  # up again, its staff's foot at its feet
 
 
 def test_nobody_ends_it_and_it_comes_down_by_itself():
@@ -457,7 +556,7 @@ def test_esc_ends_it_before_it_closes_the_window(qapp, window, monkeypatch):
 def test_with_a_card_to_read_it_stays_where_it_is(qapp, window, monkeypatch):
     monkeypatch.setattr(window.pet, "nothing_over", lambda: False)
     window.pet.life.rest()
-    assert window.pet.raise_up(["pcb-router"]) == bitpet.CONJURE_S and window.pet.life.action == "conjure"
+    assert window.pet.raise_up(["pcb-router"]) == bitacts.CONJURE_S and window.pet.life.action == "conjure"
 
 
 def test_members_started_in_the_background_come_back_once_they_are_up(qapp, window, monkeypatch):
