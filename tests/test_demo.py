@@ -154,6 +154,30 @@ def test_what_would_open_names_no_folder_of_yours(tmp_path):
     assert tmp_path.name not in told[0] and str(Path.home()) not in told[0]
 
 
+def test_who_works_goes_on_working_however_long_the_demo_is_open(tmp_path, monkeypatch):
+    import time
+
+    from tabmancer import sessions, store, viewmodel
+
+    home = tmp_path / "home"
+    live = demo.prepare(home)
+    for module, name, value in demo.made_up(home, live, lambda words: None):
+        monkeypatch.setattr(module, name, value)
+    now, late = time.time(), 20 * 60
+    for path in (home / "claude").glob("projects/*/*.jsonl"):  # as if it was opened twenty minutes ago
+        os.utime(path, (path.stat().st_mtime - late,) * 2)
+    known = {s.session_id: s for s in sessions.find_sessions()}
+    sizes = []
+    for full in (False, True, False):  # each kind of reading
+        known |= store.fresh_sessions(known, store.live_entries(full, {})[0], full)
+        sizes.append([known[sid].path.stat().st_size for sid in ("cli-tool", "shop-lead-id", "shop-api-id")])
+        for sid in ("cli-tool", "shop-lead-id", "shop-api-id"):
+            assert known[sid].live_state == "busy" and not viewmodel.gone_quiet(known[sid])
+            assert known[sid].last_active.timestamp() >= now - 1
+    assert sizes[0] == sizes[1] == sizes[2]  # not at every look
+    assert now - known["api-server"].last_active.timestamp() > late  # who waits for you has waited so long
+
+
 def test_a_team_started_comes_up_whatever_its_members_run_on(tmp_path, monkeypatch):
     from tabmancer import launch, sessions, teams
 
