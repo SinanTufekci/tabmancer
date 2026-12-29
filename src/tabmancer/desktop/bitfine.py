@@ -398,6 +398,14 @@ class Drawing:
         shape, on = _AREAS[part]
         return (getattr(self, on) * QTransform.fromTranslate(-55, -GROUND) * QTransform.fromScale(SX * k, SY * k)).map(shape())
 
+    # --- the shapes another look has otherwise (bitlooks) ---
+
+    helmet, torso, glass, shoe_shape, eye = map(staticmethod, (_helmet, _trunk, _visor, _shoe, _lidded))
+
+    @staticmethod
+    def small(part: str) -> tuple[QPainterPath, ...]:
+        return _small()[part]
+
     # --- the layers ---
 
     def under(self, p: QPainter, k: float = 1.0, jet: Jet | None = None, shadow: bool = True) -> None:
@@ -470,7 +478,7 @@ class Drawing:
             tx, ty = hx + uy * side * 3.4 + ux * 0.6, hy - ux * side * 3.4 + uy * 0.6
             _disc(p, tx, ty, 2.8, EDGE)
             _disc(p, tx, ty, 1.7, _q(bitart.HELMET_MID))
-        hand, lit = _small()["hand"]
+        hand, lit = self.small("hand")
         p.translate(hx, hy)
         _fill(p, hand, _q(bitart.HELMET_MID))
         _fill(p, lit, _q(bitart.RIM))
@@ -495,7 +503,7 @@ class Drawing:
 
     def shoe(self, p: QPainter, part: QTransform, x: float, y: float, turn: float, wide: float) -> None:
         self.on(p, QTransform().translate(x, y + 3.2).rotate(turn).translate(0, -3.2) * part)
-        shoe, sole, lit = _shoe(_tenth(wide))
+        shoe, sole, lit = self.shoe_shape(_tenth(wide))
         _line(p, shoe, 2.2, EDGE)
         _fill(p, shoe, _q(bitart.HELMET_MID))
         _fill(p, sole, _q(bitart.SOLE))
@@ -527,7 +535,7 @@ class Drawing:
         f, front = self.f, Round(17.5, bitart.BODY_DEPTH, self.turn_body)
         self.on(p, self.body)
         _fill(p, _box(_tenth(8 * front.across), 2.6, 1.5, 55, 60.5), _q(bitart.NECK))
-        body, shade, under_head = _trunk(_tenth(17.5 * front.across))
+        body, shade, under_head = self.torso(_tenth(17.5 * front.across))
         tone = QLinearGradient(0, 59.5, 0, 72.5)
         tone.setColorAt(0, _q(_mix(bitart.BODY, bitart.HELMET_MID, 0.5)))
         tone.setColorAt(0.5, _q(bitart.BODY))
@@ -559,7 +567,7 @@ class Drawing:
             if z <= 0.5:
                 self.ear(p, x, EDGE)
         self.on(p, self.head)
-        helmet, soft, shade, rim = _helmet(wide)
+        helmet, soft, shade, rim = self.helmet(wide)
         tone = QLinearGradient(30, 20, 62, 62)
         tone.setColorAt(0, _q(bitart.HELMET))
         tone.setColorAt(0.45, _q(_mix(bitart.HELMET, bitart.HELMET_MID, 0.35)))
@@ -599,7 +607,7 @@ class Drawing:
 
     def ear(self, p: QPainter, x: float, edge: QColor) -> None:
         self.on(p, QTransform.fromTranslate(x, 41) * self.head)
-        ear, shade = _small()["ear"]
+        ear, shade = self.small("ear")
         _line(p, ear, 1.8, edge)
         _fill(p, ear, _q(bitart.HELMET_MID))
         _fill(p, shade, _q(bitart.HELMET_SHADE))
@@ -607,7 +615,7 @@ class Drawing:
 
     def face(self, p: QPainter, front: Round) -> None:
         f = self.f
-        glass, upper, lower, shine, thin = _visor(round(f.turn * 2) / 2 % 360)
+        glass, upper, lower, shine, thin = self.glass(round(f.turn * 2) / 2 % 360)
         _fill(p, glass, _q(bitart.VISOR))
         _fill(p, upper, _q(bitart.VISOR_EDGE))
         _fill(p, lower, _q((36, 44, 56)))
@@ -640,7 +648,7 @@ class Drawing:
                 path, dot = _sign(own), False
             else:
                 eye = f.lids[i] if f.lids is not None else EYES.get(own, EYES["open"])
-                path = _lidded(_rounded_eye(eye), side)
+                path = self.eye(_rounded_eye(eye), side)
                 dot = eye.low > 0 and max(-eye.h, eye.top) + abs(eye.tilt) * 2 < -3.2
             colour = bitart.PINK if own == "heart" else bitart.YELLOW if own == "star" else bitart.EYE
             place = front.put(55 + side * 10 + f.look[0] + dx, 41 + f.look[1] + dy) * self.head
@@ -743,7 +751,7 @@ class Drawing:
         if front.seen and abs(front.gone) < 1.45:
             self.on(p, self.head)
             p.save()
-            p.setClipPath(_visor(round(f.turn * 2) / 2 % 360)[0], Qt.ClipOperation.IntersectClip)
+            p.setClipPath(self.glass(round(f.turn * 2) / 2 % 360)[0], Qt.ClipOperation.IntersectClip)
             if f.prop == "laptop":
                 self.on(p, self.head)
                 _glow(p, front.x(55), 53.5, 19.0, bitart.SKY, 90 * (0.72 + 0.28 * f.chest), 9.5)
