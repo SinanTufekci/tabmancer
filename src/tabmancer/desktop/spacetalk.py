@@ -143,9 +143,24 @@ class Who:
 def waits_words(ends: tuple[Who, Who], at: datetime, now: datetime) -> str:
     """What the snail of a question nobody has answered means: 'tests asked lead 3m ago, no answer yet'."""
     asker, owing = (f"{who.name} ({who.team})" if who.team else who.name for who in ends)
+    return f"{asker} asked {owing} {ago(at, now)} ago, no answer yet"
+
+
+def ago(at: datetime, now: datetime) -> str:
     since = max(60.0, now.timestamp() - at.timestamp())
-    return f"{asker} asked {owing} {int(since // 60)}m ago, no answer yet" if since < 3600 else \
-        f"{asker} asked {owing} {int(since // 3600)}h ago, no answer yet"
+    return f"{int(since // 60)}m" if since < 3600 else f"{int(since // 3600)}h"
+
+
+def pile_words(ends: tuple[Who, Who], at: datetime, now: datetime, many: int, till: datetime | None = None) -> str:
+    """What the blocks beside a head mean, 'api has not read 3 messages, the first 4m ago', and its hourglass (till: when
+    its limit lifts), 'docs is at its limit till 16:00, 3 messages wait'. ends: of the first of them."""
+    sender, busy = ends[0].name, ends[1].name
+    if till is not None:
+        when = f"{till:%H:%M}" if till.timestamp() - now.timestamp() < 20 * 3600 else f"{till:%a %H:%M}"
+        return f"{busy} is at its limit till {when}, " + ("1 message waits" if many == 1 else f"{many} messages wait")
+    if many == 1:
+        return f"{busy} has not read {f'what {sender} wrote' if sender else 'a message sent'} {ago(at, now)} ago"
+    return f"{busy} has not read {many} messages, the first {ago(at, now)} ago"
 
 
 def near_path(point: QPointF, spots: list[QPointF]) -> float:
@@ -197,18 +212,19 @@ class TalkNote(QWidget):
         self.when = self.foot = ""
         self.click = True
         self.lines: list[str] = []
-        self.waits: list[str] = []  # over a snail: what it means, in place of who to whom
+        self.waits: list[str] = []  # over a snail or blocks: what it means, in place of who to whom
         self.hide()
 
     def tell(self, one: Said, ends: tuple[Who, Who], count: int, now: datetime, *, click: bool = True,
-             waits: bool = False) -> tuple[float, float]:
-        """What it says; the size it needs. waits: it is a question that has no answer yet."""
+             waits: str = "", place: str = "") -> tuple[float, float]:
+        """What it says; the size it needs. waits: what the snail or the blocks it is about mean. place: which of
+        several it is, 'the last of 4' unless told."""
         m = one.message
         self.ends, self.click = ends, click and bool(m.text.split())
         self.when = said_when(m.at, now)
         self.lines = lines_of(gist(m), ui_px(12), NOTE_WIDE - 2 * NOTE_PAD, 3)[0]
-        self.waits = lines_of(waits_words(ends, m.at, now), ui_px(12, True), NOTE_WIDE - 2 * NOTE_PAD, 2)[0] if waits else []
-        parts = [length(m), "" if m.delivered else "not read yet", f"the last of {count}" if count > 1 and not waits else ""]
+        self.waits = lines_of(waits, ui_px(12, True), NOTE_WIDE - 2 * NOTE_PAD, 2)[0] if waits else []
+        parts = [length(m), "" if m.delivered or place else "not read yet", place or (f"the last of {count}" if count > 1 and not waits else "")]
         self.foot = " · ".join(part for part in parts if part)
         self.update()
         return NOTE_WIDE, 2 * NOTE_PAD + 2.0 + 16.0 * (max(1, len(self.waits)) + len(self.lines)) + 17.0
