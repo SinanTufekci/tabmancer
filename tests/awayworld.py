@@ -224,6 +224,15 @@ def asked_before_you_left(w: World) -> tuple[datetime, Expected]:
     return w.ago(5), Expected()
 
 
+def thrice_in_an_hour(w: World) -> tuple[datetime, Expected]:
+    """One session finished three times within the same hour: one line, and one mark in that hour of the strip."""
+    records = []
+    for minutes in (50, 35, 20):
+        records += [w.asked(w.ago(3, minutes + 5)), w.replied(w.ago(3, minutes))]
+    w.session("quick", records, live="idle")
+    return w.ago(9), Expected(done={"quick"})
+
+
 def closed_alone(w: World) -> tuple[datetime, Expected]:
     """3: a session on its own that finished and was closed meanwhile."""
     w.session("notes", _worked(w, 5, 3))
@@ -272,7 +281,7 @@ def before_you_left(w: World) -> tuple[datetime, Expected]:
     return w.ago(5), Expected()
 
 
-MORNINGS = (night_team_done, member_asked, only_the_question, still_at_work, at_work_nothing_finished, closed_alone, talk_in_turns, work_a_member_asked_for, needs_note, permission, asked_before_you_left, limit_went_on, limit_still_there, only_talk,
+MORNINGS = (night_team_done, member_asked, only_the_question, still_at_work, at_work_nothing_finished, closed_alone, thrice_in_an_hour, talk_in_turns, work_a_member_asked_for, needs_note, permission, asked_before_you_left, limit_went_on, limit_still_there, only_talk,
             shut_midway, two_days, before_you_left)
 
 # 7: how long away, and what comes of it: nothing, Bit's one line, or the summary opened.
