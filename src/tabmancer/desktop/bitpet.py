@@ -2638,8 +2638,8 @@ class Glow(QWidget):
                     col = QColor(218, 232, 248, a)
                 elif kind > 0.5:
                     col = QColor(128, 224, 255, a)
-                else:
-                    col = QColor(self.colour.red(), self.colour.green(), self.colour.blue(), a)
+                else:  # behind a throw or a trick: its spirits' light, whatever the accent
+                    col = QColor(*bitfine.SPIRIT, a)
                 if kind <= 1.5:
                     glow_col = QColor(col.red(), col.green(), col.blue(), max(0, int(a * 0.28)))
                     glow_pen = QPen(glow_col, width * 2.4)
