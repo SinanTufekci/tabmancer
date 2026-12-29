@@ -26,7 +26,7 @@ from .bitacts import (
     struck,
     up,
 )
-from .bitfine import Fine, Mark
+from .bitfine import EYES, Fine, Mark
 from .bitlooks import holding
 
 if TYPE_CHECKING:
@@ -206,6 +206,27 @@ def landed(b: Life, frames: int) -> tuple[dict, list[Effect]]:
     out = 1 - ease(k / 0.9)
     return ({"squash": squash, "head_y": 2.4 * hard * max(0.0, 1.0 - k * 2.0), "left": hang(10 + 34 * out * min(1.0, hard)),
              "right": hang(10 + 34 * out * min(1.0, hard)), "look": (0.0, 1.6 * out)}, dust(k * 0.95, min(1.4, 0.95 * hard)))
+
+
+def knelt(b: Life) -> tuple[dict, list[Effect]]:
+    """Down from high: onto one knee and its staff's foot, squares knocked out of the floor there (stafflight.Thrown, in Glow); its cape comes down after it, it
+    looks up, its eyes light, and it stands. From less high (land_cool), half as deep and half as long."""
+    long = b.land_for / FPS
+    s, cool, d = long - b.land_bounce / FPS, b.land_cool, b.direction
+    k = s / long
+    down = 1 - ease((k - 0.62) / 0.36)  # how far it is on its knee
+    deep = down * mix(0.5, 1.0, cool)
+    looks = ease((k - 0.36) / 0.16)  # its head comes up
+    lit = during(k, 0.44, 0.86, 0.10)
+    eyes_ = eyes("closed") if k < 0.34 and "closed" in EYES else eyes("focused")
+    red = {"beacon_colour": RED} if b.waiting else {}
+    pose = {"hip": (0.0, 7.0 * deep), "squash": 1 - 0.13 * max(0.0, 1 - s / 0.13) * mix(0.7, 1.0, cool) - 0.05 * deep, "lean": 9.0 * d * deep,
+            "tilt": 7.0 * d * deep * (1 - looks), "head_y": 5.0 * deep * (1 - looks) - 1.0 * lit, "turn": 16.0 * d * deep, "body": 12.0 * d * deep,
+            "steps": (-9.0 * deep if d < 0 else -7.0 * deep, 9.0 * deep if d > 0 else 7.0 * deep), "left_foot": 0.0, "right_foot": 0.0,
+            "pitch": (52.0 * deep, 0.0) if d > 0 else (0.0, -52.0 * deep), "left": hang(mix(12, 66, deep)), "staff": 1.0,
+            "right": hang(9), "lids": eyes_ if k < 0.4 else eyes("focused") if k < 0.72 else eyes("happy"), "look": (1.5 * d * looks, mix(3.0, -1.6, looks) * down),
+            "flare": 1 + 0.9 * lit * cool, "beacon": 0.6 + 0.4 * lit, "chest": 0.6 + 0.4 * lit, **red}
+    return pose, dust(min(1.0, s / 0.3) * 0.95, mix(0.9, 1.4, cool))
 
 
 # --- from floor to floor ----------------------------------------------------------------------------------
