@@ -40,6 +40,13 @@ BUBBLE_TAIL = 6  # the bubble's point towards Bit...
 REACH = 13  # ...and so much farther down to its face, beside the antenna
 BUBBLE_GAP = 2  # between the point and Bit's picture
 BUBBLE_EDGE = 6  # the bubble stays this far in from the window's edges
+ALONG, GAPS, BESIDE = 40.0, (2.0, 16.0), 14.0  # pixels Bit may stir and the bubble stands: along it; nearer, farther; and, at
+# its side, up and down
+LEAN = 13  # its tail's end from Bit's middle, beside the antenna
+LEEWAY, FAR, LEAP = 12, 120.0, 150.0  # so little room may be missing on its side; so far off it is looked at anew; so far at
+# once and Bit was put there, not gone there
+SOFT_S, TURNS, AGAIN = 0.2, 0.8, 8.0  # seconds: how softly it goes after Bit; from one side to another at the soonest; so soon
+# after the last words the next ones take their side
 UPDATE_CARD = "bit-update-bubble"
 TOP_BARS = ("canvas-top-left", "canvas-top-hud", "canvas-top-right")  # Space's bars: what Bit says is often about them
 
@@ -198,6 +205,12 @@ def even(runs: Sequence[tuple[str, str]], room: float, wide: dict[str, QFontMetr
 # --- in the window ------------------------------------------------------------------------------------------
 
 
+def trimmed(shape: QRect, way: str) -> QRectF:
+    """A bubble's shape (Speech.place) without the room its tail has."""
+    less = {"right": (BUBBLE_TAIL, 0, 0, 0), "left": (0, 0, -BUBBLE_TAIL, 0), "under": (0, BUBBLE_TAIL, 0, 0), "over": (0, 0, 0, -BUBBLE_TAIL)}
+    return QRectF(shape.adjusted(*less[way]))
+
+
 class Touch(QWidget):
     """The bubble under the pointer, while it speaks of sessions: held as long as the pointer is on it; a click goes to the
     one whose face is under it, else the first."""
@@ -312,6 +325,16 @@ class Speech(QWidget):
         self.folding, self.touch = Folding(window), Touch(window)
         self.touch.who_at = self.who_at
         self._last: tuple | None = None
+        self.way = ""  # the side of Bit these words have: over, under, left or right
+        self.nudge = (0.0, 0.0)  # how far along it stands from where that side has it, off what was in its way
+        self.picked_for = QRect()  # Bit, where it was going then
+        self.top_bound = 0
+        self.stood = QRectF()  # the bubble without its tail, in the window
+        self.speed = (0.0, 0.0)  # pixels a second
+        self.glid = self.turned = self.gone = -math.inf  # when it went on last, took another side, and was put away
+        self.ends, self.tailed, self.lean = QPointF(), True, 0  # its tail's end, in the window; none while it passes Bit
+        self.over_there = False  # on its way to another side: all the way
+        self.drawn: tuple | None = None
         self.hide()
 
     # --- its words
@@ -426,47 +449,239 @@ class Speech(QWidget):
     # --- said, and gone
 
     def say(self, words: str, colour: str, over: QRect, top_bound: int = 0, off: QRect | None = None,
-            spoken: Spoken | None = None, *, face: bool = True) -> None:
+            spoken: Spoken | None = None, *, face: bool = True, to: QRect | None = None) -> None:
         """words, at over (Bit's picture in the window, or where it would stand); spoken: whom they are about. face: Bit is
-        there, and the tail goes to its face."""
+        there, and the tail goes to its face. to: where Bit is going. The side is picked as the words come, for there, and
+        is theirs to the end unless there is no room on it any more; the bubble stands still while Bit only stirs, and
+        goes softly after it as it leaves."""
         here = self.isVisible()
         self.words, self.colour, self.spoken = words, colour, spoken
         said = words, spoken, self.sign()
         new = said != self.said_of
+        now = time.monotonic()
+        far = here and math.dist(over.center().toTuple(), self.over.center().toTuple()) > LEAP  # it is somewhere else at once
         if new:
             self.said_of = said
             self.lay_out(*said)
-        self.over, self.reach = QRect(over), REACH if face else 0
-        shape = self.place(over, top_bound, off)
-        state = words, colour, shape, self.point, self.below, self.side, spoken, over, self.reach
-        if here and state == self._last:
-            return
-        self._last, self.stands = state, QRect(shape)
-        whole = shape.adjusted(-2, -2, 2, 2)  # its rim
-        if not self.side and face:  # its tail goes on down to the face
-            whole = whole.adjusted(0, -6, 0, 0) if self.below else whole.adjusted(0, 0, 0, REACH)
-        if self.geometry() != whole:
-            self.setGeometry(whole)
+        self.over, self.reach, self.top_bound = QRect(over), REACH if face else 0, top_bound
+        aim = QRect(to) if to is not None else QRect(over)
+        if new or not here or far:
+            self.open(aim, off, here and not far, now)
+        else:
+            self.keep_side(aim, off, now)
         if new or not here:
-            now = time.monotonic()
             self.since = -math.inf if not self.lively else now - OPENS if here else now
-            self.timer.start() if self.lively else self.timer.stop()
+        self.glide(now)
+        state = words, colour, spoken, self.reach, here
+        if state != self._last:
+            self._last = state
+            self.update()
         self.folding.hide()
-        self.update()
         self.show()
+        self.run()
         if spoken is not None and (spoken.whos or spoken.link):
-            self.touch.setGeometry(self.body().toRect().translated(whole.topLeft()))
             self.touch.show()
             if new and self.touch.on:  # other words, the pointer still there
                 self.touch.held.emit(True)
         else:
             self.touch.hide()
 
+    # --- where it stands from then on
+
+    def size_of(self) -> tuple[int, int]:
+        return self.text.width() + 2 * BUBBLE_PAD[0], self.text.height() + 2 * BUBBLE_PAD[1]
+
+    def body_at(self, way: str, over: QRect) -> QRectF:
+        """The bubble without its tail on that side of Bit (over, under, left, right), in the window."""
+        (w, h), window = self.size_of(), self.parentWidget()
+        if way in ("left", "right"):
+            x = over.right() + BUBBLE_GAP + 4 + BUBBLE_TAIL if way == "right" else over.left() - BUBBLE_GAP - 4 - BUBBLE_TAIL - w
+            y = over.top()
+        else:
+            x = over.center().x() - w // 2
+            y = over.top() - BUBBLE_GAP - BUBBLE_TAIL - h if way == "over" else over.bottom() + 1 + BUBBLE_GAP + BUBBLE_TAIL
+        x, y = x + self.nudge[0], y + self.nudge[1]
+        floor = self.top_bound if way == "over" else 52 if self.top_bound == 0 else self.top_bound + 4
+        return QRectF(max(BUBBLE_EDGE, min(x, window.width() - w - BUBBLE_EDGE)),
+                      max(floor, min(y, window.height() - h - BUBBLE_EDGE)) if way != "under" else y, w, h)
+
+    def fits(self, way: str, over: QRect, less: int = 0) -> bool:
+        """Whether there is room in the window on that side of Bit; less: so many pixels may be missing."""
+        (w, h), window = self.size_of(), self.parentWidget()
+        if way == "over":
+            return over.top() - BUBBLE_GAP - BUBBLE_TAIL - h >= self.top_bound - less
+        if way == "under":
+            return over.bottom() + 1 + BUBBLE_GAP + BUBBLE_TAIL + h <= window.height() - BUBBLE_EDGE + less
+        if way == "right":
+            return over.right() + BUBBLE_GAP + 4 + BUBBLE_TAIL + w <= window.width() - BUBBLE_EDGE + less
+        return over.left() - BUBBLE_GAP - 4 - BUBBLE_TAIL - w >= BUBBLE_EDGE - less
+
+    def in_the_way(self, body: QRectF, off: QRect | None) -> bool:
+        """The head Bit is up at, or the update's card, which is drawn over it, where the bubble would be."""
+        shape = body.toRect()
+        return ((off is not None and shape.intersects(off.adjusted(-6, -6, 6, 26)))
+                or any(card.isVisible() and card.geometry().intersects(shape) for card in self.parentWidget().findChildren(
+                    QWidget, UPDATE_CARD, Qt.FindChildOption.FindDirectChildrenOnly)))
+
+    def pick(self, aim: QRect, off: QRect | None) -> None:
+        """The side for Bit there, as place() finds it."""
+        shape = self.place(aim, self.top_bound, off)
+        self.way = self.side or ("under" if self.below else "over")
+        body = trimmed(shape, self.way)
+        self.nudge = (0.0, 0.0)
+        plain = self.body_at(self.way, aim)
+        self.nudge = body.x() - plain.x(), body.y() - plain.y()
+        self.picked_for = QRect(aim)
+
+    def open(self, aim: QRect, off: QRect | None, here: bool, now: float) -> None:
+        """New words: on the side the last ones had, if that is not long ago and there is room; here: the bubble stands
+        already, and the edge its tail is at stays where it is."""
+        before, was = self.way, QRectF(self.stood)
+        same = bool(before) and (here or now - self.gone < AGAIN)
+        if same:
+            self.nudge = (0.0, 0.0)
+            body = self.body_at(before, aim)
+            same = self.fits(before, aim) and not self.in_the_way(body, off) and (here or not self.covers_heads(body, off))
+        if same:
+            self.picked_for = QRect(aim)
+        else:
+            self.pick(aim, off)
+        w, h = self.size_of()
+        if here and self.way == before:
+            x, y = was.center().x() - w / 2, was.top()
+            if before == "over":
+                y = was.bottom() - h
+            elif before in ("left", "right"):
+                x = was.left() if before == "right" else was.right() - w
+            self.stood = self.inside(QRectF(x, y, w, h))
+        elif here:
+            self.over_there = True
+            self.stood = QRectF(was.center().x() - w / 2, was.center().y() - h / 2, w, h)
+        else:
+            self.stood, self.speed = self.body_at(self.way, self.over), (0.0, 0.0)
+            self.lean, self.over_there = 0, False
+        self.turned = now
+
+    def covers_heads(self, body: QRectF, off: QRect | None) -> bool:
+        heads, shape = self.heads(), body.toRect()
+        return heads is not None and any(one.intersects(shape) for one in heads() if off is None or not one.intersects(off))
+
+    def keep_side(self, aim: QRect, off: QRect | None, now: float) -> None:
+        """The words' side again: another one only where they have no room on this one, now and where Bit is going, or it
+        went far, and what it went to is in the way there. Never back and forth."""
+        no_room = not self.fits(self.way, aim, LEEWAY) and not self.fits(self.way, self.over, LEEWAY)
+        moved = math.dist(aim.center().toTuple(), self.picked_for.center().toTuple()) > FAR
+        hidden = self.in_the_way(self.stood if not moved else self.body_at(self.way, aim), off if moved else None)
+        if moved and not no_room and not hidden:
+            self.picked_for = QRect(aim)
+        if not (no_room or hidden) or (self.lively and now - self.turned < TURNS):
+            return
+        before = self.way, self.nudge
+        self.pick(aim, off)
+        if (self.way, self.nudge) != before:
+            self.turned, self.over_there = now, True
+
+    def inside(self, body: QRectF) -> QRectF:
+        window = self.parentWidget()
+        x = max(BUBBLE_EDGE, min(body.x(), window.width() - body.width() - BUBBLE_EDGE))
+        y = max(min(self.top_bound, BUBBLE_EDGE), min(body.y(), window.height() - body.height() - BUBBLE_EDGE))
+        return QRectF(x, y, body.width(), body.height())
+
+    def wanted(self) -> QPointF:
+        """Where it is to be: where it is, as long as its tail reaches Bit from there; else as near as it does."""
+        at, (w, _) = self.body_at(self.way, self.over), self.size_of()
+        if self.over_there:
+            return at.topLeft()
+        along, (near, away) = max(0.0, min(ALONG, w / 2 - 30)), GAPS
+        if self.way in ("over", "under"):
+            slack = -along, along, *((-away, near) if self.way == "over" else (-near, away))
+        else:
+            slack = *((-near, away) if self.way == "right" else (-away, near)), -BESIDE, BESIDE
+        return QPointF(max(at.x() + slack[0], min(self.stood.x(), at.x() + slack[1])),
+                       max(at.y() + slack[2], min(self.stood.y(), at.y() + slack[3])))
+
+    def glide(self, now: float) -> bool:
+        """A moment on towards where it is to be, softly (at once where nothing may move). Whether it is still on its way."""
+        goal, gone = self.wanted(), max(0.0, min(0.05, now - self.glid))
+        self.glid = now
+        spot, speed = [self.stood.x(), self.stood.y()], [0.0, 0.0]
+        for k, to in enumerate((goal.x(), goal.y())):
+            if not self.lively:
+                spot[k] = to
+                continue
+            off, pace = spot[k] - to, 2.0 / SOFT_S  # a spring that never swings over
+            push, less = (self.speed[k] + pace * off) * gone, math.exp(-pace * gone)
+            spot[k], speed[k] = to + (off + push) * less, (self.speed[k] - pace * push) * less
+            if abs(spot[k] - to) < 0.3 and abs(speed[k]) < 6.0:
+                spot[k], speed[k] = to, 0.0
+        if not self.over_there:  # Bit comes nearer: it goes before it, never over its face
+            at, near = self.body_at(self.way, self.over), GAPS[0]
+            k = 0 if self.way in ("left", "right") else 1
+            edge = (at.x(), at.y())[k] + (near if self.way in ("over", "left") else -near)
+            if spot[k] > edge if self.way in ("over", "left") else spot[k] < edge:
+                spot[k] = edge
+        self.stood, self.speed = QRectF(spot[0], spot[1], *self.size_of()), (speed[0], speed[1])
+        if math.dist(spot, goal.toTuple()) < 3:
+            self.over_there = False
+        self.lay()
+        return speed != [0.0, 0.0] or math.dist(spot, goal.toTuple()) > 0.3
+
+    def lay(self) -> None:
+        """The widget over the bubble as it stands now, and its tail."""
+        body = self.stood.toRect()
+        self.tail_from(body)
+        margins = {"right": (-BUBBLE_TAIL, 0, 0, 0), "left": (0, 0, BUBBLE_TAIL, 0)}.get(
+            self.side, (0, -BUBBLE_TAIL, 0, 0) if self.below else (0, 0, 0, BUBBLE_TAIL))
+        self.stands = body.adjusted(*margins)
+        end = self.ends.toPoint()
+        whole = self.stands.united(QRect(end.x() - 2 * SQUARE, end.y() - SQUARE, 4 * SQUARE, 2 * SQUARE + 1)).adjusted(-2, -2, 2, 2)
+        drawn = whole, body, self.ends, self.side, self.below, self.tailed
+        if drawn == self.drawn:
+            return
+        self.drawn = drawn
+        if self.geometry() != whole:
+            self.setGeometry(whole)
+        self.touch.setGeometry(body)
+        self.update()
+
+    def tail_from(self, body: QRect) -> None:
+        """Which edge its tail leaves, as it stands now (it may be passing Bit), and where that ends."""
+        bit, face = self.over, self.over.center()
+        way = self.way
+        if way in ("left", "right") and not (body.left() > face.x() if way == "right" else body.right() < face.x()):
+            way = "over" if body.center().y() < face.y() else "under"
+        elif way in ("over", "under") and not (body.bottom() < bit.top() + REACH if way == "over" else body.top() > bit.bottom() - REACH):
+            way = "right" if body.left() > face.x() else "left" if body.right() < face.x() else way
+        self.side, self.below = (way, False) if way in ("left", "right") else ("", way == "under")
+        if self.side:
+            edge = look.RADIUS + BUBBLE_TAIL
+            self.point = int(max(edge, min(face.y() - body.top(), body.height() - edge)))
+            x = max(bit.right() + 1 + BUBBLE_GAP, 0) if way == "right" else bit.left() - 1 - BUBBLE_GAP
+            x = min(x, body.left() - BUBBLE_TAIL - 1) if way == "right" and x > body.left() - BUBBLE_TAIL - 1 else x
+            x = max(x, body.right() + BUBBLE_TAIL + 1) if way == "left" and x < body.right() + BUBBLE_TAIL + 1 else x
+            self.ends, self.tailed = QPointF(x, body.top() + self.point), True
+            return
+        edge = look.RADIUS + BUBBLE_TAIL
+        self.point = int(max(edge, min(face.x() - body.left(), body.width() - edge)))
+        if not self.reach:
+            self.ends = QPointF(face.x(), body.top() - BUBBLE_TAIL if self.below else body.bottom() + 1 + BUBBLE_TAIL)
+        elif self.below:
+            self.ends = QPointF(face.x() + 6, bit.bottom() - 2)
+        else:
+            def held(lean: int) -> bool:
+                return body.left() + 5 * SQUARE <= face.x() + lean <= body.right() - 5 * SQUARE
+
+            if not self.lean or not held(self.lean) and held(-self.lean):
+                self.lean = LEAN if body.center().x() >= face.x() - 1 else -LEAN
+            self.ends = QPointF(face.x() + self.lean, bit.top() + REACH - 1)
+        self.tailed = self.ends.y() < body.top() if self.below else self.ends.y() > body.bottom()
+
     def hush(self) -> None:
         """What was said is over: it folds back into Bit, or is gone at once where nothing may move."""
         if self.isVisible() and self.lively and self.since > -math.inf:
             self.since = -math.inf  # all of its words, on the picture
             self.folding.fold(self.shot(), self.geometry(), self.tip())
+        self.gone = time.monotonic()
         self.hide()
 
     def shot(self) -> QPixmap:
@@ -483,39 +698,32 @@ class Speech(QWidget):
         self.touch.hide()
         super().hideEvent(event)
 
+    def coming(self) -> bool:
+        """Whether its words are still being spoken."""
+        return time.monotonic() - self.since <= OPENS + ALL_IN + A_WORD + WORD_IN
+
+    def run(self) -> None:
+        """Its timer goes while it has something to do."""
+        busy = self.lively and (self.coming() or self.speed != (0.0, 0.0)
+                                or math.dist(self.stood.topLeft().toTuple(), self.wanted().toTuple()) > 0.3)
+        if busy != self.timer.isActive():
+            self.timer.start() if busy else self.timer.stop()
+
     def step(self) -> None:
-        if time.monotonic() - self.since > OPENS + ALL_IN + A_WORD + WORD_IN:
-            self.timer.stop()
-        self.update()
+        if self.coming():
+            self.update()
+        self.glide(time.monotonic())
+        self.run()
 
     # --- drawn
 
     def body(self) -> QRectF:
         """Itself, without its tail, in its own pixels."""
-        body = QRectF(self.stands.translated(-self.geometry().topLeft()))
-        if self.side == "right":
-            body.setLeft(body.left() + BUBBLE_TAIL)
-        elif self.side == "left":
-            body.setRight(body.right() - BUBBLE_TAIL)
-        elif self.below:
-            body.setTop(body.top() + BUBBLE_TAIL)
-        else:
-            body.setBottom(body.bottom() - BUBBLE_TAIL)
-        return body
+        return QRectF(self.stood.toRect().translated(-self.geometry().topLeft()))
 
     def tip(self) -> QPointF:
         """Where its tail ends: at Bit's face, beside its antenna."""
-        at, body = self.over.translated(-self.geometry().topLeft()), self.body()
-        if self.side == "right":
-            return QPointF(body.left() - BUBBLE_TAIL - 1, self.point + body.top())
-        if self.side == "left":
-            return QPointF(body.right() + BUBBLE_TAIL + 1, self.point + body.top())
-        if not self.reach:
-            return QPointF(at.center().x(), body.top() - BUBBLE_TAIL if self.below else body.bottom() + BUBBLE_TAIL)
-        if self.below:
-            return QPointF(at.center().x() + 6, body.top() - BUBBLE_TAIL - 5)
-        lean = 13 if body.center().x() >= at.center().x() - 1 else -13
-        return QPointF(at.center().x() + lean, at.top() + REACH - 1)
+        return self.ends - QPointF(self.geometry().topLeft())
 
     def faces_at(self) -> list[tuple[QPointF, Who]]:
         if self.spoken is None:
@@ -554,7 +762,7 @@ class Speech(QWidget):
             p.translate(tip)
             p.scale(0.25 + 0.75 * size, 0.25 + 0.75 * size)
             p.translate(-tip)
-        fill(p, pixels(body.toRect(), tip, self.side))
+        fill(p, pixels(body.toRect(), tip if self.tailed else None, self.side))
         for at, who in self.faces_at():
             head(p, at, HEAD, who)
         left, top = body.left() + BUBBLE_PAD[0], body.top() + BUBBLE_PAD[1] + (self.text.height() - self.high) / 2

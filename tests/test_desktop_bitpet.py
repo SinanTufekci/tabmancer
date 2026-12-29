@@ -2288,6 +2288,8 @@ def test_what_it_says_up_there_is_off_the_head(qapp, stage):
     settle(qapp, pet)
     speech, off = pet.stage.speech, QRect(300, 200, 40, 40)
     for over in (QRect(350, 190, 66, 48), QRect(224, 190, 66, 48), QRect(287, 145, 66, 48), QRect(287, 270, 66, 48)):
+        speech.hush()
+        speech.gone = float("-inf")  # long ago: the side is picked anew
         speech.say("3 need you, api (shop) the longest", "#ffffff", over, 41, off)
         assert not speech.stands.intersects(off) and not speech.stands.intersects(over)
 
