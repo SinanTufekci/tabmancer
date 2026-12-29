@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from tabmancer import sessions, shutdowns, teambus, teams
+from tabmancer import inbox, sessions, shutdowns, teambus, teams
 
 HOUR, MINUTE = timedelta(hours=1), timedelta(minutes=1)
 
@@ -49,6 +49,7 @@ class World:
         self.now = now or last_morning()
         self.live: list[dict] = []
         self.shut: list[datetime] = []
+        self.notes: list[inbox.Note] = []  # the inbox, as the summary is handed it
         monkeypatch.setenv("TABMANCER_BUS_DIR", str(tmp_path / "bus"))
         monkeypatch.setattr(sessions, "_agents_json", lambda include_finished=False, *more: list(self.live))
         monkeypatch.setattr(shutdowns, "recent_shutdowns", lambda limit=30: list(self.shut))
@@ -70,6 +71,19 @@ class World:
         given = given or {"command": "make all"}
         return {"type": "assistant", "timestamp": utc(at), "message": {"stop_reason": "tool_use", "content": [
             {"type": "tool_use", "id": f"t{uuid.uuid4().hex[:8]}", "name": tool, "input": given}]}}
+
+    def result(self, at: datetime, call: dict, words: str = "ok") -> dict:
+        return {"type": "user", "timestamp": utc(at), "message": {"content": [
+            {"type": "tool_result", "tool_use_id": call["message"]["content"][0]["id"], "content": words}]}}
+
+    def peer(self, at: datetime, sender: str, words: str) -> list[dict]:
+        """A turn a member's message starts: the message, and nothing of yours."""
+        return [{"type": "user", "isMeta": True, "timestamp": utc(at), "message": {"content": words},
+                 "origin": {"kind": "peer", "from": "uds:x", "name": sender, "body": words}}]
+
+    def note(self, at: datetime, session_id: str, words: str, team: str = "", who: str = "") -> None:
+        self.notes.append(inbox.Note(uuid.uuid4().hex[:8], at.timestamp(), session_id, who or session_id, team,
+                                     "claude", str(self.tmp_path / (team or session_id)), words))
 
     def question(self, at: datetime, words: str) -> dict:
         return self.calls(at, "AskUserQuestion", questions=[{"question": words}])
@@ -129,7 +143,8 @@ def _shop(w: World, **states) -> None:
 
 
 def _worked(w: World, hours_ago: float, till: float) -> list[dict]:
-    return [w.asked(w.ago(hours_ago)), w.calls(w.ago(hours_ago - 0.5)), w.replied(w.ago(till))]
+    call = w.calls(w.ago(hours_ago - 0.5))
+    return [w.asked(w.ago(hours_ago)), call, w.result(w.ago(till, 1), call), w.replied(w.ago(till))]
 
 
 def night_team_done(w: World) -> tuple[datetime, Expected]:
@@ -169,6 +184,44 @@ def at_work_nothing_finished(w: World) -> tuple[datetime, Expected]:
     at_work = [w.asked(w.ago(8)), w.calls(w.ago(0, 1))]
     _shop(w, lead=(list(at_work), "busy"), api=(at_work, "busy"))
     return w.ago(9), Expected()
+
+
+def talk_in_turns(w: World) -> tuple[datetime, Expected]:
+    """5b: members answered each other in turns a message started, and did nothing but send: nothing to say."""
+    before = [w.asked(w.ago(12)), w.replied(w.ago(11))]
+    send = w.calls(w.ago(7), "SendMessage", to="shop-lead", message="still here", summary="still here")
+    chat = [*before, *w.peer(w.ago(7, 1), "shop-lead", "there?"), send, w.result(w.ago(7), send), w.replied(w.ago(7))]
+    _shop(w, lead=(before, "idle"), api=(chat, "idle"))
+    return w.ago(10), Expected()
+
+
+def work_a_member_asked_for(w: World) -> tuple[datetime, Expected]:
+    """A turn a message started, with real work in it: the team finished something."""
+    before = [w.asked(w.ago(12)), w.replied(w.ago(11))]
+    call = w.calls(w.ago(6))
+    _shop(w, lead=(before, "idle"),
+          api=([*before, *w.peer(w.ago(7), "shop-lead", "build it"), call, w.result(w.ago(5), call), w.replied(w.ago(5))], "idle"))
+    return w.ago(10), Expected(done={"shop"})
+
+
+def needs_note(w: World) -> tuple[datetime, Expected]:
+    """It finished its turn and left you a note that it needs something: it waits."""
+    w.session("release", _worked(w, 5, 3), live="idle")
+    w.note(w.ago(3), "release", "The signing key is missing")
+    return w.ago(6), Expected(waiting={"release"}, done={"release"})
+
+
+def permission(w: World) -> tuple[datetime, Expected]:
+    """Stopped at a permission prompt since the night."""
+    w.session("publish", [w.asked(w.ago(8)), w.calls(w.ago(7), command="npm publish")], live="waiting",
+              waitingFor="permission prompt")
+    return w.ago(9), Expected(waiting={"publish"})
+
+
+def asked_before_you_left(w: World) -> tuple[datetime, Expected]:
+    """A question you had seen before you left is no news."""
+    w.session("old", [w.asked(w.ago(9)), w.question(w.ago(8), "Which one?")], live="waiting", waitingFor="input needed")
+    return w.ago(5), Expected()
 
 
 def closed_alone(w: World) -> tuple[datetime, Expected]:
@@ -219,7 +272,7 @@ def before_you_left(w: World) -> tuple[datetime, Expected]:
     return w.ago(5), Expected()
 
 
-MORNINGS = (night_team_done, member_asked, only_the_question, still_at_work, at_work_nothing_finished, closed_alone, limit_went_on, limit_still_there, only_talk,
+MORNINGS = (night_team_done, member_asked, only_the_question, still_at_work, at_work_nothing_finished, closed_alone, talk_in_turns, work_a_member_asked_for, needs_note, permission, asked_before_you_left, limit_went_on, limit_still_there, only_talk,
             shut_midway, two_days, before_you_left)
 
 # 7: how long away, and what comes of it: nothing, Bit's one line, or the summary opened.
