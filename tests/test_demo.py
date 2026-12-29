@@ -127,6 +127,12 @@ def test_improve_and_route_have_a_ready_answer_and_say_so(tmp_path, monkeypatch)
     assert unirouter.suggest_plan(goal, [shop], working=[], taken=set(), refresh_agy=True).kind != "new_team"  # still one matter
     team = unirouter.suggest_plan("Add a checkout with card payment", [shop], working=[], taken=set(), refresh_agy=True)
     assert team.team_name == "checkout-flow" and told == [demo.NO_MODEL] * 4
+    assert team.other.kind == unirouter.SINGLE and team.other.why
+    better = improve.better("Add a dark theme", [shop])  # the New window's
+    assert better.text.startswith("Add a dark theme\n") and len(better.asks) == 1
+    assert improve.better(better.text, [shop], team=True) == improve.Better(better.text)  # nothing more to add
+    one = unirouter.suggest_plan(better.text, [shop], working=[], taken=set(), refresh_agy=True)
+    assert one.kind == unirouter.SINGLE and one.other.kind == unirouter.NEW_TEAM and one.other.count == 2 and one.other.why
 
 
 def test_the_demos_projects_can_be_picked_and_none_of_yours(tmp_path, monkeypatch):

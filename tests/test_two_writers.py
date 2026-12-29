@@ -1,4 +1,4 @@
-"""Two processes that change one file at the same moment lose nothing: agy's quota notes, the reports, agy's own settings."""
+"""Two processes that change one file at the same moment lose nothing: agy's quota notes, the reports, agy's own settings, the limits' history."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tabmancer import agy, agyplugin, agystatus, config, report
+from tabmancer import agy, agyplugin, agystatus, config, report, usage
 
 NEON, HYDROGEN = agy.DEFAULT_CHAIN
 TABLE = "Gemini Models\tWeekly Limit Remaining\t54%\t2099-01-01T00:00:00Z\n"
@@ -20,7 +20,7 @@ WRITER = """
 import sys, time
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from tabmancer import agy, agyplugin, agystatus, config, report, summarize, tokens
+from tabmancer import agy, agyplugin, agystatus, config, report, summarize, tokens, usage
 from tabmancer.sessions import Session
 who, start, what, home = sys.argv[1], float(sys.argv[2]), sys.argv[3], Path(sys.argv[4])
 config.BUSY_TRIES = config.UI_TRIES = 800  # a slow machine: what is tried here is that nothing is lost, not how long one waits
@@ -32,7 +32,7 @@ summarize.ask = lambda *args, **named: "# Done"
 def note(n):
     assert agy.note_out_of_quota(f"gemini-{who}-{n}") is not False
 
-def usage(n):
+def ask(n):
     agy._refresh(1, None)
 
 def write(n):
@@ -49,6 +49,11 @@ def line(n):
     agystatus.wrapper = lambda: f"python -m {agystatus.MARK} {n}"
     done, said = agystatus.install()
     assert done, said
+
+def add(n):
+    usage.TRIM_BYTES = 0
+    now = datetime.now() - timedelta(days=200) if n % 2 else datetime.now()  # an old one: the next cuts the history back
+    usage.record([usage.Limit(f"{who}{n}", 1, None, "")], now=now)
 
 while time.time() < start:
     pass
@@ -73,7 +78,7 @@ def test_two_that_note_models_out_of_quota_keep_both(tmp_path):
 
 
 def test_a_note_and_a_reading_of_the_quota_keep_both(tmp_path):
-    at_once(tmp_path, "note", "usage")
+    at_once(tmp_path, "note", "ask")
     saved = agy.load_quota()
     assert set(saved["out"]) == {f"gemini-a-{n}" for n in range(ROUNDS)} and saved["rows"] and saved["read_at"]
 
@@ -91,6 +96,52 @@ def test_the_plugin_and_the_status_line_both_reach_agys_settings(tmp_path, monke
     saved = agyplugin._read_settings()
     assert saved["theme"] == "his" and saved["statusLine"]["command"].endswith(f" {ROUNDS - 1}")
     assert saved["permissions"]["allow"] == [agyplugin.allow_entry(f"tool{n}") for n in range(ROUNDS)]
+
+
+def test_a_reading_added_while_the_history_is_cut_back_stays(tmp_path):
+    """Each other reading is an old one, and a file whose first line is that old is cut back."""
+    usage.record([usage.Limit("first", 1, None, "")], now=datetime.now() - timedelta(days=200))
+    at_once(tmp_path, "add", "add")
+    kept = {reading.label for reading in usage.history(1)}
+    assert kept == {f"{who}{n}" for who in "ab" for n in range(0, ROUNDS, 2)}
+
+
+def test_the_history_is_cut_back_only_once_it_is_well_past_its_days(monkeypatch):
+    monkeypatch.setattr(usage, "TRIM_BYTES", 0)
+    now, replaced = datetime(2026, 12, 29, 12), []
+    real = os.replace
+    monkeypatch.setattr(usage.os, "replace", lambda *names: replaced.append(names) or real(*names))
+    for days in (96, 95, 10, 0):  # three months of readings are past TRIM_BYTES: not written whole at each new one
+        usage.record([usage.Limit(f"d{days}", 1, None, "")], now=now - timedelta(days=days))
+    assert not replaced and len(usage.history(400, now)) == 4
+    usage.record([usage.Limit("next", 1, None, "")], now=now + timedelta(days=2))
+    assert len(replaced) == 1 and [r.label for r in usage.history(400, now)] == ["d10", "d0", "next"]
+
+
+def test_a_history_that_cannot_be_read_is_not_cut_to_nothing(monkeypatch):
+    now = datetime(2026, 12, 29, 12)
+    usage.record([usage.Limit("old", 1, None, "")], now=now - timedelta(days=200))
+    usage.record([usage.Limit("new", 1, None, "")], now=now - timedelta(days=1))
+    monkeypatch.setattr(usage, "TRIM_BYTES", 0)
+    real = Path.open
+
+    def held(path, mode="r", *args, **named):
+        if path.name == usage.HISTORY_FILE and mode == "r":
+            raise PermissionError("held")
+        return real(path, mode, *args, **named)
+
+    with monkeypatch.context() as while_held:
+        while_held.setattr(Path, "open", held)
+        usage.record([usage.Limit("now", 1, None, "")], now=now)
+    assert [r.label for r in usage.history(400, now)] == ["old", "new", "now"]
+
+
+def test_a_reading_is_let_go_while_another_one_holds_the_history(monkeypatch):
+    waits = []
+    monkeypatch.setattr(config.time, "sleep", waits.append)
+    with config.locked(usage.HISTORY_FILE):
+        usage.record([usage.Limit("session", 1, None, "")])
+    assert sum(waits) < 0.1 and not (config.config_dir() / usage.HISTORY_FILE).exists()  # the main thread: a window's
 
 
 def test_a_model_noted_out_while_agy_is_asked_stays_noted(monkeypatch):
