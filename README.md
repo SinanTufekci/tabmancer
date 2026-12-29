@@ -241,10 +241,20 @@ In detail:
   Its limit history, each line with the account it was read on, so `A` can say how another account stood. The ids of the sessions
   it opened again, to count them on your week's card (`W`). A summary of each day's work (`history.json`: tokens, time at work,
   sessions, tools, project folders, teams and their members), so the stats reach back past the day Claude Code deletes a
-  transcript. What the members of your teams said to each other and you to them (`said.json`), read off the transcripts so that the
-  window opens without reading them all again; it goes when its transcript does. The inbox's notes (`inbox`), gone 14 days after you put them away; they are read from the sessions' replies on
+  transcript. The inbox's notes (`inbox`), gone 14 days after you put them away; they are read from the sessions' replies on
   your machine, by rules, not by a model. When its window was in front and touched (not what you pressed), and which session
   waited since when (`hours.json`), and when it last told you what happened while you were away (`away.json`): times only, no words. The stats export calls the accounts "account 1", "account 2".
+- **What it keeps of your transcripts, in the same folder,** so as not to read them whole each time: the list's rows (`index.json`:
+  folder, title, first and last prompt, what it asks you, files edited), what you and the sessions said, without what the tools put
+  out, for the filter to look in (`search.json`), what the members of your teams said to each other and you to them (`said.json`),
+  each reply's tokens with the names of its tools and edited files (`tokens.json`), and how much was said, in numbers (`talk.json`).
+  Each drops what it has of a transcript that is gone the next time it is written.
+- **What you made with it is kept there too.** Summaries (`summaries.json`) and reports (`reports.json`, with the last 60 a newer
+  one replaced), your teams with their goals and jobs (`teams.json`, `roles`: until you delete the team), your workspaces' folders.
+  What a session asks you as it asks (`asked`, `asking`, `codex-asks`) is cleared once it is two days old and
+  another one is written. What went wrong is in `errors.log`, which
+  may name your folders. A team with members of other CLIs writes its messages to a folder of its own, `tabmancer-bus` in your
+  user's temp or cache folder, until you delete the team.
 - **When a model is called.** An AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on the team), a
   report (`r` in the stats), the router (`Ctrl+R` in `n` or `T`, which sends the prompt or goal, the project's file names and its
   README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends Sonnet (or
