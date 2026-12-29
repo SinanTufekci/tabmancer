@@ -412,7 +412,9 @@ def prepare(home: Path) -> list[dict]:
     pcb = next((home / "claude").glob("projects/*/pcb-router.jsonl"))
     summarize._store("pcb-router", {"summary": SUMMARY, "size": pcb.stat().st_size, "model": "haiku"})
     left = time.time() - 18 * 60  # you wrote to them, then you were away till now: Live tells what you missed
-    write_json("hours.json", {"format": 1, "looked": [[left - 3600, left]], "front": [[left - 3600, left]], "waits": {}})
+    evening = left - 11 * 3600  # and a night before that: what the summary of it tells, by its key. Not by itself: shown
+    write_json("hours.json", {"format": 1, "looked": [[left - 3600, left]], "front": [[evening - 3600, evening], [left - 3600, left]], "waits": {}})
+    write_json("away.json", {"shown": time.time()})
     live = LIVE + team_live
     for entry in live:  # as the pid files say it: it has stood so since its last word
         said = next((home / "claude").glob(f"projects/*/{entry['sessionId']}.jsonl"), None)

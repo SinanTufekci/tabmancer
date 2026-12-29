@@ -18,6 +18,7 @@ from typing import BinaryIO
 
 from . import agy, codex
 from .lasthour import ASKS, FAILED, LIMIT, NEEDS, OK, TURNED_DOWN, WORKING, Act
+from .launch import CONTINUE_BECAUSE, DEFAULT_CONTINUE_PROMPT, continue_prompt
 from .sessions import (
     CLAUDE_TAG,
     LOCAL_PREFIXES,
@@ -34,6 +35,7 @@ from .sessions import (
     whole_lines,
     work_of,
 )
+from .sessions import commits as makes_commit
 from .talk import STARTED
 
 SILENT = 15 * 60.0  # nothing written this long and no call that runs: it was not at work, its process had gone
@@ -45,9 +47,12 @@ HUGE = 200_000  # bytes: of a longer record that gives back what a tool said (a 
 GIVEN_BACK = re.compile(rb'"tool_use_id":"([^"]+)"')
 STAMP = re.compile(rb'"(?:timestamp|created_at)":\s*"([^"]+)"')
 BUS_WORDS = re.compile(r"Messages from your team\b|You are taking over from an earlier |You are the new lead of the team ")
+# The words of a call that only reads or sends messages, or its command (tabmancer team, the script agy runs for it)
+MESSAGES = re.compile(r"^(?:Msg →|Messaging|team \w+$)|\bteam (?:send|listen|who)\b|teambus_cli")
 SAID_NO = "The user doesn't want to "  # what a call turned down gives back, in Claude Code
 NEVER_ASKED = ("Agent", "Task", "ToolSearch", "SendMessage", "TaskOutput", "TaskStop", "Monitor", "ListAgents")
 EXIT_CODE = re.compile(r"^Command exited with code (-?\d+)\.", re.MULTILINE)  # agy's, near the top of what it gives back
+CONTINUED = (DEFAULT_CONTINUE_PROMPT, *CONTINUE_BECAUSE.values())  # what continues a session, by itself at the limit's end
 COMPLETED = re.compile(r"^Completed At: (\S+)", re.MULTILINE)
 TASK_FAILED = re.compile(r"<status>(?:failed|killed|stopped)</status>")
 FIRST_COMMAND = re.compile(r'"cmd"\s*:\s*("(?:[^"\\]|\\.)*")')  # the first command in the script Codex runs its calls by
@@ -73,6 +78,7 @@ class Call:
     end: float | None = None
     ended: str = ""
     waits: bool = False  # may have needed your OK
+    commits: bool = False  # it runs git commit
     left: float | None = None  # when it was left to run in the background: the next one began then
 
 
@@ -83,7 +89,7 @@ def seconds(moment) -> float | None:
 def ours(text: str) -> bool:
     """Words tabmancer gave a session, not you."""
     text = text.lstrip()
-    return bool(STARTED.match(text) or BUS_WORDS.match(text))
+    return bool(STARTED.match(text) or BUS_WORDS.match(text) or text.startswith(CONTINUED) or text.strip() == continue_prompt())
 
 
 class Trace:
@@ -98,6 +104,7 @@ class Trace:
         self.you: list[float] = []  # you wrote, or answered
         self.here: list[float] = []  # ...or did something else in it: stopped it, turned a call down, typed a command
         self.unsure: list[tuple[float, float]] = []  # when it may have waited for your OK
+        self.faults: list[float] = []  # when an error of the API, not the usage limit, ended a turn
         self.last = 0.0  # when the last record was written
         self.prior = 0.0  # ...and the one before it
         self.cwd = ""
@@ -141,6 +148,11 @@ class Trace:
         if then and (turn is None or turn.end is not None):
             self.turns.append(Turn(at, None, then))
 
+    def fault(self, at: float) -> None:
+        self.rest(at)
+        if self.turns:
+            self.faults.append(self.turns[-1].end)
+
     def prompt(self, at: float) -> None:
         """Something new to do: the calls with no result never get one."""
         self.leave(at)
@@ -156,10 +168,10 @@ class Trace:
             if turn is not None and turn.end is None and at - self.prior > SILENT:
                 turn.end = max(self.prior, turn.start)
 
-    def call(self, key: str, at: float, words: str, ran: str = "", waits: bool = False) -> None:
+    def call(self, key: str, at: float, words: str, ran: str = "", waits: bool = False, command: str = "") -> None:
         self.work(at, self.reply)
         if key not in self.calls:
-            self.calls[key] = self.open[key] = Call(at, words, _shorten(ran, RAN_MOST), waits=waits)
+            self.calls[key] = self.open[key] = Call(at, words, _shorten(ran, RAN_MOST), waits=waits, commits=makes_commit(command))
             if (begun := self.starts.pop(key, None)) is not None:
                 self.begun(key, begun)
 
@@ -250,6 +262,14 @@ class Trace:
         self.you = [at for at in self.you if at > before]
         self.here = [at for at in self.here if at > before]
         self.unsure = [(a, b) for a, b in self.unsure if b > before]
+
+    def works(self) -> list[float]:
+        """When it called for something, messages to other sessions aside."""
+        return [c.at for c in self.calls.values() if c.words and not MESSAGES.search(c.words) and not MESSAGES.search(c.ran)]
+
+    def committed(self) -> list[tuple[float, float]]:
+        """From when to when it ran a git commit that did not fail."""
+        return [(c.begun or c.at, c.end) for c in self.calls.values() if c.commits and c.end is not None and c.ended in (OK, "")]
 
     def running(self) -> set[str]:
         """The calls that may still run."""
@@ -347,7 +367,10 @@ def _claude_reply(trace: Trace, record: dict, at: float) -> None:
     trace.reply = reply
     status = _conversation_status(record)
     if record.get("isApiErrorMessage"):
-        trace.rest(at, LIMIT if record.get("error") == "rate_limit" else "")
+        if record.get("error") == "rate_limit":
+            trace.rest(at, LIMIT)
+        else:
+            trace.fault(at)
         return
     content, asked = message.get("content"), False
     for block in content if isinstance(content, list) else []:
@@ -362,7 +385,7 @@ def _claude_reply(trace: Trace, record: dict, at: float) -> None:
         command = str(given.get("command") or "")
         path = str(given.get("file_path") or given.get("notebook_path") or "")
         trace.call(key, at, _tool_action(name, given), work_of(command) if command else short_path(path, trace.cwd),
-                   waits=name not in NEVER_ASKED)
+                   waits=name not in NEVER_ASKED, command=command)
     if asked:
         return
     trace.work(at, trace.reply)  # one that only answered was at work for it
@@ -450,7 +473,8 @@ def _codex(trace: Trace, line: bytes) -> None:
                 return
             script = FIRST_COMMAND.search(given) if name == "exec" and isinstance(given, str) else None
             command = json.loads(script[1]) if script else ""
-            trace.call(key, at, codex.command_words(command) if command else codex._tool_action(name, given), work_of(command))
+            trace.call(key, at, codex.command_words(command) if command else codex._tool_action(name, given), work_of(command),
+                       command=command)
         elif kind in ("function_call_output", "custom_tool_call_output"):
             trace.tick(at)
             asked = trace.calls.get(key)
@@ -472,7 +496,10 @@ def _codex(trace: Trace, line: bytes) -> None:
             trace.here.append(at)
         trace.rest(at)
     elif kind in ("error", "stream_error"):
-        trace.rest(at, LIMIT if codex.LIMIT_WORDS.search(str(payload.get("message") or payload.get("error") or "")) else "")
+        if codex.LIMIT_WORDS.search(str(payload.get("message") or payload.get("error") or "")):
+            trace.rest(at, LIMIT)
+        else:
+            trace.fault(at)
     elif kind in codex.APPROVAL_EVENTS or kind == "request_user_input":
         trace.work(at)
         trace.rest(at, ASKS if kind == "request_user_input" else NEEDS)
@@ -481,7 +508,8 @@ def _codex(trace: Trace, line: bytes) -> None:
     elif kind in codex.CALL_EVENTS:
         trace.work(at)
         if kind.endswith("_begin"):
-            trace.call(key, at, codex._event_action(kind, payload), work_of(codex._cmd_text(payload.get("command"))))
+            command = codex._cmd_text(payload.get("command"))
+            trace.call(key, at, codex._event_action(kind, payload), work_of(command), command=command)
         else:
             code = payload.get("exit_code")
             good = payload.get("success", code == 0 if isinstance(code, int) else None)
@@ -501,7 +529,8 @@ def _codex_item(trace: Trace, item: object, at: float) -> None:
     code, command = item.get("exit_code"), codex._cmd_text(item.get("command"))
     start = at - (took if isinstance(took, int | float) and 0 <= took < 86400 else 0)
     trace.calls[str(item.get("id") or at)] = Call(start, codex.command_words(command), _shorten(work_of(command), RAN_MOST), start, at,
-                                                  "" if not isinstance(code, int) else FAILED if code else OK)
+                                                  "" if not isinstance(code, int) else FAILED if code else OK,
+                                                  commits=makes_commit(command))
     for call in trace.open.values():
         if call.ran:
             call.words = ""  # told by its commands from now on
@@ -541,7 +570,8 @@ def _agy(trace: Trace, line: bytes) -> None:
                 continue
             command = agy._arg_str(given, "CommandLine", "command") if name == "run_command" else ""
             path = agy._arg_str(given, "TargetFile", "AbsolutePath", "Path", "path", "file_path")
-            trace.call(key, at, agy._call_action(name, given), work_of(command) if command else path.replace("\\", "/"), waits=True)
+            trace.call(key, at, agy._call_action(name, given), work_of(command) if command else path.replace("\\", "/"), waits=True,
+                       command=command)
         if not calls and status in ("", "DONE", "CANCELED"):
             trace.rest(at)
     elif kind in agy.RESULT_RECORDS:
@@ -551,7 +581,10 @@ def _agy(trace: Trace, line: bytes) -> None:
             if (call := trace.calls.get(trace.tasks.pop(task, ""))) is not None and call.end is None:
                 call.end, call.ended = at, _agy_ended(content)
     elif kind == "ERROR_MESSAGE":
-        trace.rest(at, LIMIT if agy.QUOTA_ERROR.search(content) else "")
+        if agy.QUOTA_ERROR.search(content):
+            trace.rest(at, LIMIT)
+        else:
+            trace.fault(at)
 
 
 def _agy_result(trace: Trace, kind: str, status: str, content: str, at: float) -> None:
