@@ -1729,7 +1729,7 @@ class UnifiedNewDialog(House):
             self.members.setPlainText(form.leave_toward(self.members.toPlainText()))
         self.last_plan, self.ways, self.gone_to, self.left_toward = None, (), [], {}
         self.before = self.sure = self._plan_where = None
-        self.set_mode(before["mode"] if "mode" in back else self.mode, words=False)
+        self.set_mode(before["mode"], words=False)
         if "cli" in back and before["cli"] in clis.enabled():
             self.session_form.cli = before["cli"]
             self.cli_choice.pick(before["cli"])

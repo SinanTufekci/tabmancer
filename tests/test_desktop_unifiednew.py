@@ -466,7 +466,8 @@ def test_a_project_is_ticked_at_its_tick_and_picked_at_its_name(qapp, world, ope
     assert Path(dialog.primary_folder()).name == "api" and "2 sessions" in dialog.folders.item(1).text()
 
 
-def test_the_cards_and_the_text_are_one_line_up(qapp, world, opened):
+def test_the_cards_and_the_text_are_one_line_up(qapp, world, opened, monkeypatch):
+    monkeypatch.setattr(unifiednew, "screen_room", lambda widget: QSize(1600, 1000))  # all in sight at any scale
     dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
     dialog.set_team_name("checkout", auto=False)
     dialog.prompt.setPlainText("Add a made-up checkout")
@@ -643,7 +644,8 @@ def test_quota_headroom_badge_shows_cached_claude_and_agy_headroom(qapp, world, 
     assert "chain out" in dialog.cli_choice.about[1]
 
 
-def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(qapp, world, opened):
+def test_quiet_workers_defaults_on_toggles_with_ctrl_k_and_updates_role_preview(qapp, world, opened, monkeypatch):
+    monkeypatch.setattr(unifiednew, "screen_room", lambda widget: QSize(1600, 1000))  # all in sight at any scale
     dialog = opened.make(mode=unifiednew.TEAM_MODE, folder=world.shop)
     dialog.set_team_name("checkout", auto=False)
     dialog.prompt.setPlainText("Add Stripe checkout with tests")
@@ -1459,6 +1461,17 @@ def test_the_other_way_is_a_click_there_and_back_and_undo_goes_before_both(qapp,
     key(dialog.prompt, *BACK)
     assert fields(dialog) == was and dialog.goal.other.isHidden()
     assert dialog.prompt.toPlainText() == FIRST
+
+
+def test_undo_after_there_and_back_is_the_session_it_was(qapp, world, opened):
+    dialog = routed(qapp, world, opened, replace(world.plan, other=ONE))
+    was = fields(dialog)
+    ask_route(qapp, dialog)
+    key(dialog.prompt, OTHER, CTRL)
+    key(dialog.prompt, OTHER, CTRL)
+    assert dialog.mode == unifiednew.TEAM_MODE
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == was  # it stayed on Team
 
 
 def test_the_other_way_beside_a_team_at_work(qapp, world, opened):
