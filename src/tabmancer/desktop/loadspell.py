@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from .main import MainWindow
 
 SOUL, EYE = (".###.", "#####", "#o#o#", "#####", "#.#.#"), QColor(14, 17, 23)
-LOOK = "eight"  # "eight", "spell" or "call"
+LOOK = "eight"  # "eight", "spell", "call"; "typed", "landing" or "door" (loadscenes.py)
 STRIKE = 0.20  # seconds from the list in to the blow
 LEAVES = 0.50  # and to its way home
 TRAIL_S, TRAIL_APART = 1.15, 9.0  # how long a square of its trail is seen, and pixels from one to the next
@@ -520,7 +520,10 @@ class Call(Spell):
 
 
 def made(window: MainWindow, with_bit: bool) -> Loading:
-    return {"spell": Spell, "call": Call}.get(LOOK, Loading)(window, with_bit)
+    from . import loadscenes  # they are made of what is here
+
+    kinds: dict[str, type[Loading]] = {"spell": Spell, "call": Call, "typed": loadscenes.Typed, "landing": loadscenes.Landing, "door": loadscenes.Door}
+    return kinds.get(LOOK, Loading)(window, with_bit)
 
 
 __all__ = ["LOOK", "Call", "Gathering", "Spell", "made"]
