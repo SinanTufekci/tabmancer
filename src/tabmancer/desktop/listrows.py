@@ -273,7 +273,7 @@ def with_questions(made: list[Row], asked: Mapping[str, object]) -> list[Row]:
     for row in made:
         second = row.second
         if second is not None and second.kind == "said" and (note := asked.get(row.key)) is not None:
-            row = replace(row, second=replace(second, words=" ".join(note.words.split()), options=(ANSWER,), session=row.key,
+            row = replace(row, second=replace(second, kind="asks", words=" ".join(note.words.split()), options=(ANSWER,), session=row.key,
                                               turn=note.id))
         out.append(row)
     return out

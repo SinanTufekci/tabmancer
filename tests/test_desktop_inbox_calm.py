@@ -64,6 +64,7 @@ def test_its_row_has_the_words_and_an_answer_button_that_opens_them(qapp, win): 
     win.table.show_rows()
     row = next(row for row in win.table.drawn if row.key == sid)
     assert row.second.words == ASKED and row.second.options == ("Answer",)
+    assert row.second.kind == "asks"  # a sentence only said draws no button
     win.look_from_row(sid, QRect(win.mapToGlobal(win.rect().center()), win.rect().size() / 10))
     assert win.note_card.isVisible() and win.note_card.note.said.toPlainText() == ASKED
 
