@@ -17,6 +17,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import sessions
 from ..sessions import Status
+from .bitpet import weakly
 
 if TYPE_CHECKING:
     from ..store import DashSnapshot
@@ -34,7 +35,7 @@ class RaiseDesk(QObject):
     def __init__(self, parent: QObject, space: GraphSpace, pet: Pet, in_space: Callable[[], bool], read: Callable[[], bool]) -> None:
         """read: the sessions read again; whether that began (not while a reading is under way)."""
         super().__init__(parent)
-        self.space, self.pet, self.in_space, self.read = space, pet, in_space, read
+        self.space, self.pet, self.in_space, self.read = space, pet, weakly(in_space), weakly(read)
         self.looks: list[tuple[threading.Thread, threading.Event]] = []
         self.again = QTimer(self)
         self.again.setSingleShot(True)
@@ -52,7 +53,7 @@ class RaiseDesk(QObject):
         if not self.pet.may_raise():
             return
         raising = self.space.raising
-        here = raising.can(ids) if self.in_space() else []
+        here = raising.can(ids) if (in_space := self.in_space()) is not None and in_space() else []
         if not here:
             self.pet.conjure()
             return
@@ -93,7 +94,8 @@ class RaiseDesk(QObject):
         self.read_soon()
 
     def read_soon(self) -> None:
-        if not self.read():
+        read = self.read()
+        if read is not None and not read():
             self.again.start()
 
     def settle(self, seconds: float) -> None:

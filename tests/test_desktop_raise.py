@@ -388,7 +388,10 @@ def test_the_tab_is_asked_for_before_anything_moves(qapp, window, monkeypatch):
     window.opener.settle()
     qapp.processEvents()
     assert len(asked) <= 2 and list(raising.rising) == ["pcb-router"]
-    raising.came(["pcb-router"])
+    until(qapp, lambda: not window.waiting)
+    window.raisedesk.settle(5)
+    window.raisedesk.came.emit({"pcb-router"})
+    assert window.waiting  # read again at once
     until(qapp, lambda: not raising.busy())
     assert raising.node("pcb-router").live and not window.pet.life.at_rite()
 
