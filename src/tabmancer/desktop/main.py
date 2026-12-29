@@ -4335,6 +4335,7 @@ class MainWindow(QMainWindow):
             self.canvas_set_links((self.canvas_links | step.links_on) - step.links_off)
         if step.homes or step.pins:
             self.teams.space.put_back(step.homes, step.pins)
+            self.room_slide.undone()
         self.say(f"Undone: {step.words}.", 3)
 
     def canvas_set_links(self, links: set[tuple[str, str]]) -> None:
@@ -5109,6 +5110,7 @@ class MainWindow(QMainWindow):
             if space.unarrange():
                 self.say("The space as it was.", 3)
         elif space.arrange_whole(self.ahead.of(kind), kind):
+            self.room_slide.remember(kind)
             self.say(f"{WHOLE_NAMES[kind]}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
 
     def canvas_whole_menu(self, menu: actmenu.Menu) -> None:

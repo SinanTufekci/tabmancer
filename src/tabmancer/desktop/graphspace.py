@@ -1151,7 +1151,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             del self.space.homes[key]
         if self.space.alive():
             self.arrange(force=True)
-            if new := self.apart():
+            if new := self.tidied():
                 self.space.put(new)
                 self.laid = self.standing()
                 self.clear_ways()
@@ -1159,10 +1159,10 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.fitting = True
             self.changed()
 
-    def apart(self) -> dict[str, tuple[float, float]]:
-        """Everyone as they stand to each other, the teams with the room between them that is set (spacewhole.ROOMS)."""
+    def tidied(self) -> dict[str, tuple[float, float]]:
+        """The teams as they stand, near each other and none in among another's heads."""
         told = self.told()
-        return whole("middle", KEPT, told.at, told.dots, told.talks, told.size, told.ranks, names=told.names, room=self.room, still=True)
+        return whole("tight", KEPT, told.at, told.dots, told.talks, told.size, told.ranks, names=told.names, room=self.room, tidy=True)
 
     # --- a team into a shape
 

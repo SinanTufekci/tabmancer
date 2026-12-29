@@ -738,3 +738,26 @@ def test_the_whole_space_is_arranged_from_the_bar_the_menu_and_the_palette(qapp,
     assert not moved()
     win.run_command(entry["Arrange the space: close together"])
     assert moved()
+
+
+def test_bit_flies_on_while_the_teams_open_and_does_no_tricks_meanwhile(qapp, window):
+    win, space = window, window.teams.space
+    win.canvas_whole("grid")
+    win.pet.hush()
+    win.canvas.zoom_hud.click("arrange")
+    panel, life = win.arrange_panel, win.pet.life
+    assert not win.pet.tricks_now()  # its panel is up
+    life.fling(1400.0, -500.0)
+    panel.room.setSliderDown(True)
+    panel.room.setValue(4)
+    seen = []
+    for _ in range(240):
+        life.flying(1500.0, 880.0, 1 / 60) if life.flight is not None else None
+        win.ahead.go_on()
+        seen.append(space.tried is not None)
+        qapp.processEvents()
+    panel.room.setSliderDown(False)
+    panel.close()
+    assert any(seen) and space.arranged_as() == "grid" and space.tried is None and space.room == 4
+    win.canvas_undo()
+    assert space.arranged_as() == "grid" and space.room == 2  # the places and the slider in one step

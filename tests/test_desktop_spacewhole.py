@@ -542,7 +542,8 @@ def test_the_arrangement_everyone_stands_in_opens_with_the_slider_and_is_kept_on
     assert len(steps) == 1 and space.tried is None and space.arranged_as() == "grid" and lives(space) != was
     assert A.load_room() == 4
     space.put_back(steps[0][1], steps[0][2])  # Ctrl+Z
-    assert space.arranged_as() == "grid"
+    slide.undone()
+    assert space.arranged_as() == "grid" and space.room == W.USUAL == A.load_room() and slide.kept == W.USUAL
     space.unarrange()
     now = lives(space)
     assert all(math.dist(now[k], spot) < 0.6 for k, spot in before.items())
@@ -632,6 +633,7 @@ def test_the_slider_in_the_panel(config):
     assert panel.room.value() == W.USUAL and panel.room.focusPolicy() == Qt.FocusPolicy.NoFocus
     press(Qt.Key.Key_Plus, Qt.Key.Key_Plus, Qt.Key.Key_Plus)
     assert panel.room.value() == space.room == len(W.ROOMS) - 1 and A.load_room() == W.USUAL
+    assert P.ROOM_NOT_YET.startswith(P.ROOM_TIP) and panel.room.toolTip() == P.ROOM_NOT_YET  # nothing is arranged
     press(*[Qt.Key.Key_Minus] * 9)
     assert panel.room.value() == space.room == 0
     press(Qt.Key.Key_Right)
@@ -734,7 +736,7 @@ def test_tidied_up_the_teams_stand_apart_too():
     space.arrange_again()
     run(space, clock)
     at, dots = dict(space.space.spots), {n.key: n.dot() for n in space.space.alive()}
-    assert min(teams_apart(at, dots).values()) > 1.12 and len(steps) == 1
+    assert min(teams_apart(at, dots).values()) > 1.0 and len(steps) == 1
     space.put_back(steps[0][1], steps[0][2])
 
 
@@ -754,3 +756,71 @@ def test_a_name_that_would_run_into_another_is_shorter(monkeypatch):
     monkeypatch.undo()
     space.labels = {"one": QRectF(0, 0, 100, 20), "two": QRectF(200, 0, 100, 20)}
     assert space.on_a_name("one", QRectF(0, 0, 220, 20)) and not space.on_a_name("one", QRectF(0, 0, 190, 20))
+
+
+@pytest.mark.parametrize("teams", [3, 8, 12])
+def test_tidied_up_no_team_is_in_among_another(teams):
+    at, dots, talks, ranks = world(teams, 6)
+    names = {f"t{t}": (230.0, 70.0) for t in range(teams)}
+    new = W.whole("tight", W.KEPT, at, dots, talks, SIZES["usual"], ranks, names=names, tidy=True)
+    assert new.keys() == at.keys() and not on_another(new, dots)
+    boxes = {}
+    for key, (x, y) in new.items():
+        if team := dots[key].team:
+            left, top, right, bottom = boxes.get(team, (x, y, x, y))
+            boxes[team] = min(left, x), min(top, y), max(right, x), max(bottom, y)
+    for a, b in combinations(boxes.values(), 2):
+        assert a[2] < b[0] or b[2] < a[0] or a[3] < b[1] or b[3] < a[1]
+
+
+def test_known_again_when_it_is_next_up(config):
+    space, _ = made()
+    ahead, slide = slide_of(space)
+    ahead.ask(each="ring")
+    space.arrange_whole(ahead.of("grid"), "grid")
+    slide.remember("grid")
+    homes = space.homes_now()
+
+    def next_time():
+        later, _ = made()
+        later.space.homes.update({k: F.replace(h) for k, h in homes.items()})
+        return later, *slide_of(later)
+
+    later, ahead, slide = next_time()
+    assert later.arranged_as() == "grid" and ahead.each == "ring"
+    later.arrange(force=True)
+    was = lives(later)
+    slide.to(4)
+    work(ahead)
+    slide.let_go()
+    assert lives(later) != was and later.arranged_as() == "grid"
+    key = next(k for k in homes if not k.startswith("team:") and k != "YOU")
+    homes[key].x += 40.0  # moved by hand since
+    assert next_time()[0].arranged_as() == ""
+
+
+@pytest.mark.parametrize("stood", ["7", "null", '{"kind": "spiral", "each": "", "at": {}}', '{"kind": "grid", "each": 3, "at": {}}',
+                                   '{"kind": "grid", "each": "", "at": {"a": [1]}}', '{"kind": "grid", "each": "", "at": {"a": [1, NaN]}}',
+                                   '{"kind": [], "each": "", "at": {}}'])
+def test_a_broken_arrangement_is_none(config, stood):
+    (config.parent / A.PLACES).write_text(f'{{"space_arranged": {stood}}}', encoding="utf-8")
+    assert A.load_stood() is None
+    space, _ = made()
+    slide_of(space)
+    assert space.arranged_as() == ""
+
+
+@pytest.mark.parametrize("kind", W.WHOLE)
+def test_no_wider_than_where_the_names_are_read(kind):
+    """In a small window the stops at the right end where the names would fade out."""
+    at, dots, talks, ranks = world(5, 6)
+    fars = [W.far_out(W.whole(kind, W.SUITS, at, dots, talks, (402.0, 444.0), ranks, room=room), dots, (402.0, 444.0)) for room in (0, 4)]
+    assert fars[1] <= max(W.READ_FROM, fars[0] + 0.35)
+
+
+def test_a_narrow_window_is_arranged_between_its_panels():
+    space, _ = made()
+    space.set_canvas_mode(True)
+    space.resize(900, 600)
+    space.set_hud_margins(272, 226)
+    assert space.whole_ground()[0] <= 900 - 272 - 226

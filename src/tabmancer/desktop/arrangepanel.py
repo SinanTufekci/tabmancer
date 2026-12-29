@@ -25,6 +25,7 @@ EACH_TIPS = {SUITS: "Each team as this arrangement has it best: a grid of grids,
              KEPT: "Each team keeps the shape it has"}
 ROOM_WORDS, ROOM_ENDS = "Room between teams", ("Closer", "Wider")
 ROOM_TIP = "How far apart the teams stand, in every arrangement: - and + move it too"
+ROOM_NOT_YET = ROOM_TIP + "\nPick an arrangement below; then this moves the teams too"
 BACK_TIP = "Everyone back where they stood before the space was arranged"
 TILE, WORDS_TALL, BETWEEN, COLUMNS = QSize(119, 76), 19, 4, 2
 ROOM = 8.0  # round the small map in its tile
@@ -238,13 +239,12 @@ class ArrangePanel(QWidget):
         self.room.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the arrows are the maps'
         self.room.setStyleSheet(slider_style("#canvas-arrange-room"))
         self.room.setValue(self.ahead.space.room)
-        self.room.setToolTip(ROOM_TIP)
         self.room.valueChanged.connect(self.move_room)
         self.room.sliderReleased.connect(self.keep_room)
         row = QHBoxLayout()
         row.setSpacing(8)
-        for part in (self.words(ROOM_ENDS[0], look.MUTED, 9), self.room, self.words(ROOM_ENDS[1], look.MUTED, 9)):
-            part.setToolTip(ROOM_TIP)
+        self.room_parts = (self.words(ROOM_ENDS[0], look.MUTED, 9), self.room, self.words(ROOM_ENDS[1], look.MUTED, 9))
+        for part in self.room_parts:
             row.addWidget(part, 1 if part is self.room else 0)
         made.addWidget(self.words(ROOM_WORDS, look.QUIET, 8.8))
         made.addLayout(row)
@@ -273,6 +273,8 @@ class ArrangePanel(QWidget):
         self.pins.setVisible(pinned > 0)
         self.back.setEnabled(can_go_back)
         self.show_each()
+        for part in self.room_parts:
+            part.setToolTip(ROOM_TIP if self.ahead.space.arranged_as() else ROOM_NOT_YET)
         self.room.blockSignals(True)
         self.room.setValue(self.ahead.space.room)
         self.room.blockSignals(False)

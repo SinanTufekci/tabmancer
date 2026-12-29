@@ -6,6 +6,7 @@ Only a click arranges. Afterwards everyone lives where the arrangement put them,
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Generator, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -13,8 +14,8 @@ from dataclasses import dataclass, field, replace
 from PySide6.QtCore import QObject, QRectF, QTimer, Signal
 
 from ..config import merge_json, read_json
-from .spaceformation import Dot, Home, Spot
-from .spacewhole import ROOMS, SUITS, USUAL, WHOLE, drained, steps
+from .spaceformation import SHAPES, Dot, Home, Spot, home_key
+from .spacewhole import KEPT, ROOMS, SUITS, USUAL, WHOLE, drained, steps
 from .teamgraph import YOU
 
 NAMES = {"grid": "Grid", "round": "Round you", "columns": "Columns", "rows": "Rows", "needs": "Who needs you",
@@ -30,6 +31,7 @@ TIPS = {
     "tight": "As near each other as their names allow",
 }
 ROOM_KEY = "space_room"  # config.json's: how much room there is between the teams (which of ROOMS)
+PLACES, STOOD_KEY = "desktop.json", "space_arranged"  # beside the canvas's homes (frame.LAYOUT_FILE): what they are arranged as
 SLICE = 0.005  # seconds at a time for what is worked out ahead: the window goes on moving meanwhile
 MAP_FROM = 16  # from so many heads on the minimap is always there (spacecanvas.MinimapHud)
 KNOWN = 20  # arrangements one after another that are still known as such
@@ -54,7 +56,7 @@ class Before:
 
     homes: dict[str, Home]
     pins: dict[str, Spot]
-    after: list[tuple[str, dict[str, Home]]]  # which one, and where it put them; the ones before it (Ctrl+Z goes there)
+    after: list[tuple[str, dict[str, Home], int]]  # which one, where it put them, and its room; the ones before it (Ctrl+Z goes there)
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,24 @@ def save_room(room: int) -> bool:
     return merge_json("config.json", **{ROOM_KEY: room})
 
 
+def load_stood() -> tuple[str, str, dict[str, Spot]] | None:
+    """The arrangement last kept: which one, the shape of its teams, where it put everyone; None: none, or it is broken."""
+    saved = read_json(PLACES, tries=1)
+    kept = saved.get(STOOD_KEY) if isinstance(saved, dict) else None
+    if not isinstance(kept, dict) or kept.get("kind") not in WHOLE or kept.get("each") not in (SUITS, KEPT, *SHAPES):
+        return None
+    at = kept.get("at")
+    if not isinstance(at, dict) or not all(isinstance(spot, list) and len(spot) == 2 and all(
+            isinstance(v, int | float) and not isinstance(v, bool) and math.isfinite(v) for v in spot) for spot in at.values()):
+        return None
+    return kept["kind"], kept["each"], {key: (float(x), float(y)) for key, (x, y) in at.items()}
+
+
+def save_stood(kind: str, each: str, homes: Mapping[str, Home]) -> bool:
+    return merge_json(PLACES, **{STOOD_KEY: {"kind": kind, "each": each, "at": {
+        key: [round(h.x, 1), round(h.y, 1)] for key, h in sorted(homes.items()) if not key.startswith("team:")}}})
+
+
 def rank(node) -> int:
     """How soon a head wants you: 0 now, 1 at work, 2 resting, 3 closed."""
     if node.key == YOU:
@@ -98,6 +118,7 @@ class Arranged:
     """GraphSpace's part that arranges all of it."""
 
     room = USUAL  # which of ROOMS there is between the teams
+    stood: tuple[str, dict[str, Spot]] | None = None  # the arrangement last kept when tabmancer was up before
 
     def told(self) -> Told:
         """What an arrangement would go by now: where everyone lives, not where one looked at has them."""
@@ -128,7 +149,9 @@ class Arranged:
     def whole_ground(self) -> Spot:
         """The ground an arrangement fills: between the panels, and clear of the minimap."""
         wide, tall = self.open_ground()
-        left = (self.hud_margins or (0.0, 0.0))[0] if self.canvas_mode else 0.0
+        left, right = (self.hud_margins or (0.0, 0.0)) if self.canvas_mode else (0.0, 0.0)
+        if self.canvas_mode and self.hud_margins is not None:  # in a narrow window too: the view is fitted between them (aim_fit)
+            wide = self.width() - left - right
         rooms = self.rooms(QRectF(left, self.view_height() - self.sky_below() - tall, wide, tall))
         most = max(rooms[1:] or rooms, key=lambda r: r.width() * r.height())
         return max(260.0, most.width()), max(140.0, most.height())
@@ -160,12 +183,21 @@ class Arranged:
 
     def arranged_as(self) -> str:
         """Which arrangement everyone still stands in; empty when none, or once anyone was moved by hand."""
+        return self.arranged_in()[0]
+
+    def arranged_in(self) -> tuple[str, int]:
+        """The same, and the room between its teams."""
         now = self.space.homes
-        for kind, homes in reversed(self.arranged.after if self.arranged is not None else ()):
+        for kind, homes, room in reversed(self.arranged.after if self.arranged is not None else ()):
             if all(abs(now[key].x - h.x) <= 0.5 and abs(now[key].y - h.y) <= 0.5 for key, h in homes.items()
                    if key in now and not key.startswith("team:")):
-                return kind
-        return ""
+                return kind, room
+        if self.arranged is None and self.stood is not None:
+            kind, at = self.stood
+            here = [key for n in self.space.alive() if (key := home_key(n.key)) in at and key in now]
+            if len(here) > 1 and all(math.dist((now[key].x, now[key].y), at[key]) <= 0.5 for key in here):
+                return kind, self.room
+        return "", self.room
 
     def arrange_whole(self, new: Mapping[str, Spot], kind: str = "") -> bool:
         """Kept: they live there from now on; those pinned that were taken along are pinned there. kind: which it is."""
@@ -191,7 +223,7 @@ class Arranged:
         self.put_down("the new arrangement", homes, pins)
         # one arrangement after another: the way back is to before the first
         self.arranged = Before(homes if first is None else first.homes, pins if first is None else first.pins,
-                               [*(first.after[1 - KNOWN:] if first is not None else ()), (kind or "?", self.homes_now())])
+                               [*(first.after[1 - KNOWN:] if first is not None else ()), (kind or "?", self.homes_now(), self.room)])
         return True
 
     def can_unarrange(self) -> bool:
@@ -289,6 +321,8 @@ class RoomSlide(QObject):
         self.space, self.ahead = space, ahead
         self.kind = self.looking = ""  # the arrangement that goes with it; the one looked at
         self.kept = self.saved = space.room  # what they stand by, and in config.json
+        if (stood := load_stood()) is not None:  # as they stand since before
+            space.stood, ahead.each = (stood[0], stood[2]), stood[1]
         self.moving = self.wanted = False  # not let go yet; let go, and what it is to be kept as not worked out yet
         ahead.ready.connect(self.made)
 
@@ -341,8 +375,23 @@ class RoomSlide(QObject):
 
     def keep(self) -> None:
         kind, self.kind, self.wanted, self.kept = self.kind, "", False, self.space.room
-        self.space.arrange_whole(self.ahead.made[kind], kind)
+        if self.space.arrange_whole(self.ahead.made[kind], kind):
+            self.remember(kind)
         self.ahead.ask(first=(self.looking,), still="")  # from where they are now
+
+    def undone(self) -> None:
+        """A step is undone: the room is as it was for the arrangement they stand in again."""
+        kind, room = self.space.arranged_in()
+        if not kind or room == self.space.room or self.moving:
+            return
+        self.space.room = self.kept = self.saved = room
+        self.wanted, self.kind = False, ""
+        save_room(room)
+        self.ahead.ask(still="")
+
+    def remember(self, kind: str) -> None:
+        """This one is kept: known again when tabmancer is next up."""
+        save_stood(kind, self.ahead.each, self.space.homes_now())
 
     def drop(self) -> None:
         """Another arrangement is picked, or the way back: that one counts."""
