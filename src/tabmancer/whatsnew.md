@@ -1,5 +1,12 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.8.0
+- While you were away: after four hours a summary opens once, with who waits for you, what was finished and what is stuck; y opens it.
+- After an hour or more Bit tells you the same in one line. No model is asked, and Settings turns it off.
+- Throw Bit: it flies as fast as your hand, brakes on its jetpack before the wall and lands on its feet. Throw it really hard and see.
+- Bit has six tricks on its jetpack, and now and then a small show. Right-click Bit, Jetpack trick, asks for one.
+- Arrange the space has a slider, Room between teams: closer or wider, as you like it, and it is remembered.
+
 ## 0.7.2
 - Improve (Ctrl+E) knows your project now, and asks you when something it cannot guess is missing.
 - Route (Ctrl+R) shows the other way too, one session or a team, and Undo Route puts all back as it was.

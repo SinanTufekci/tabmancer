@@ -11,6 +11,9 @@
 - **Bit's own tricks are bolder.** A wide figure eight and a barrel roll, and four new ones: a loop, a corkscrew across the window,
   a dive that ends just over the floor, and one with its jetpack off at the top. Now and then it makes a show of a few and bows.
   It does none while you write, read or are waited for. **Right-click Bit ▸ Jetpack trick** asks for one.
+- **Arrange the space leaves room between the teams, and how much is yours to set.** *Room between teams* in its panel, or `-` and
+  `+`: the teams keep their places and only draw closer or apart, and it is remembered. Their names no longer run into each other,
+  and *Tidy up* no longer puts one team into another.
 - Bit no longer stands in front of the quick tour's card.
 
 ## 0.7.2

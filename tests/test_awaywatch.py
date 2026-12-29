@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 import time
 import tracemalloc
 from datetime import datetime, timedelta, timezone, tzinfo
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -225,6 +227,34 @@ def test_only_its_own_commits_count_whoever_works_in_the_folder(world, tmp_path)
     world.one("ui", asked(3 * H), ends(100), live="idle", since=local(100), cwd=str(repo))
     told = awaysum.summary(world.snap(), world.now - 4 * 3600, world.now)
     assert {i.sessions[0]: i.commits for i in told.items} == {"api": 2, "ui": 0}
+
+
+
+def test_git_is_asked_once_a_folder_and_one_that_hangs_holds_the_summary_up_no_longer_than_its_wait(world, tmp_path, monkeypatch):
+    slow, quick, asks, go = tmp_path / "slow", tmp_path / "quick", [], threading.Event()
+    for name, folder in (("api", quick), ("ui", quick), ("docs", slow)):
+        folder.mkdir(exist_ok=True)
+        world.one(name, asked(3 * H), reply(120, use("a", "git commit -m x")), gave(119, "a", "ok"), ends(50), live="idle", since=local(50),
+                  cwd=str(folder))
+
+    def run(command, **_):
+        folder = Path(command[command.index("-C") + 1])
+        asks.append(folder.name)
+        if folder == slow:
+            go.wait(20)
+        return subprocess.CompletedProcess(command, 0, stdout=f"abc {int(world.now - 119.5 * 60)}\n", stderr="")
+
+    monkeypatch.setattr(awaysum.shutil, "which", lambda name: name)
+    monkeypatch.setattr(awaysum.subprocess, "run", run)
+    monkeypatch.setattr(awaysum, "GIT_WAIT", 0.3)
+    try:
+        began = time.monotonic()
+        told = awaysum.summary(world.snap(), world.now - 4 * 3600, world.now)
+        assert time.monotonic() - began < 10  # not till it is told
+    finally:
+        go.set()
+    assert {i.sessions[0]: i.commits for i in told.items} == {"api": 1, "ui": 1, "docs": 0}
+    assert sorted(asks) == ["quick", "slow"]
 
 
 # --- the strip of hours ------------------------------------------------------------------------------------------------
