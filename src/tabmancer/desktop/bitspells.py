@@ -14,18 +14,16 @@ from PySide6.QtGui import QPainter
 
 from ..bitart import Effect, Frame
 from . import bitfine
-from .bitacts import _stand, during, ease, eyes, hang, mix, reach
+from .bitacts import LONG, _stand, during, ease, eyes, hang, mix, reach
 from .bitfine import Fine, Mark
 from .bitlooks import raising
-from .shows.pixels import DARK, LETTERS, wide
-from .stafflight import LIGHT, LIT, SHADES, _box
+from .stafflight import LIT, code_spots, code_wide, draw_code
 
 if TYPE_CHECKING:
     from .bitacts import Now
 
 WRITES, WRITTEN, SWINGS, APART, BORN = 0.26, 0.92, 1.36, 1.46, 1.78  # seconds: the first letter, the last, the staff, the letters go, something is there
 UNIT = 2  # pixels a square of a letter
-HIGH = 8 * UNIT
 
 
 @dataclass(frozen=True)
@@ -118,7 +116,7 @@ def _lifts(s: float, left: float, n: Now) -> Frame:
 
 GHOST = (-13.0, 34.0)  # where one stands, on its other side than the staff
 SPELLS = {
-    "coffee": Spell("while tired: coffee()", 3.2, (71.0, 64.0), _cup),
+    "coffee": Spell("coffee()", 3.2, (71.0, 64.0), _cup),
     "boo": Spell('print("boo")', 3.1, GHOST, _boo),
     "blame": Spell("git blame ghost", 3.2, GHOST, _blames),
     "book": Spell("import this", 3.2, (55.0, 65.0), _reads),
@@ -131,7 +129,7 @@ SPELLS = {
 
 def size(kind: str) -> tuple[int, int]:
     """How much room its line takes, in pixels."""
-    return wide(SPELLS[kind].code, UNIT) + 4 * UNIT, HIGH
+    return code_wide(SPELLS[kind].code, UNIT) + 4 * UNIT, 7 * UNIT
 
 
 class Show:
@@ -139,14 +137,8 @@ class Show:
 
     def __init__(self, kind: str, at: QPointF, box: QRect) -> None:
         self.kind, self.spell, self.at, self.box, self.t = kind, SPELLS[kind], at, QRect(box), 0.0
-        self.squares: list[tuple[int, int, int, bool]] = []  # across, down, which letter, whether it is a sign
-        self.ends: list[int] = []
-        x = 0
-        for n, letter in enumerate(self.spell.code):
-            for i, column in enumerate(LETTERS[letter]):
-                self.squares += [(x + i * UNIT, j * UNIT, n, not letter.isalnum()) for j in range(8) if column >> j & 1]
-            x += (len(LETTERS[letter]) + 1) * UNIT
-            self.ends.append(x)
+        self.wide = code_wide(self.spell.code, UNIT)
+        self.spots = code_spots(self.spell.code, at.x() + self.wide / 2, at.y() + 3.5 * UNIT, UNIT)
 
     def place(self, across: float, down: float) -> QPointF:
         """A design point of it, in the window."""
@@ -154,7 +146,7 @@ class Show:
         return QPointF(self.box.left() + (bitfine.BOX[0] / 2 + (across - 55) * bitfine.SX) * k, self.box.top() + (bitfine.BOX[1] - 1 + (down - bitfine.GROUND) * bitfine.SY) * k)
 
     def area(self) -> QRect:
-        line = QRect(round(self.at.x()) - 12, round(self.at.y()) - 12, self.ends[-1] + 34, HIGH + 24)
+        line = QRect(round(self.at.x()) - 12, round(self.at.y()) - 12, self.wide + 34, 7 * UNIT + 24)
         return line.united(self.box.adjusted(-90, -80, 50, 6))
 
     def draw(self, p: QPainter) -> None:
@@ -170,37 +162,18 @@ class Show:
             p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
 
     def line(self, p: QPainter, t: float) -> None:
-        many = len(self.ends)
-        written = min(many, int((t - WRITES) / (WRITTEN - WRITES) * many) + 1)
-        ox, oy = round(self.at.x()), round(self.at.y())
-        to = self.place(*self.spell.to)
-        whole = t < APART
-        if whole:
-            dark = bitfine._q(tuple(int(DARK[i:i + 2], 16) for i in (1, 3, 5)))
-            for x, y, n, _ in self.squares:
-                if n < written:
-                    p.fillRect(ox + x + 1, oy + y + 1, UNIT, UNIT, dark)
-            for x, y, n, sign in self.squares:
-                if n < written:
-                    p.fillRect(ox + x, oy + y, UNIT, UNIT, LIT if n >= written - 2 and written < many else SHADES[3] if sign else LIGHT)
-            if written < many or int(t * 6) % 2:  # its cursor
-                p.fillRect(ox + self.ends[written - 1] + UNIT, oy, 2 * UNIT, 7 * UNIT, LIT)
+        """Written letter by letter, a cursor ahead; then every letter comes apart and is off to what it becomes."""
+        code, many = self.spell.code, len(self.spots)
+        if t < APART:
+            each = (WRITTEN - WRITES) / many
+            draw_code(p, code, self.spots, t - WRITES, unit=UNIT, holds=LONG, times=[n * each for n in range(many)])
+            written = min(many, int((t - WRITES) / each) + 1)
+            if written < many or int(t * 6) % 2:
+                x, _ = self.spots[written - 1]
+                p.fillRect(round(x + code_wide(code[written - 1], UNIT) / 2) + 2 * UNIT, round(self.at.y()), 2 * UNIT, 7 * UNIT, LIT)
             return
-        for i, (x, y, n, _) in enumerate(self.squares):
-            if i % 3 == 1:  # not all of them get there
-                k = (t - APART) / 0.2
-                if k < 1:
-                    _box(p, ox + x + 14 * k * math.sin(i * 2.4), oy + y + 12 * k * math.cos(i * 1.7), UNIT * (1 - k) + 0.6, SHADES[min(6, 2 + int(4 * k))])
-                continue
-            k = (t - APART - 0.10 * n / many - (i % 5) * 0.012) / 0.30
-            if k >= 1:
-                continue
-            k = max(0.0, k)
-            go, bend = k * k * (3 - 2 * k), 26 * math.sin(math.pi * k) * math.sin(i * 1.9)
-            ax, ay = ox + x, oy + y
-            dx, dy = to.x() - ax, to.y() - ay
-            far = math.hypot(dx, dy) or 1.0
-            _box(p, ax + dx * go - dy / far * bend, ay + dy * go + dx / far * bend, UNIT + 1.6 * math.sin(math.pi * k), LIT if i % 4 == 0 else SHADES[min(6, 2 + int(3 * k))])
+        to = self.place(*self.spell.to)
+        draw_code(p, code, self.spots, t - APART, (to.x(), to.y()), unit=UNIT, holds=0.0, times=[0.08 * n / many for n in range(many)])
 
     def ghost(self, p: QPainter, s: float) -> None:
         """One comes out of the letters: it says boo and runs, or it is to blame, and would rather not be seen."""

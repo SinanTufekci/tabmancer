@@ -886,6 +886,7 @@ class MainWindow(QMainWindow):
         ))
         self.pet.stage.moved.connect(self.place_update_card)
         self.pet.stage.speech.heads = bitpet.weakly(self.heads_here)
+        self.pet.written = bitpet.weakly(self.words_here)
         self.listing = False  # the Table being listed again (refilter): a pick it makes is its own
         self.sessions_in_front = False  # shown, not closed nor behind a tab: Qt says so (sessions_seen)
         docks["Sessions"].visibilityChanged.connect(self.sessions_seen)  # Bit walks to a card or row in sight
@@ -2481,6 +2482,12 @@ class MainWindow(QMainWindow):
         """The heads in Space, in the window: Bit's bubble keeps off them where it can."""
         return [QRect(self.mapFromGlobal(head.topLeft()), head.size()) for head in self.teams.space.heads_on_screen()
                 ] if self.in_canvas_space() else []
+
+    def words_here(self) -> list[QRect]:
+        """What there is to read in Space, in the window: a spell is written clear of it."""
+        space = self.teams.space
+        corner = space.mapTo(self, QPoint(0, 0))
+        return [box.toAlignedRect().translated(corner) for box in space.words_now()] if self.in_canvas_space() else []
 
     def says_changed(self, saved: bool) -> None:
         """What Bit speaks of ticked otherwise, in its menu here or by the clock: what is off is not said from now."""

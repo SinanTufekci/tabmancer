@@ -1041,6 +1041,10 @@ class Drawing:
         p.translate(x, y)
         if f.prop in ("mug", "cup"):  # the cup: one it conjured
             tone = _q(bitart.ACCENT if f.prop == "mug" else (104, 226, 180))
+            if f.prop == "cup":
+                p.scale(1.7, 1.6)
+                for x, y in ((-1.4, -6.6), (0.9, -8.4), (-0.6, -10.4)):  # its steam
+                    _fill(p, _box(0.75, 0.8, 0.1, x, y), _q((214, 240, 230)))
             p.rotate(f.prop_turn)
             handle = QPainterPath()
             handle.addEllipse(QPointF(3.6, 0), 2.2, 2.2)

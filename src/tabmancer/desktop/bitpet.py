@@ -3087,7 +3087,8 @@ class Pet(QWidget):
         self.stepped = self.owed = 0.0  # when the last frame was (perf_counter), and what the air is behind (a flight's are shorter)
         self.sparked = -1
         self.shed_at: QPointF | None = None
-        self.last_spell = ""
+        self.written: Callable[[], Callable[[], list[QRect]] | None] = lambda: None  # what there is to read in Space, in the window
+        self.last_spell, self.spelled = "", time.monotonic()  # which, and when (no first one right away)
         self.burnt: list[QPointF] = []  # where its flames ended last frame: their lines go on from there
         self.lent: set[str | int] = set()  # who shows Bit instead of the window now (lend)
         self.borrowers: set[int] = set()  # those whose end is listened for (borrower_gone)
@@ -3860,26 +3861,37 @@ class Pet(QWidget):
     def cast(self, kind: str = "") -> bool:
         """A spell (bitspells; any but the last, if not said which), if there is room for its line over nothing you may read."""
         life = self.life
-        kind = kind or life.rng.choice([one for one in bitspells.SPELLS if one != self.last_spell])
-        spot = self.room_for(*bitspells.size(kind))
-        if spot is None or not life.cast(kind):
+        if not self.may_cast():
             return False
-        self.last_spell = kind
-        self.stage.glow.cast(bitspells.Show(kind, spot, self.at))
-        return True
+        kinds = [kind] if kind else life.rng.sample(list(bitspells.SPELLS), len(bitspells.SPELLS))
+        for one in kinds:
+            spot = self.room_for(*bitspells.size(one)) if kind or one != self.last_spell else None
+            if spot is not None and life.cast(one):
+                self.last_spell, self.spelled = one, time.monotonic()
+                self.stage.glow.cast(bitspells.Show(one, spot, self.at))
+                return True
+        return False
+
+    def may_cast(self) -> bool:
+        """Not while it speaks, while somebody waits for you or while there is a card to read."""
+        life = self.life
+        return (self.lively() and not life.calm and life.on is not None and not life.slim() and life.action not in AIR and self.speech is None
+                and not (life.waiting or life.asking or self.questions or self.wanting) and self.nothing_over())
 
     def room_for(self, wide: int, high: int) -> QPointF | None:
-        """Where a line so large goes over its head: on no face, no name, no panel and no words."""
+        """Where a line so large goes over its head: on no face, no name, no panel and no words, and none on the way down to it."""
         if self.stage is None or self.at.isNull():
             return None
         area, corner = self.stage.area(), self.stage.area().topLeft()
         heads = [QRect(round(a), round(b), round(c - a), round(d - b)).translated(corner) for a, b, c, d in self.not_over()]
-        taken = [*heads, *self.boxes.values(), self.at.adjusted(-6, -14, 8, 0)]
-        for up in range(24, 90, 8):
-            for off in (0, -30, 30, -70, 70, -120, 120):
+        written = self.written()
+        taken = [*heads, *(written() if written is not None else ()), *self.boxes.values()]
+        for up in range(24, 57, 8):
+            for off in (0, -20, 20, -40, 40, -70, 70, -100, 100):
                 spot = QRect(self.at.center().x() - wide // 2 + off, self.at.top() - up - high, wide, high)
                 spot.moveLeft(max(area.left() + 8, min(area.right() - 8 - wide, spot.left())))
-                if spot.top() > area.top() + 4 and not any(spot.adjusted(-8, -5, 8, 5).intersects(one) for one in taken):
+                if spot.top() > area.top() + 4 and not any(
+                        spot.adjusted(-14, -10, 14, 10).united(QRect(self.at.center(), QSize(1, 1))).intersects(one) for one in taken):
                     return QPointF(spot.topLeft())
         return None
 
@@ -3901,6 +3913,9 @@ class Pet(QWidget):
                 lambda: self.command("follow", at)
             )
             menu.addAction("Jetpack trick").triggered.connect(lambda: self.command("trick"))
+            spell = menu.addAction("Cast a spell")
+            spell.setEnabled(self.may_cast())
+            spell.triggered.connect(lambda: self.command("spell"))
             menu.addSeparator()
         if self.lively():
             menu.addAction("Dance").triggered.connect(lambda: self.command("dance"))
@@ -4190,6 +4205,8 @@ class Pet(QWidget):
                 foot, scale = bitfine.staff_ends(self.life.posed)[1], self.at.width() / SPRITE_W
                 glow.blow(self.at.left() + foot.x() * scale, self.at.bottom(), 0.3 + 0.2 * self.life.land_cool)
             if glow.spell is not None:
+                if self.speech is not None and self.life.action.startswith("spell "):
+                    self.life.stand_down()  # what it says comes first
                 if self.life.action == f"spell {glow.spell.kind}":
                     glow.spell.t = self.life.beat / FPS
                 else:  # over, or something else began
@@ -4301,7 +4318,8 @@ class Pet(QWidget):
             self.awaited = None
             self.life.may_trick = self.tricks_now()
             self.look_round()
-            self.life.next_move(*self.room())
+            if not (self.life.may_trick and bitoften.spell(self.life.rng, time.monotonic() - self.spelled, bool(self.life.working)) and self.cast()):
+                self.life.next_move(*self.room())
         self.go()
 
     def tricks_now(self) -> bool:
