@@ -589,6 +589,7 @@ class DashboardStore(Polled):
         # The first reading as soon as the list and its teams are read (the window's, a card over it till then): the
         # tokens and the plan limits (claude -p /usage: seconds) at the next one, which the window asks for at once.
         self.quick_first = quick_first
+        self.more = False  # the last reading left the tokens and the limits to the next one, to be asked for at once
         self.progress = progress  # told as the first reading goes (Told); from the poll's thread
 
     def take(self, session: Session) -> None:
@@ -729,12 +730,14 @@ class DashboardStore(Polled):
         if self.limits_again:
             self.limits_again = False
             self.due.pop("limits", None)  # due now
-        quick = self.quick_first and self.polls == 0  # the list and its teams now, the rest at the next reading
+        first = self.quick_first and self.polls == 0
+        # The list and its teams now, the rest at the next reading; what they said, where that takes long, in between.
+        quick = self.more = first or any(not state.heard for state in self.team_states.values())
         refreshed_others = False
         if self.polls == 0:
             self.read_listed()
             self.tell(TEAMS_STEP)
-            self.read_teams(refresh_agy=True, soon=quick)  # who rests, before the first live read: the dashboard reads its teams with its list
+            self.read_teams(refresh_agy=True, soon=first)  # who rests, before the first live read: the dashboard reads its teams with its list
             self.due["others"] = self.clock() + OTHERS_SECONDS  # find_sessions has just read them
             refreshed_others = True
         elif relisting:
@@ -752,7 +755,7 @@ class DashboardStore(Polled):
                 self.sessions[taken.session_id] = taken
         self.read_live(full=relisting or self.polls % FULL_EVERY == 0)  # the first asks `claude agents --json`
         self.polls += 1
-        self.read_teams(refresh_agy=refreshed_others, soon=quick)
+        self.read_teams(refresh_agy=refreshed_others, soon=first)
         self.take_notes()
         if quick:
             pass  # the tokens, and the days kept back, at the next reading
@@ -760,7 +763,7 @@ class DashboardStore(Polled):
             self.read_tokens()
         elif not self.kept_back and self.report is not None:
             self.keep_back()
-        if not quick:
+        if not first:
             teams.keep_said()
         if self.is_due("git", GIT_SECONDS):
             self.read_git()

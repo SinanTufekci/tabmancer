@@ -718,7 +718,9 @@ def _save_locked() -> None:
 def save() -> None:
     """What the counts read since tokens.json was last written, written now (the dashboard closing)."""
     with _lock:
-        if _memory.get("dirty") and _memory["entries"] is not None:
+        # Only where they were counted: a test's few files, saved after its folder was gone, took the place of the real ones.
+        here = _memory["stamp"] is not None and _memory["stamp"][0] == str(config_dir() / CACHE_FILE)
+        if here and _memory.get("dirty") and _memory["entries"] is not None:
             _save_locked()
 
 

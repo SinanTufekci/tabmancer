@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tabmancer import alerts, config, store, teams
+from tabmancer import alerts, config, store, teams, tokens
 from tabmancer import sessions as S
 
 
@@ -136,3 +136,47 @@ def test_the_first_reading_does_not_wait_for_long_transcripts(monkeypatch, tmp_p
     assert whole.heard and len(whole.said) == 2
     events, seen = alerts.team_events({"shop": whole}, seen)
     assert events == [] and set(seen) == {"shop"}
+
+
+def test_what_was_said_does_not_wait_for_the_tokens(monkeypatch, tmp_path):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
+    read = []
+
+    class Dash(store.DashboardStore):
+        def read_listed(self):
+            pass
+
+        def read_live(self, full):
+            pass
+
+        def read_teams(self, *, refresh_agy=True, soon=False):
+            self.team_states = {"shop": teams.TeamState(teams.Team("shop", str(tmp_path), ""), {}, [], heard=not soon)}
+
+        def read_tokens(self):
+            read.append("tokens")
+
+        def read_limits(self):
+            read.append("limits")
+
+    dash = Dash(quick_first=True)
+    told = []
+    for _ in range(3):
+        snap = dash.poll()
+        told.append((snap.team_states["shop"].heard, dash.more, len(read)))
+    assert told == [(False, True, 0), (True, True, 0), (True, False, 2)]
+
+
+def test_counted_tokens_are_saved_only_where_they_were_counted(monkeypatch, tmp_path):
+    """At exit, in a process whose config folder is another by then (a test's was gone), they took the real file's place."""
+    monkeypatch.setattr(tokens, "_memory", {"stamp": None, "entries": None, "saved": 0.0})
+    for name in ("one", "two"):
+        monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / name))
+        config.write_json(tokens.CACHE_FILE, {"format": tokens.CACHE_FORMAT, "entries": {name: {}}})
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "one"))
+    tokens._keep_entries({**tokens._load_entries(), "new": {}}, changed=True)
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "two"))
+    tokens.save()
+    assert set(config.read_json(tokens.CACHE_FILE)["entries"]) == {"two"}
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "one"))
+    tokens.save()
+    assert set(config.read_json(tokens.CACHE_FILE)["entries"]) == {"one", "new"}
