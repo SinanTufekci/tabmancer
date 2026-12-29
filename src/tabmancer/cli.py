@@ -81,7 +81,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.set_defaults(days=None, all=False, wait=False)  # 14, or a week for report: see below
     sub = parser.add_subparsers(dest="command", metavar="command")
     listing = sub.add_parser("list", parents=[filters],
-                             help="print recent sessions instead of opening the picker")
+                             help="print recent sessions instead of opening the dashboard")
     listing.add_argument("--json", action="store_true", help="machine-readable output")
     sub.add_parser("live", parents=[filters], help="deprecated: the window's Live view (l in the window)")
     stating = sub.add_parser("stats", parents=[filters],
@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> None:
     prompt = sub.add_parser("continue-prompt", help="show or change what auto-continue tells Claude")
     prompt.add_argument("text", nargs="?", help="the new prompt")
     prompt.add_argument("--reset", action="store_true", help="go back to the default prompt")
-    opening = sub.add_parser("open", parents=[filters], help="open a saved workspace without the picker")
+    opening = sub.add_parser("open", parents=[filters], help="open a saved workspace without the dashboard")
     opening.add_argument("name", help="workspace name")
     listed = sub.add_parser("workspaces", help="list saved workspaces")
     listed.add_argument("--delete", metavar="NAME", help="delete a workspace")
@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> None:
                                                "applications menu (macOS, Linux)")
     shortcut.add_argument("action", nargs="?", choices=["off"], help="off: take away what it made")
     shortcut.add_argument("--workspace", metavar="NAME",
-                          help="open this workspace directly instead of the picker (Windows)")
+                          help="open this workspace directly instead of the dashboard (Windows)")
     startup = sub.add_parser("startup", help="open the dashboard at login when sessions were left open")
     startup.add_argument("action", choices=["on", "off", "status"])
     teaming = sub.add_parser("team", help="manage a team: add/start members, send/listen/who on the cross-CLI bus, "
@@ -364,7 +364,7 @@ def _get_workspace(name: str) -> workspaces.Workspace:
     saved = workspaces.load()
     workspace = workspaces.find(saved, name)
     if workspace is None:
-        known = ", ".join(saved) or "none yet (save one with w in the picker)"
+        known = ", ".join(saved) or "none yet (save one with w in the dashboard)"
         sys.exit(f"No workspace named {name!r}. Saved workspaces: {known}")
     return workspace
 
@@ -977,7 +977,7 @@ def manage_workspaces(delete: str | None) -> None:
         return
     saved = workspaces.load()
     if not saved:
-        print("No workspaces yet. In the picker, tick sessions and press w to save one.")
+        print("No workspaces yet. In the dashboard, tick sessions and press w to save one.")
     for workspace in saved.values():
         print(workspace.name)
         for entry in workspace.entries:
