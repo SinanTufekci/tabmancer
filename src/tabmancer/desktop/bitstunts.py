@@ -11,14 +11,12 @@ from dataclasses import dataclass
 
 from .bitflight import MOST, PUSH, G, Now, Plan, Spot, against, heading, upright
 
-HARD = 1800.0  # pixels a second: thrown harder, it takes up the speed and goes once round before it lands
 OWN_PACE = 0.7  # how fast it does a trick by itself, of what it does when asked to
 HALF = (33.0, 24.0)  # from the middle of Bit's box to its sides
 AIR = 45.0  # it stops so far from a wall...
 OVER_FLOOR = 12.0  # ...and so far over a floor it does not land on yet
 TOSS = (216.0, -252.0)  # let go upwards, so fast at the least and no more to the side: it catches itself up there
 LONGEST = 0.9  # seconds it is off by itself after a throw
-MOST_S = 3.0  # and a throw is over after so many, all of it
 LEAST = 0.5  # a trick smaller than this, of its full size, is not worth it
 ON_FACES = 0.45  # seconds a trick may be over what is not to be covered
 TRICKS = ("figure8", "barrel", "loop", "cork", "dive", "cut")
@@ -51,10 +49,10 @@ class Sky:
             return min(below, key=lambda one: one.y)
         return min(self.floors, key=lambda one: math.dist((one.holds(at[0]), one.y), at))
 
-    def room(self, start: Spot, air: float = AIR) -> Box:
+    def room(self, start: Spot) -> Box:
         """Where a flight may take it: off the walls, unless it begins nearer to one."""
         x, y = start
-        return (min(x, HALF[0] + air, self.wide / 2), min(y, HALF[1] + air / 2), max(x, self.wide - HALF[0] - air, self.wide / 2),
+        return (min(x, HALF[0] + AIR, self.wide / 2), min(y, HALF[1] + AIR / 2), max(x, self.wide - HALF[0] - AIR, self.wide / 2),
                 max(y, self.high - HALF[1]))
 
     def through(self, a: Spot, b: Spot) -> bool:
@@ -72,8 +70,8 @@ def clear(sky: Sky, box: Box, spots: Iterable[Spot]) -> bool:
     return True
 
 
-def spots_of(plan: Plan, first: int = 0, each: float = 1 / 90) -> list[Spot]:
-    return [piece.where(piece.long * n / many) for piece in plan.pieces[first:] for many in (max(3, math.ceil(piece.long / each)),)
+def spots_of(plan: Plan, each: float = 1 / 90) -> list[Spot]:
+    return [piece.where(piece.long * n / many) for piece in plan.pieces for many in (max(3, math.ceil(piece.long / each)),)
             for n in range(many + 1)]
 
 
@@ -98,11 +96,10 @@ def tossed(speed: Spot) -> bool:
 
 def throw(at: Spot, speed: Spot, sky: Sky) -> tuple[Plan, str | None]:
     """Let go at that speed: startled, then it takes it for a flight, turns its feet to where it goes and brakes in time.
-    The floor it lands on; None: tossed up, it is to stay in the air where the flight ends."""
+    However hard it was, it does nothing more on its way. The floor it lands on; None: tossed up, it is to stay in the air
+    where the flight ends."""
     speed = capped(speed)
     quick, up = math.hypot(*speed), tossed(speed)
-    if quick >= HARD and not up and (made := round_once(at, speed, sky)) is not None:
-        return made, landing(made, sky, -math.copysign(95.0, speed[0]))
     stop, box = (0.0, 0.0) if up else (0.0, -60.0), sky.room(at)
     longest = min(-speed[1] / G, 1.4) if up else min(LONGEST, 0.35 + quick / MOST * 0.6)
     free, was = -1.0, at
@@ -134,50 +131,7 @@ def throw(at: Spot, speed: Spot, sky: Sky) -> tuple[Plan, str | None]:
         if turn > 0.01:
             plan.free(turn, "turn", lambda now: feet)
         plan.change(stop, "brake", 0.3)
-    if quick >= HARD and not up:
-        longer = Plan(plan.at, plan.speed, list(plan.pieces))
-        if round_back(longer, speed, sky):
-            onto = landing(longer, sky)
-            if sum(piece.long for piece in longer.pieces) <= MOST_S:
-                return longer, onto
     return plan, None if up else landing(plan, sky, -math.copysign(min(95.0, quick * 0.08), speed[0]))
-
-
-def round_once(at: Spot, speed: Spot, sky: Sky) -> Plan | None:
-    """Thrown hard: the harder, the more it puts to it and the wider it goes round. None: no room for that."""
-    box, quick = sky.room(at, 20.0), math.hypot(*speed)
-    open_ = Sky(sky.wide, sky.high, ())  # it goes round in front of the panels, as in its tricks: their floors are not in its way
-    much = (quick - HARD) / (MOST - HARD)
-    ahead, way = (speed[0] / quick, speed[1] / quick), 1 if speed[0] >= 0 else -1
-    for size, boost in ((1.0, True), (0.85, False), (0.7, False), (0.6, False)):  # the less room, the sooner and the smaller
-        plan = Plan(at, speed).free(0.07 if boost else 0.03, "startled", lambda now: 10.0 * way)
-        if boost and much > 0.1:
-            faster = quick + 320 * much
-            plan.change((ahead[0] * faster, ahead[1] * faster - 200 * much), "boost", 0.12, heading, push=11000.0)
-            plan.pieces[-1].burn = 2.0
-        slower = (900 + 350 * much) * math.sqrt(size)
-        plan.change((ahead[0] * slower, ahead[1] * slower), "slow", 0.18 if boost else 0.1, heading, push=11000.0 if boost else 17000.0)
-        plan.loop((120 + 45 * much) * size, way)
-        plan.change((0.0, -60.0), "brake", 0.3 if boost else 0.18)
-        if clear(open_, box, spots_of(plan)):
-            return plan
-    return None
-
-
-def round_back(plan: Plan, speed: Spot, sky: Sky) -> bool:
-    """Thrown hard with the wall too near for that: it has braked before it, and goes round on its way back. Whether there is
-    room."""
-    kept, at, now = list(plan.pieces), plan.at, plan.speed
-    much, way = (math.hypot(*speed) - HARD) / (MOST - HARD), -1 if speed[0] >= 0 else 1
-    for size in (1.0, 0.8, 0.6):
-        quick = (750 + 250 * much) * math.sqrt(size)
-        plan.change((way * quick, -60.0), "boost", 0.2, heading)
-        plan.loop((95 + 35 * much) * size, way)
-        plan.change((0.0, -60.0), "brake", 0.2)
-        if clear(Sky(sky.wide, sky.high, ()), sky.room(at, 20.0), spots_of(plan, len(kept))):
-            return True
-        plan.pieces, plan.at, plan.speed = list(kept), at, now
-    return False
 
 
 def settle(at: Spot, speed: Spot, sky: Sky) -> tuple[Plan, str]:
@@ -349,4 +303,4 @@ def trick(names: Sequence[str], at: Spot, sky: Sky, rng: random.Random, taken: S
     return None if best is None else best[1:]
 
 
-__all__ = ["HARD", "OWN_PACE", "SHOWS", "TRICKS", "Floor", "Sky", "settle", "throw", "tossed", "trick"]
+__all__ = ["OWN_PACE", "SHOWS", "TRICKS", "Floor", "Sky", "settle", "throw", "tossed", "trick"]
