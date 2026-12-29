@@ -21,7 +21,7 @@ from ..asking import Permit
 from ..awaysum import Item, Summary
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
-from . import awaycard, bitsays, listdraw, look, panelpeople, teamgraph
+from . import awaycard, bitsays, listdraw, look, panelpeople, peeknews, teamgraph
 from .awaycard import AwayCard, Way
 from .bitspeech import Spoken
 from .inboxdesk import whose
@@ -52,6 +52,12 @@ def read(ask: Callable[[], object], relay: Signal, where: str) -> None:
         relay.emit(found)
     except RuntimeError:
         pass  # the window has gone meanwhile
+
+
+def needs_ok(session: Session) -> str:
+    """'Needs your OK to run npm test', as Bit says it; what for only where that is known in plain words."""
+    said = peeknews.wants(session)
+    return f"{NEEDS_OK} {said.removeprefix('wants ')}" if said.startswith("wants to ") else NEEDS_OK
 
 
 class AwayDesk(QObject):
@@ -267,7 +273,7 @@ class AwayDesk(QObject):
             return Way(awaycard.PERMIT if whole else awaycard.LOOK, words if whole else item.words, note=said.words if whole and said.what else "", code=whole,
                        options=(listdraw.ALLOW, listdraw.REFUSE), asked=permit, picked=window.list_answers.option(one), tab=tab)
         if session is not None and VM.needs_attention(session):
-            return Way(awaycard.TAB, "" if session.asks else f"{NEEDS_OK}: {item.words}" if item.words else NEEDS_OK, tab=tab)
+            return Way(awaycard.TAB, "" if session.asks else needs_ok(session), tab=tab)
         note = self.note(one)
         if note is not None:
             return Way(awaycard.TAB if window.inbox.why_not(whose(note, window.snap)) else awaycard.WRITE, asked=note.id, tab=tab)
