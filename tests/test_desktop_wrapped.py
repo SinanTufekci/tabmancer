@@ -240,7 +240,10 @@ def test_a_show_with_a_key_gets_space_while_it_plays(window: Callable[..., Windo
 def test_what_the_next_scene_needs_is_asked_for_at_rest(window: Callable[..., Window]) -> None:
     w = window(Jumps).open()
     w.rest()
-    QTest.qWait(200)
+    for _ in range(100):  # 120 ms after it rests; a busy machine is later
+        if w.stage.play.readied:
+            break
+        QTest.qWait(50)
     assert w.stage.play.readied == [1]
 
 
