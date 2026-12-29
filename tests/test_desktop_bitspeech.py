@@ -23,8 +23,9 @@ from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QContextMenuEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from test_desktop_bitpet import stage  # noqa: F401 - a fixture
 
-from tabmancer import alerts, demo, shutdowns
+from tabmancer import alerts, bitmoves, demo, shutdowns
 from tabmancer.config import merge_json, read_json
 from tabmancer.desktop import bitpet, bitsays, bitspeech, frame, look, main, peek, peeknews
 
@@ -593,3 +594,25 @@ def test_its_tail_is_clear_of_the_antenna_wherever_the_words_stand(speech, host)
         over = bit(x, 300)
         speech.say("Two sessions need you, and the longest has waited fifteen minutes.", look.TEXT, over)
         assert speech.tip().x() + speech.x() - over.center().x() == bitspeech.LEAN
+
+
+@pytest.mark.parametrize(("act", "mark"), (("call", "bang"), ("ask", "ask")))
+def test_its_mark_is_not_drawn_under_the_tail_of_its_words(qapp, stage, act, mark):  # noqa: F811
+    _host, pet, _ = stage()
+    pet.life.waiting = 1
+
+    def marks() -> set[str]:
+        pet.life.rest()
+        pet.life.calls = bitmoves.CALLS.index("point")  # the call that has the mark
+        pet.life.start(act, 120)
+        seen = set()
+        for _ in range(100):
+            pet.step()
+            seen |= {one.kind for one in pet.drawn().effects}
+        return seen
+
+    assert mark in marks()
+    pet.say("Two sessions need you.")
+    assert mark not in marks()
+    pet.hush()
+    assert mark in marks()
