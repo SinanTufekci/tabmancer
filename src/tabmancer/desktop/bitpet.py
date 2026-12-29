@@ -3831,6 +3831,11 @@ class Pet(QWidget):
                 return True
         return False
 
+    def asked_spell(self) -> None:
+        """From its menu: one, or a word on why there is none."""
+        if not self.command("spell") and self.may_cast():
+            self.say("No room for a spell here.", seconds=4)
+
     def may_cast(self) -> bool:
         """Not while it speaks, while somebody waits for you or while there is a card to read."""
         life = self.life
@@ -3874,7 +3879,7 @@ class Pet(QWidget):
             menu.addAction("Jetpack trick").triggered.connect(lambda: self.command("trick"))
             spell = menu.addAction("Cast a spell")
             spell.setEnabled(self.may_cast())
-            spell.triggered.connect(lambda: self.command("spell"))
+            spell.triggered.connect(self.asked_spell)
             menu.addSeparator()
         if self.lively():
             menu.addAction("Dance").triggered.connect(lambda: self.command("dance"))
