@@ -236,8 +236,7 @@ def test_a_touch_is_told_once_a_minute_and_says_nothing_of_itself(shown):
     QTest.mouseClick(handle, Qt.MouseButton.LeftButton, pos=QPoint(700, 5))
     QTest.keyClick(handle, Qt.Key.Key_Shift)
     assert told == [()]
-    QApplication.processEvents()
-    assert not seen.windows  # deaf for the rest of the minute: it costs nothing then
+    settled(lambda: not seen.windows)  # deaf, for the rest of the minute: it costs nothing then
     assert seen.rest.interval() == touch.REST_MS == 60_000
     seen.rest.stop()
     seen.rest.timeout.emit()
