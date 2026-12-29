@@ -138,8 +138,6 @@ def continue_handed(names: list[str]) -> actions.Note:
                         f"Enter).{then}", "warning", 14)
 
 
-IN_BACKGROUND_S = 4.0  # a member started in the background takes about so long, one after the other
-
 
 class WindowFront(QObject):
     """engine.Front for a main window (its parent): what a live reading turns up, said on Bit's line and
@@ -152,6 +150,7 @@ class WindowFront(QObject):
     updated = Signal(object, object)  # claude update done: its claudeupdate.Outcome, the flags it no longer lists
     team_handed = Signal(object, object, str, str, bool)  # a team's handover written: team, lead, handover, line-up, suggested
     noted = Signal(object)  # a thread's actions.Note, said on the window's thread
+    came_up = Signal(object)  # from the thread: the session ids started in the background, open now
     started = Signal(object)  # a team's background members started: the tabs to open now (Launches)
     ended = Signal()  # a handover's thread is over, whatever came of it
     continued = Signal(object)  # c's continue prompt typed into the open ones' tabs: an actions.Continued
@@ -177,6 +176,7 @@ class WindowFront(QObject):
         self.updated.connect(self.claude_updated)
         self.team_handed.connect(self.team_handover_ready)
         self.noted.connect(self.say_note)
+        self.came_up.connect(self.brought_back)
         self.started.connect(self.open_sessions)
         self.ended.connect(self.handover_ended)
         self.continued.connect(self.prompt_typed)
@@ -719,11 +719,22 @@ class WindowFront(QObject):
         """claude --bg for each on a thread of its own (a few seconds each), then the tabs: the lead
         finds its members up."""
         self.start(self.run_in_background, team, launches, then)
+
+    def brought_back(self, ids: set[str]) -> None:
         window = self.window()
-        window.raisedesk.begin({one.session_id for one in launches}, window.snap, IN_BACKGROUND_S * len(launches))
+        window.raisedesk.begin(ids, window.snap, up=True)
 
     def run_in_background(self, team: teams.Team, launches: list[Launch], then: list[Launch]) -> None:
-        for note in actions.start_in_background(team, launches, launch.run_in_background):
+        up: set[str] = set()
+
+        def run(one: Launch) -> str:
+            said = launch.run_in_background(one)
+            up.add(one.session_id)
+            return said
+
+        notes = actions.start_in_background(team, launches, run)
+        self.emit("came_up", up)
+        for note in notes:
             self.emit("noted", note)
         if then:
             self.emit("started", then)

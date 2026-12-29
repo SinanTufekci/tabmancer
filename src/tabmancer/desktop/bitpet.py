@@ -3417,7 +3417,7 @@ class Pet(QWidget):
         """Nothing it does or says is in the way of a flight there."""
         life = self.life
         return not (life.action in CALLING or life.carrying or life.gift or life.planned or self.planned is not None
-                    or self.lent or self.at.isNull())
+                    or self.lent or self.at.isNull() or not self.nothing_over())
 
     def raise_up(self, sessions: Collection[str]) -> float | None:
         """Up to closed sessions in Space, to the first of them with room by it: in how many seconds its staff comes down.
@@ -4048,7 +4048,12 @@ class Pet(QWidget):
         keys = QApplication.focusWidget()
         if isinstance(keys, (QLineEdit, QTextEdit, QPlainTextEdit)) and not keys.isReadOnly():  # you are writing
             return False
-        return (not any(isinstance(kid, QDialog) and kid.isVisible() for kid in window.children())
+        return self.nothing_over()
+
+    def nothing_over(self) -> bool:
+        """No dialog, and no card for you to read, over what is in the window."""
+        window = self.stage.window() if self.stage is not None else None
+        return window is not None and (not any(isinstance(kid, QDialog) and kid.isVisible() for kid in window.children())
                 and not any(kid.isVisible() for name in READING for kid in window.findChildren(QWidget, name)))
 
     def look_round(self) -> None:
