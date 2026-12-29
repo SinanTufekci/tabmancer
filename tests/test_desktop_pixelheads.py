@@ -14,7 +14,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
@@ -507,3 +507,80 @@ def test_what_a_reading_tells_of_questions_and_new_teams():
     word = teams.Message(now, "lead", "*", "hi all")
     snap = SimpleNamespace(team_states={"new": team(60, word), "said": team(60, word, word), "old": team(5000), "bad": SimpleNamespace(team=None)})
     assert SM.fresh_teams(snap, now.timestamp()) == {"new"}
+
+
+def in_the_way(space, monkeypatch, boxes):
+    """Team names there, on the screen."""
+    monkeypatch.setattr(space, "labels", {("t", str(k)): box for k, box in enumerate(boxes)})
+    space.scenes.sides(space.clock.at)
+
+
+def beside(space, act, *where):
+    left, top, right, bottom = act.covers(space.scenes.stage.spot(act.key), PH.Place(*where), space.scenes.stage)
+    return QRectF(left, top, right - left, bottom - top)
+
+
+def test_blocks_go_where_no_name_is_and_come_back(space, monkeypatch):
+    know(space, unread={"shop/api": [letter(space, n=n) for n in range(3)]})
+    fly(space, 20)
+    stack = space.scenes.stacks["shop/api"]
+    in_the_way(space, monkeypatch, [])
+    assert stack.where == PH.BESIDE
+    size = beside(space, stack).size()
+    left, right = beside(space, stack), beside(space, stack, PH.RIGHT)
+    in_the_way(space, monkeypatch, [left])
+    assert stack.where == (PH.RIGHT, 0, 0) and beside(space, stack, *stack.where).size() == size
+    shown = stack.show(space.clock.at, space.scenes.stage)
+    assert min(q.x for q in shown.under) > space.scenes.stage.spot("shop/api").x  # drawn there, and it looks there
+    box = space.scenes.shown(stack, space.clock.at).box()
+    assert QRectF(box).intersects(right) and not QRectF(box).intersects(left)
+    in_the_way(space, monkeypatch, [left, right])
+    there = beside(space, stack, *stack.where)
+    assert stack.where not in (PH.BESIDE, (PH.RIGHT, 0, 0)) and there.size() == size
+    hidden = [there.intersected(name) for name in (left, right)]
+    assert sum(h.width() * h.height() for h in hidden) < 0.5 * size.width() * size.height()
+    in_the_way(space, monkeypatch, [])
+    assert stack.where == PH.BESIDE
+
+
+def test_blocks_that_moved_over_are_heard_and_joined_there(space, monkeypatch):
+    know(space, unread={"shop/api": [letter(space)]})
+    fly(space, 20)
+    stack = space.scenes.stacks["shop/api"]
+    in_the_way(space, monkeypatch, [beside(space, stack)])
+    box = space.scenes.pile_box("shop/api")
+    assert space.scenes.pile_at(box.center().x(), box.center().y()) == "shop/api" and box.left() > space.scenes.stage.spot("shop/api").x
+    know(space, unread={"shop/api": [letter(space), letter(space, n=1)]})
+    assert say(space, "shop/lead", "shop/api") == "waits"
+    assert PH._door(1, stack.where) in PH.ARRIVALS and stack.where.side == PH.RIGHT
+    fly(space, 20)
+    assert len(stack.lying()) == 2 and squares(space, stack) == 2 * len(PH._block(0.4)) * len(PH._block(0.4)[0])
+
+
+def test_an_hourglass_goes_to_the_other_side(space, monkeypatch):
+    know(space, unread={"shop/docs": [letter(space)]}, lifts={"shop/docs": space.clock.at + 4000})
+    fly(space, 8)
+    glass = space.scenes.glasses["shop/docs"]
+    in_the_way(space, monkeypatch, [beside(space, glass)])
+    assert glass.where == (PH.RIGHT, 0, 0)
+    assert min(q.x for q in glass.show(space.clock.at, space.scenes.stage).under) > space.scenes.stage.spot("shop/docs").x
+
+
+def test_blocks_over_a_head_take_a_place_of_the_new_zoom(space, monkeypatch):
+    know(space, unread={"shop/api": [letter(space, n=n) for n in range(2)]})
+    fly(space, 20)
+    stack = space.scenes.stacks["shop/api"]
+    stack.where = PH.Place(PH.LEFT, -9, -200)
+    in_the_way(space, monkeypatch, [])
+    assert stack.where == PH.BESIDE
+
+
+def test_moving_the_map_moves_no_blocks_over(space, monkeypatch):
+    know(space, unread={key: [letter(space, n=n) for n in range(4)] for key in ("shop/api", "shop/lead", "blog/post")})
+    fly(space, 20)
+    space.scenes.sides(space.clock.at)
+    was = {key: stack.where for key, stack in space.scenes.stacks.items()}
+    for _ in range(20):
+        space.cam.x += 0.7
+        space.scenes.sides(space.clock.at)
+        assert {key: stack.where for key, stack in space.scenes.stacks.items()} == was

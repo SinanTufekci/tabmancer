@@ -53,6 +53,9 @@ PILED = 140.0  # pixels from its head: no blocks and no glass are farther
 SNAILS = 5  # at the most, the newest questions'
 
 
+Box = tuple[float, float, float, float]  # left, top, right, bottom, on the screen
+
+
 class Spot(NamedTuple):
     """A head on the screen, in pixels."""
 
@@ -93,6 +96,8 @@ def _perch(seconds: float, spot, by, over: bool = True) -> Door:
 
 
 MOST = 5  # blocks in one
+LEFT, RIGHT = -1, 1  # of a head: where they stand, and where when a name or a head is in the way there
+RISES, DROPS, FARTHEST = 2, 2, 42  # or so many places higher or lower at the most, and so many pixels farther out when lower
 
 
 def _stack_spot(r: float, level: float, scale: float = 1.0, cell: float = CELL) -> tuple[float, float]:
@@ -109,14 +114,40 @@ def _glass_spot(r: float, scale: float = 1.0) -> tuple[float, float]:
     return -(r + 21 * scale), r - 1.5 * scale
 
 
-def _door_name(level: int, yours: bool = False) -> str:
-    return f"{'beside you' if yours else 'on the stack'} {level}"
+class Place(NamedTuple):
+    """Where beside a head they stand: which side, how many blocks lower (-: higher), and how much farther out."""
+
+    side: int = LEFT
+    drop: int = 0
+    out: int = 0
+
+    @property
+    def far(self) -> float:
+        """How much less it is wanted than beside the head, at the left."""
+        return (self.side == RIGHT) + abs(self.drop) + (self.out / 5 if self.out > 0 else -self.out / 9)
 
 
-ARRIVALS.update({_door_name(k): _perch(0.62, lambda r, k=k: _stack_spot(r, k), lambda r: (-0.5 * r, -4.6 * r)) for k in range(MOST)})
-ARRIVALS.update({_door_name(k, True): _perch(0.62, lambda r, k=k: _note_spot(r, k), lambda r: (-0.6 * r, -3.6 * r)) for k in range(MOST)})
+BESIDE = Place()
+HATTED = 1.75  # radii: how high over a head's middle its hat and its context's line are passed
+
+
+def _door(level: int, place: Place, yours: bool = False) -> str:
+    """The arriving at that block's place, by its name in ARRIVALS."""
+    name = f"{'beside you' if yours else 'on the stack'} {level}" + ("" if place == BESIDE else f" {tuple(place)}")
+    if name not in ARRIVALS:
+        spot, (x, y) = _note_spot if yours else _stack_spot, (-0.6, -3.6) if yours else (-0.5, -4.6)
+
+        def there(r: float) -> tuple[float, float]:
+            across, down = spot(r, level - place.drop)
+            return place.side * (place.out - across), down
+
+        ARRIVALS[name] = _perch(0.62, there, lambda r: (-place.side * x * r, y * r))
+    return name
+
+
 ARRIVALS["over a sleeper"] = _perch(0.5, lambda r: (0, -2.7 * r), lambda r: (0, -2.6 * r))
 ARRIVALS["into the glass"] = _perch(0.6, lambda r: (_glass_spot(r)[0], r - 34), lambda r: (-10, -3 * r), over=False)
+ARRIVALS["into the glass at the right"] = _perch(0.6, lambda r: (-_glass_spot(r)[0], r - 34), lambda r: (10, -3 * r), over=False)
 ARRIVALS["on the hat"] = _perch(0.46, lambda r: (0, -1.5 * r), lambda r: (0, -4.2 * r))
 CELLS = 2.15  # radii: how far from the speaker its cells stand before they go
 LEAVES["from a cell"] = Door(0, lambda r, way: [(CELLS, 0, 0.5), (CELLS - 0.05, 0, 0.5)], seconds=0.2)
@@ -132,11 +163,19 @@ def _over_the_bridge(gap: float) -> list[tuple[float, float, float]]:
     return [(0, 8, pace), (gap, 8, pace)]
 
 
-WAITS = [_plain(arrive=_door_name(k), lasts=(0.3, 0.3), part=0.7) for k in range(MOST)]
-TELLS = [_plain(arrive=_door_name(k, True), lasts=(0.3, 0.3), part=0.7) for k in range(MOST)]  # to you: it goes as plain words do,
-NEEDS = [replace(KINDS["question"], like="question", arrive=_door_name(k, True), lasts=(0.3, 0.3), part=0.8) for k in range(MOST)]  # or as a question
+def _waits(level: int, place: Place) -> Way:
+    return _plain(arrive=_door(level, place), lasts=(0.3, 0.3), part=0.7)
+
+
+def _tells(level: int, place: Place, needs: bool) -> Way:
+    """To you: it goes as plain words do, or as a question."""
+    arrive = _door(level, place, True)
+    return replace(KINDS["question"], like="question", arrive=arrive, lasts=(0.3, 0.3), part=0.8) if needs else \
+        _plain(arrive=arrive, lasts=(0.3, 0.3), part=0.7)
+
+
 WAKES = _plain(arrive="over a sleeper", lasts=(0.34, 0.34), part=0.8)
-RUNS_DOWN = _plain(arrive="into the glass", lasts=(0.3, 0.3), part=0.8)
+RUNS_DOWN = {side: _plain(arrive=f"into the glass{end}", lasts=(0.3, 0.3), part=0.8) for side, end in ((LEFT, ""), (RIGHT, " at the right"))}
 BRIDGE = replace(KINDS["plain"], like="plain", breath=0.95, lasts=(0.34, 0.34), part=0.85, speed=105, points=_over_the_bridge, quicker=False)
 DIVIDED = replace(KINDS["all"], like="all", leave="from a cell", breath=DIVIDES, lasts=(0.36, 0.36), part=0.8, points=KINDS["plain"].points,
                   aimed=lambda gap, site: [(CELLS * site.ra - site.ra, 0, 0.6), (0.4 * gap, 12, 1.1), (0.7 * gap, 5, 1), (gap, 0, 0.7)])
@@ -222,6 +261,11 @@ class Stage:
         return (cam.x, cam.y, cam.s, self.ratio, *((n.x, n.y, n.half, n.below) for key in keys if (n := nodes.get(key)) is not None))
 
 
+def _over(a: Box, b: Box) -> float:
+    """How much of each other two boxes cover."""
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
 def _square(x: float, y: float, ink: QColor, size: float, scale: float, ratio: float) -> Square:
     return Square(x, y, full_at(ratio, scale) if size >= 1 else SIDE * scale * size, ink)
 
@@ -295,7 +339,20 @@ class Stack(Act):
     def __init__(self, key: str) -> None:
         self.key, self.keys = key, (key,)
         self.blocks: list[Block] = []  # from below
+        self.where = BESIDE
         self.end = math.inf
+
+    def stands(self, stage: Stage) -> tuple:
+        return self.where, *super().stands(stage)
+
+    def covers(self, at: Spot, where: Place, stage: Stage) -> Box:
+        """What it covers there, still."""
+        s, cell = stage.scale, cell_at(stage.ratio, stage.scale)
+        many = min(MOST, len(self.lying()))
+        (x, low), (_, high) = self.spot(at.r, -where.drop, s, cell), self.spot(at.r, max(0, many - 1) - where.drop, s, cell)
+        half = max((len(_block(b.unread.weight)[0]) for b in self.blocks), default=3) * cell / 2 + s
+        x = where.side * (where.out - x)
+        return at.x + x - half, at.y + high - 1.5 * cell - s, at.x + x + half, at.y + low + 1.5 * cell
 
     def tell(self, unread: Sequence[Unread], colour, now: float, quiet: bool) -> None:
         """What is not read now. quiet: nothing of it is shown happening."""
@@ -378,7 +435,7 @@ class Stack(Act):
     def goes(self, b: Block, x: float, y: float, at: Spot, now: float, stage: Stage) -> tuple[float, float, float]:
         """Where one that goes is, from the head's middle, and how far it is gone."""
         u = (now - b.gone) / GOES
-        return mix(x, -2, smooth(u)), mix(y, 2, smooth(u)) - 30 * u * (1 - u), u
+        return mix(x, 2 * self.where.side, smooth(u)), mix(y, 2, smooth(u)) - 30 * u * (1 - u), u
 
     def edge(self, b: Block) -> QColor | None:
         """What is round it."""
@@ -401,7 +458,8 @@ class Stack(Act):
             if level > MOST - 0.5:
                 hidden += 1
                 continue
-            x, y = self.spot(at.r, level, s, cell)
+            x, y = self.spot(at.r, level - self.where.drop, s, cell)
+            x = self.where.side * (self.where.out - x)
             on, soft, u = clamp((now - b.into) / max(0.05, b.on - b.into)), _land(now - b.on) * 1.6 + fall * 1.6, 0.0
             if now > b.gone:
                 x, y, u = self.goes(b, x, y, at, now, stage)
@@ -418,8 +476,8 @@ class Stack(Act):
                         out.under.append(_square(at.x + x + lean * i + (c - (wide - 1) / 2) * cell, at.y + y + soft + (j - 1) * cell,
                                                  tone(b.ink, int(mark)), seen, s, stage.ratio))
         if hidden:  # there are more
-            x, y = self.spot(at.r, MOST, s, cell)
-            out.under += [_square(at.x + x + k * 2 * cell, at.y + y + 1.5 * cell, tone(look.MUTED, 3), 1, s, stage.ratio) for k in (-1, 0, 1)]
+            x, y = self.spot(at.r, MOST - self.where.drop, s, cell)
+            out.under += [_square(at.x + self.where.side * (self.where.out - x) + k * 2 * cell, at.y + y + 1.5 * cell, tone(look.MUTED, 3), 1, s, stage.ratio) for k in (-1, 0, 1)]
         return out
 
     def hold(self, key: str, q: Held, now: float, state: str) -> None:
@@ -427,19 +485,19 @@ class Stack(Act):
             if b.into is not None and b.on > -math.inf:
                 t = now - b.on
                 g = between(-0.05, 0.1, 0.55, GLANCE, t)  # a glance: later
-                q.look(-1, 0.4, g)
-                q.tilt -= 3 * g
+                q.look(self.where.side, 0.4, g)
+                q.tilt += 3 * g * self.where.side
                 q.y += 0.03 * _land(t)
         gone = [b.gone for b in self.blocks if b.gone < math.inf]
         if not gone:
             return
         first, last = min(gone), max(gone)
         on = between(first - 0.5, first - 0.25, last + 0.2, last + 0.5, now)  # now it has time
-        q.look(-0.95, 0.5, on)
-        q.tilt, q.x, q.lid = q.tilt - 8 * on, q.x - 0.10 * on, mix(q.lid, 1, on)
+        q.look(0.95 * self.where.side, 0.5, on)
+        q.tilt, q.x, q.lid = q.tilt + 8 * on * self.where.side, q.x + 0.10 * on * self.where.side, mix(q.lid, 1, on)
         for at in gone:
             t = now - at
-            q.x -= 0.16 * between(-0.12, 0.02, 0.1, 0.3, t)
+            q.x += self.where.side * 0.16 * between(-0.12, 0.02, 0.1, 0.3, t)
             q.tall += 0.10 * between(-0.12, 0.04, 0.16, 0.26, t) - 0.22 * ring(t - 0.26, 2.6, 8)
             q.wide += 0.06 * between(0.2, 0.3, 0.4, 0.6, t)
             q.toss(t - 0.26, 0.3, 0.26)
@@ -718,6 +776,19 @@ class Glass(Act):
         self.inks: list[str] = [look.MUTED]
         self.over = math.inf  # the limit has lifted
         self.quiet = quiet
+        self.where = BESIDE
+
+    def stands(self, stage: Stage) -> tuple:
+        return self.where, *super().stands(stage)
+
+    def lying(self) -> list[str]:
+        return self.inks if self.over == math.inf else []
+
+    def covers(self, at: Spot, where: Place, stage: Stage) -> Box:
+        s, cell = stage.scale, cell_at(stage.ratio, stage.scale)
+        x, y = _glass_spot(at.r, s)
+        x *= -where.side
+        return at.x + x - 4.5 * cell, at.y + y - 12 * cell, at.x + x + 4.5 * cell, at.y + y
 
     @property
     def full(self) -> float:
@@ -752,7 +823,7 @@ class Glass(Act):
         if at is None:
             return out
         x0, y0 = _glass_spot(at.r, s)
-        x0, y0, cell = at.x + x0, at.y + y0, cell_at(stage.ratio, s)
+        x0, y0, cell = at.x - self.where.side * x0, at.y + y0, cell_at(stage.ratio, s)
         t = now - self.over
         shake, bump, away = 4.4 * wag(t - 0.02, 3.2, 5) * s, 5 * between(0, 0.1, 0.12, 0.28, t) * s, smooth((now - self.goes - 0.5) / 0.35)
         built = 1.0 if self.quiet else clamp((now - self.start - 0.1) / self.STAND)
@@ -786,8 +857,8 @@ class Glass(Act):
         sees = now - self.into
         peek = clamp(between(-0.2, 0, 1.1, 1.4, sees) + between(-0.1, 0.1, 0.95, 1.25, now - self.over))
         q.be("woken", rise(0, 0.2, peek))
-        q.look(-1, 0.2, peek)
-        q.tilt -= 5 * peek
+        q.look(self.where.side, 0.2, peek)
+        q.tilt += 5 * peek * self.where.side
         t = now - self.over
         if t <= 0:
             return
@@ -1004,6 +1075,8 @@ class Scenes:
         self.acts: list[Act] = []
         self.met: set[Going] = set()
         self.kept: dict[Act, tuple[object, Shown]] = {}
+        self.chose: dict[str, Place] = {}  # where at each head stands what it has not read, blocks or glass
+        self.sided: tuple | None = None  # what the sides were last looked at for
         self.slept: dict[str, tuple[float, float]] = {}  # who was at rest: since when, and till when (inf: it still is)
 
     # --- what is known
@@ -1039,7 +1112,10 @@ class Scenes:
             sand = key in self.glasses  # that is where they are
             unread = [] if sand else known.unread.get(key, [])
             if unread or key in self.stacks:
-                self.stacks.setdefault(key, Notes(key) if key == YOU else Stack(key)).tell(unread, self.stage.colour, now, quiet or sand)
+                if key not in self.stacks:
+                    self.stacks[key] = Notes(key) if key == YOU else Stack(key)
+                    self.stacks[key].where = self.chose.get(key, BESIDE)
+                self.stacks[key].tell(unread, self.stage.colour, now, quiet or sand)
         self.settle(was, now)
 
     def settle(self, was: dict[Act, Shown], now: float) -> None:
@@ -1054,7 +1130,10 @@ class Scenes:
         if not (self.told and self.on) or not (unread or YOU in self.stacks):
             return
         now, was = self.space.now(), {act: kept[1] for act, kept in self.kept.items()}
-        self.stacks.setdefault(YOU, Notes(YOU)).tell(unread, self.stage.colour, now, not self.space.lively() or not self.space.can_move())
+        if YOU not in self.stacks:
+            self.stacks[YOU] = Notes(YOU)
+            self.stacks[YOU].where = self.chose.get(YOU, BESIDE)
+        self.stacks[YOU].tell(unread, self.stage.colour, now, not self.space.lively() or not self.space.can_move())
         self.settle(was, now)
 
     def answers(self, going: Going) -> None:
@@ -1112,6 +1191,75 @@ class Scenes:
         till = self.known.lifts.get(key)
         return till if till is not None and till - self.ahead > self.space.now() else None
 
+    def places(self, act: Stack | Glass, at: Spot) -> Iterable[Place]:
+        """Where it may stand: beside its head, higher there, over it, or a little lower, past its words."""
+        yield from (Place(side) for side in (LEFT, RIGHT))
+        if not isinstance(act, Stack):
+            return
+        yield from (Place(side, -up) for up in range(1, RISES + 1) for side in (LEFT, RIGHT))
+        scale, cell = self.stage.scale, cell_at(self.stage.ratio, self.stage.scale)
+        (across, low), (_, next_) = act.spot(at.r, 0, scale, cell), act.spot(at.r, 1, scale, cell)
+        yield Place(LEFT, -math.ceil((low + 1.5 * cell + HATTED * at.r) / (low - next_)), round(across))
+        words, (left, *_) = self.stage.words(act.key), act.covers(at, Place(RIGHT), self.stage)
+        out = max(0, math.ceil(words[2] - left + 3)) if words is not None else 0
+        if out <= FARTHEST:
+            yield from (Place(side, drop, out) for drop in range(1, DROPS + 1) for side in (LEFT, RIGHT))
+
+    def sides(self, now: float) -> None:
+        """Each head's blocks, or its glass, at its left; at its right where a name or a head is in the way at the left and
+        less is there. One that something is happening to stays where it is, and one that has chosen moves over only for
+        more than a touch."""
+        acts = [act for act in (*self.stacks.values(), *self.glasses.values()) if act.lying()]
+        if not acts:
+            self.sided = None
+            return
+        space = self.space
+        names = [(box.left() + 2, box.top() + 4, box.right() - 2, box.bottom() - 4) for box in space.labels.values()]
+        spots = {n.key: spot for n in space.space.alive() if (spot := self.stage.spot(n.key)) is not None}
+        still = tuple((act.key, act.where, len(act.lying()), act.moves(now)) for act in acts)
+        key = space.cam.x, space.cam.y, space.cam.s, still, tuple(names), tuple(spots.values())
+        if key == self.sided:
+            return
+        self.sided = key
+        heads = {k: (at.x - at.r, at.y - at.r, at.x + at.r, at.y + at.r) for k, at in spots.items()}
+        there = [(k, box, 1.5) for k, box in heads.items()]
+        there += [(k, words, 1.0) for k in spots if (words := self.stage.words(k)) is not None]
+        there += [("", name, 1.2) for name in names]
+        placed = {act: act.covers(spots[act.key], act.where, self.stage) for act in acts if act.key in spots}
+        wide, tall = space.width(), space.view_height()
+
+        for act, here in list(placed.items()):
+            if act.key in self.chose and act.moves(now) and space.lively():
+                continue
+
+            def cover(box: Box, near: list[tuple[Box, float]]) -> float:
+                left, top, right, bottom = box
+                out = 3.0 * (max(0.0, -left, right - wide) * (bottom - top) + max(0.0, -top, bottom - tall) * (right - left))
+                return out + sum(much * _over(box, other) for other, much in near)
+
+            around = [(other, much) for k, other, much in there if k != act.key or other is not heads[k]]
+            around += [(other, 0.7) for one, other in placed.items() if one is not act]
+            touch = 0.05 * (here[2] - here[0]) * (here[3] - here[1])
+            covered = cover(here, around)
+            if act.where == BESIDE and covered <= touch:
+                continue
+            boxes = {where: act.covers(spots[act.key], where, self.stage) for where in self.places(act, spots[act.key])}
+            reach = tuple(pick(box[k] for box in boxes.values()) for k, pick in enumerate((min, min, max, max)))
+            around = [(other, much) for other, much in around if _over(reach, other)]
+            known = any(where[:2] == act.where[:2] and abs(where.out - act.where.out) <= 6 for where in boxes)
+            least = covered + touch * act.where.far if known else math.inf  # not one at this zoom, with these words
+            best = None
+            for where, box in boxes.items():
+                if (covers := cover(box, around) + touch * where.far) < least - touch / 2:
+                    best, least = (where, box), covers
+            if best is not None:
+                act.where, placed[act] = best
+                for box in (here, best[1]):  # a frame draws only round what moves
+                    space.update(QRectF(box[0] - 8, box[1] - 16, box[2] - box[0] + 16, box[3] - box[1] + 24).toAlignedRect())
+        for act in placed:
+            self.chose[act.key] = act.where
+        self.chose = {k: place for k, place in self.chose.items() if k in spots}
+
     def tidy(self, was: dict[Act, Shown], now: float) -> None:
         """What stood and is gone or another now is drawn anew: no frame does it."""
         still = {act: self.shown(act, now) for act in self.every() if not self.space.lively() or not act.moves(now)}
@@ -1129,6 +1277,7 @@ class Scenes:
             glass = self.glasses.get(key)
             if glass is None or glass.over < math.inf:
                 glass = self.glasses[key] = Glass(key, now, quiet)
+                glass.where = Place(self.chose.get(key, BESIDE).side)
                 glass.from_ = unread[0].at - self.ahead
             glass.till = till - self.ahead
             glass.inks = [self.stage.colour(u.sender) if u.sender else look.MUTED for u in unread]
@@ -1157,7 +1306,7 @@ class Scenes:
         """The special way of a message, if a scene goes with it."""
         nodes = self.space.space.nodes
         if b == YOU and said.note and self.on and isinstance(notes := self.stacks.get(YOU), Notes) and (level := notes.call(a)) >= 0:
-            return "waits", (NEEDS if said.kind == "question" else TELLS)[level]
+            return "waits", _tells(level, notes.where, said.kind == "question")
         if YOU in (a, b) or a not in nodes or b not in nodes or not self.on:
             return None
         one, n = nodes[a], nodes[b]
@@ -1168,11 +1317,11 @@ class Scenes:
         if (crawl := self.snails.get((b, a))) is not None and crawl.answer is None and said.kind != "question":
             return "fetches", SPECIALS["answer.fetches"]
         if b in self.glasses and self.glasses[b].into == math.inf:
-            return "runs down", RUNS_DOWN
+            return "runs down", RUNS_DOWN[self.glasses[b].where.side]
         if n.state == "idle" and said.kind in ("plain", "question", "answer") and now + self.ahead - self.known.rested.get(b, math.inf) > SLEEPS:
             return "wakes", WAKES
         if n.state in BUSY and b in self.stacks and 0 <= (level := self.stacks[b].level(a)) < MOST:
-            return "waits", WAITS[level]
+            return "waits", _waits(level, self.stacks[b].where)
         if one.team and n.team and one.team != n.team:
             return "bridge", BRIDGE
         return None
@@ -1251,6 +1400,8 @@ class Scenes:
         return [box for act in self.every() if act.moves(now) and (box := self.shown(act, now).box()) is not None]
 
     def draw(self, p: QPainter, now: float, over: bool) -> None:
+        if not over:
+            self.sides(now)
         for act in self.every():
             shown = self.shown(act, now)
             if squares := shown.over if over else shown.under:
