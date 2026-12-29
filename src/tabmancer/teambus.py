@@ -202,7 +202,7 @@ def _append(path: Path, data: bytes) -> None:
     on Windows it goes to the end and then writes, in two steps: of two members that sent within the same millisecond the
     second wrote over the first, and both had been told 'Sent'. A handle that may only append is moved to the end by
     Windows itself, in the write (FILE_APPEND_DATA without FILE_WRITE_DATA), so nobody waits and no lock is left behind."""
-    if sys.platform != "win32":
+    if os.name != "nt":
         with path.open("ab", buffering=0) as f:
             written = f.write(data)
     else:
@@ -255,7 +255,7 @@ def _alone(path: Path, seconds: float = 1.0) -> Iterator[bool]:
 
 def _system_lock(fd: int, take: bool) -> bool:
     try:
-        if sys.platform == "win32":
+        if os.name == "nt":
             import msvcrt
 
             os.lseek(fd, 0, os.SEEK_SET)
