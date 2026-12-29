@@ -1,3 +1,5 @@
+# The program code here is under the Apache License 2.0 (LICENSE). The drawing data of the robot in it (its shapes,
+# colours and proportions) is not: all rights reserved, see LICENSE-ROBOT.
 """Bit as the window draws it: bitart's poses, measures and colours, in curves with smooth edges at the size it is
 shown, by Qt's painter. The terminal draws the same poses pixel by pixel (bitart), and stays as it is.
 
