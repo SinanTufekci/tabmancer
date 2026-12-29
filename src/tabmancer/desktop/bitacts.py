@@ -400,6 +400,13 @@ def yes(n: Now) -> Frame:
                          right=hang(12 + 4 * down), blush=True))
 
 
+def bow(n: Now) -> Frame:
+    """After its show: a hand on its chest, the other out to the side, and down for a moment."""
+    down = during(n.t, 0.12, n.t + n.left - 0.15, 0.3)
+    return Frame(replace(_stand(n), squash=1 - 0.05 * down, head_y=6 * down, tilt=5 * down * n.way, look=(0.0, 3 * down), lids=eyes("happy"),
+                         left=reach(47, 66) if down > 0.1 else hang(12), right=hang(12 + 38 * down), blush=True))
+
+
 # --- small things ---------------------------------------------------------------------------------------
 
 def look(n: Now) -> Frame:
@@ -623,12 +630,12 @@ ACTS: dict[str, Callable[[Now], Frame]] = {
     "wave": wave, "jump": jump, "coffee": coffee, "sit": sit, "work": work, "catch": catch, "drop": drop, "cheer": cheer,
     "dance": dance, "spin": spin, "dizzy": dizzy, "petted": petted, "call": call, "ask": ask, "yes": yes, "look": look, "tap": tap,
     "stretch": stretch, "whistle": whistle, "dangle": dangle, "think": think, "idea": idea, "read": read, "fix": fix, "worried": worried,
-    "yawn": yawn, "nod": nod, "sleep": sleep, "wake": wake, "gift": gift,
+    "yawn": yawn, "nod": nod, "sleep": sleep, "wake": wake, "gift": gift, "bow": bow,
 }
 OWN_HOPS = frozenset(("jump", "cheer", "wake"))  # moves that leave the floor by themselves
 FRAMES = {"jump": (24, 24), "cheer": (54, 54), "dance": (72, 72), "yawn": (48, 48), "wake": (30, 30),
           "coffee": (76, 112), "stretch": (62, 62), "spin": (34, 34), "dizzy": (56, 56), "look": (44, 60), "idea": (62, 62), "read": (86, 115),
-          "fix": (93, 93), "gift": (130, 130)}  # how long, where it is not as long as the terminal's
+          "fix": (93, 93), "gift": (130, 130), "bow": (42, 42)}  # how long, where it is not as long as the terminal's
 
 
 def frames(name: str) -> tuple[int, int]:

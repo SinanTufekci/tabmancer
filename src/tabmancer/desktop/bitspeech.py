@@ -449,17 +449,18 @@ class Speech(QWidget):
     # --- said, and gone
 
     def say(self, words: str, colour: str, over: QRect, top_bound: int = 0, off: QRect | None = None,
-            spoken: Spoken | None = None, *, face: bool = True, to: QRect | None = None) -> None:
+            spoken: Spoken | None = None, *, face: bool = True, to: QRect | None = None, flying: bool = False) -> None:
         """words, at over (Bit's picture in the window, or where it would stand); spoken: whom they are about. face: Bit is
         there, and the tail goes to its face. to: where Bit is going. The side is picked as the words come, for there, and
         is theirs to the end unless there is no room on it any more; the bubble stands still while Bit only stirs, and
-        goes softly after it as it leaves."""
+        goes softly after it as it leaves. flying: Bit is on a quick flight, and over is where that ends: the words go
+        there softly, to be read, and Bit comes to them."""
         here = self.isVisible()
         self.words, self.colour, self.spoken = words, colour, spoken
         said = words, spoken, self.sign()
         new = said != self.said_of
         now = time.monotonic()
-        far = here and math.dist(over.center().toTuple(), self.over.center().toTuple()) > LEAP  # it is somewhere else at once
+        far = here and not flying and math.dist(over.center().toTuple(), self.over.center().toTuple()) > LEAP  # it is somewhere else at once
         if new:
             self.said_of = said
             self.lay_out(*said)

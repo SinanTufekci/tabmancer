@@ -474,6 +474,14 @@ to another lane, it carries a picture of the card from its old place to its new 
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
 stands. Press b until it is away, or turn it off in Settings, and there is no Bit in the window.
 
+Let go of it with a flick and it flies: as fast as your hand was, with a line behind it, and it brakes on its jetpack before
+the wall and lands on its feet. Flick it really hard and it goes once round first; straight up, and it stays in the air for a
+while. You can catch it on its way and throw it again. Left alone it does tricks of its own now and then: a figure eight, a
+barrel roll, a loop, a corkscrew across the window, a dive that ends just over the floor, and one with its jetpack off at the
+top; about once an hour two or three in a row, with a bow. **Right-click Bit ▸ Jetpack trick** asks for one at full speed. By
+itself it does none while it says something, somebody waits for you or something is open for you to read, and it keeps off the
+faces in Space. In a small window the tricks are smaller; calm, it does none and drops when let go.
+
 In Space it goes up to the session's head instead, to a free place beside it that covers no face, name or bubble, and
 flies home a few seconds later: it calls when the session needs you, wonders at a question, cheers when it is done, and
 worries when an open session has stopped at a usage limit or lost its connection. With several that need you it goes to

@@ -1661,22 +1661,20 @@ def test_extended_jetpack_hover_suspends_mid_air_tracks_cursor_and_lands_cleanly
     assert calm.start_hover(WIDE, HIGH) is False
 
 
-def test_mouse_fling_bounces_off_walls_and_floors_and_upward_toss_catches_with_jetpack(qapp, stage):
-    # Hard sideways throw bounces off the right wall and settles onto a floor
+def test_a_throw_is_flown_down_to_a_floor_and_an_upward_toss_catches_with_jetpack(qapp, stage):
+    # Thrown hard at the right wall: no bang, no star, off the wall in time and down on its feet
     bit = on(BOTTOM, 80.0)
     bit.y = 30.0
     bit.fling(6.5, -2.5)
     assert bit.action == "fling" and bit.on is None
-    saw_wall = False
     for _ in range(260):
         bit.advance(WIDE, HIGH)
-        bit.picture(ACCENT)
-        if any(ev[0] == "wall" for ev in bit.fx_events):
-            saw_wall = True
-            bit.fx_events.clear()
+        made = bit.picture(ACCENT)
+        assert not [e.kind for e in made.effects if e.kind in ("bang", "star")] and made.pose.eyes != "dizzy"
         if bit.action != "fling":
             break
-    assert saw_wall and bit.on is not None and bit.landed_place is not None and bit.land_bounce > 0
+        assert bit.x < WIDE
+    assert bit.on is not None and bit.landed_place is not None and bit.land_bounce > 0 and bit.eyes == "happy"
 
     # Mostly-vertical upward toss catches itself at the apex into a mid-air jetpack hover!
     toss = on(BOTTOM, 60.0)
@@ -1859,43 +1857,23 @@ def test_right_click_command_menu_and_follow_cursor_and_tricks(qapp, stage):
     assert pet.life.on is not None
 
 
-def test_wall_impact_squash_motion_trails_rings_and_floor_skid(qapp, stage):
-    # Side wall bonk produces vertical stretch squash + bang effect
-    bit = on(BOTTOM, WIDE - 2.0)
-    bit.y = 30.0
-    bit.fling(6.5, -1.0)
-    bit.advance(WIDE, HIGH)
-    assert bit.wall_squash == bitpet.WALL_SQUASH_FRAMES and bit.wall_dir == (-1, 0)
-    bonk = bit.picture(ACCENT)
-    assert bonk.pose.squash > 1.10 and any(e.kind == "bang" for e in bonk.effects)
-
-    # Ceiling bonk produces flat downward squash
-    ceil_bit = on(BOTTOM, 50.0)
-    ceil_bit.y = 1.0
-    ceil_bit.fling(1.0, -5.0)
-    ceil_bit.advance(WIDE, HIGH)
-    assert ceil_bit.wall_squash == bitpet.WALL_SQUASH_FRAMES and ceil_bit.wall_dir == (0, 1)
-    assert ceil_bit.picture(ACCENT).pose.squash < 0.88
-
-    # Motion trails & shock rings paint and clear cleanly on stage during a fast throw
+def test_a_throw_leaves_its_line_and_clears_it_and_breathing_is_smooth(qapp, stage):
+    # The line behind a fast throw paints and clears cleanly on stage
     _host, pet, _ = stage()
     settle(qapp, pet)
     wide, _high = pet.room()
-    pet.life.x = max(0.0, wide - 14.0)  # deterministic right-wall impact regardless of Qt dock titlebar metrics
+    pet.life.x = max(0.0, wide - 14.0)
     pet.life.y = 24.0
-    pet.life.fling(6.8, -1.5)
+    pet.life.fling(-6.8, -1.5)
     saw_trail = False
-    saw_ring = False
-    for _ in range(90):
+    for _ in range(400):
         pet.step()
         pet.ticker.stop()
         if pet.stage.glow.trails:
             saw_trail = True
-        if pet.stage.glow.rings:
-            saw_ring = True
         if pet.life.resting() and not pet.stage.glow.has_fx():
             break
-    assert saw_trail and saw_ring
+    assert saw_trail
     pet.go()
     settle(qapp, pet)
     assert not pet.stage.glow.has_fx() and "frames" not in running(pet)
@@ -2308,7 +2286,7 @@ def test_flights_come_by_the_table_and_never_two_on_end(working):
         life.set_ledges(floors)
         life.put_on("window", 0.5)
         life.next_move(478.0, 270.0)
-        flew.append(life.action in ("hover", "hop"))
+        flew.append(life.action in ("hover", "hop", "stunt"))
         runs += len(flew) > 1 and flew[-1] and flew[-2]
     table = bitoften.AT_WORK if working else bitoften.ABOUT
     fly = sum(bitoften.FLIGHTS.values())

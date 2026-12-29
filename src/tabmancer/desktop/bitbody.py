@@ -224,9 +224,9 @@ class Body:
 
     # --- a frame ---
 
-    def step(self, pose: Pose, gone: float = 0.0, quick: float = 1.0, hard: tuple[str, ...] = ()) -> None:
+    def step(self, pose: Pose, gone: float = 0.0, quick: float = 1.0, hard: tuple[str, ...] = (), dt: float = DT) -> None:
         """A frame on towards this pose. gone: design pixels it was seen to go along its floor; quick: how much
-        quicker it answers (thrown, falling); hard: the parts that are there at once (its body as it lands)."""
+        quicker it answers (thrown, falling); hard: the parts that are there at once (its body as it lands); dt: how long the frame is."""
         wanted = fine(pose)
         if not self.now:
             self.snap(pose)
@@ -263,7 +263,7 @@ class Body:
                 there = there and name not in self.eased
                 continue
             often, ease = SPRINGS[name]
-            stiff, h = TAU * often * quick, DT / PARTS
+            stiff, h = TAU * often * quick, dt / PARTS
             close = CLOSE.get(name, NEAR)
             for i, target in enumerate(aim):
                 value, v = now[i], speed[i]
@@ -271,7 +271,7 @@ class Body:
                     v = (v + stiff * stiff * (target - value) * h) / (1 + 2 * ease * stiff * h)  # holds, however quick
                     value += v * h
                 now[i], speed[i] = value, v
-                there = there and abs(goal[i] - value) < close and abs(v) * DT < close
+                there = there and abs(goal[i] - value) < close and abs(v) * dt < close
         behind = self.now["body"][0] - self.now["turn"][0]
         if abs(behind) > TWIST:
             self.now["body"][0] = self.now["turn"][0] + math.copysign(TWIST, behind)
