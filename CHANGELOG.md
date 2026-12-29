@@ -1,5 +1,12 @@
 # Changelog
 
+## Next
+
+- **Two members that write at the very same moment are both heard.** On Windows one of the two messages could be gone, though both
+  were told *Sent*. It is now said only of a message that stands in the team's log, and one that could not be written says so and
+  keeps your words.
+- Two tabmancers that save a setting, a pin or a team's colour at the same moment no longer undo each other.
+
 ## 0.7.1
 
 - **The snail in Space says what it is.** A question nobody answers has a snail on its way back to who asked. Rest the mouse on it:
