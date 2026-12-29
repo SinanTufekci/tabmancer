@@ -233,6 +233,7 @@ AGAIN = 0.35  # of its landings after a throw, how often it asks for more
 SHOWS = 0.12  # of the tricks you ask for, how often it makes a show of it
 TRAIL = 24.0  # pixels a frame (1,500 a second) from which the line behind a throw thins out sooner
 CONJURE_S = 0.45  # its staff is up where it stands
+CALLING = ("call", "ask", "alarm")  # it wants you
 ERRANDS = ("carry", "catch", "drop")  # its hands are full
 RAISE_S, RITE_S = 0.40, 14.0  # its staff goes up in so many seconds; it stands there at the longest
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
@@ -3408,11 +3409,15 @@ class Pet(QWidget):
 
     # --- closed sessions brought back (raisedesk) ---
 
+    def may_raise(self) -> bool:
+        """Lively: calm, away or with no motion, sessions open as they always did."""
+        return self.way == "pixels" and self.motion == "full" and not self.life.calm
+
     def free_for_rite(self) -> bool:
         """Nothing it does or says is in the way of a flight there."""
         life = self.life
-        return not (life.waiting or life.asking or life.carrying or life.gift or life.planned or self.planned is not None
-                    or self.speech is not None or self.lent or self.at.isNull())
+        return not (life.action in CALLING or life.carrying or life.gift or life.planned or self.planned is not None
+                    or self.lent or self.at.isNull())
 
     def raise_up(self, sessions: Collection[str]) -> float | None:
         """Up to closed sessions in Space, to the first of them with room by it: in how many seconds its staff comes down.

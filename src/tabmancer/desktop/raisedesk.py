@@ -49,13 +49,15 @@ class RaiseDesk(QObject):
         if not ids:
             return
         self.look_for(frozenset(sid for sid in ids if known[sid].cli == "claude"), LOOKS_S + more)
+        if not self.pet.may_raise():
+            return
         raising = self.space.raising
         here = raising.can(ids) if self.in_space() else []
         if not here:
             self.pet.conjure()
             return
         going = raising.busy()
-        after = None if going else self.pet.raise_up(here)
+        after = None if going else self.pet.raise_up(raising.by_middle(here))
         if going:
             raising.begin(here, 0.0, more=more)
         else:

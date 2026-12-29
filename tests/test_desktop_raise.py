@@ -22,7 +22,7 @@ from PySide6.QtCore import QObject, QPointF
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import sessions
-from tabmancer.desktop import bitpet, look, raisedesk, spaceraise
+from tabmancer.desktop import bitpet, frame, look, main, opening, raisedesk, spaceraise
 from tabmancer.desktop import graphspace as G
 from tabmancer.sessions import Status
 
@@ -211,6 +211,9 @@ class FakePet:
     def __init__(self, after=0.5):
         self.after, self.calls = after, []
 
+    def may_raise(self):
+        return self.after is not None
+
     def raise_up(self, ids):
         self.calls.append(tuple(ids))
         return self.after
@@ -268,6 +271,16 @@ def test_out_of_space_only_the_staff_goes_up_and_nobody_new_is_no_matter(space, 
     assert not pet.calls and not desk.looks
     desk.begin({"api-id"}, snap(api_id=Status.DONE))
     assert pet.calls == ["conjure"] and not space.raising.busy()
+    desk.settle(5)
+
+
+def test_calm_or_away_they_open_as_they_always_did(space, monkeypatch):
+    monkeypatch.setattr(sessions, "_registry_sessions", list)
+    pet = FakePet(None)
+    desk = desk_of(space, pet)
+    desk.begin({"api-id"}, snap(api_id=Status.DONE))
+    space.reading("api-id")
+    assert not pet.calls and not space.raising.busy() and space.fx == ["api-id"]
     desk.settle(5)
 
 
@@ -333,3 +346,90 @@ def test_picked_up_on_its_way_it_is_not_at_it_any_more():
     fly(b, 0.3)
     b.lift()
     assert not b.at_rite()
+
+
+# --- in the window ---------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def window(qapp, monkeypatch, tmp_path):
+    monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
+    with frame.made_up_world(True):
+        shown = main.MainWindow(start=False, demo=True, workspace="classic")
+        shown.resize(1500, 900)
+        shown.show()
+        shown.apply_workspace("canvas", save=False)
+        shown.canvas_scope_changed(True)
+        shown.poll()
+        until(qapp, lambda: not shown.waiting and shown.snap is not None and shown.teams.space.raising.node("pcb-router") is not None)
+        until(qapp, lambda: not shown.pet.at.isNull())
+        yield shown
+        shown.settle()
+        shown.close()
+        shown.deleteLater()
+
+
+def until(qapp, so, seconds=20.0):
+    till = time.monotonic() + seconds
+    while not so() and time.monotonic() < till:
+        qapp.processEvents()
+        time.sleep(0.005)
+    assert so(), "it never came"
+
+
+def test_the_tab_is_asked_for_before_anything_moves(qapp, window, monkeypatch):
+    raising, asked = window.teams.space.raising, []
+    monkeypatch.setattr(opening, "open_tabs", lambda launches: asked.append(
+        ([one.session_id for one in launches], raising.busy(), window.pet.life.at_rite())) or [])
+    window.opener.open([window.snap.sessions["pcb-router"]], window.snap)
+    until(qapp, lambda: raising.busy())
+    assert asked == [(["pcb-router"], False, False)]
+    window.opener.open([window.snap.sessions["pcb-router"]], window.snap)  # Enter again: opened once
+    window.opener.settle()
+    qapp.processEvents()
+    assert len(asked) <= 2 and list(raising.rising) == ["pcb-router"]
+    raising.came(["pcb-router"])
+    until(qapp, lambda: not raising.busy())
+    assert raising.node("pcb-router").live and not window.pet.life.at_rite()
+
+
+def test_a_tab_that_does_not_open_raises_nobody(qapp, window, monkeypatch):
+    def refuses(launches):
+        raise OSError("no terminal")
+
+    monkeypatch.setattr(opening, "open_tabs", refuses)
+    window.opener.open([window.snap.sessions["pcb-router"]], window.snap)
+    window.opener.settle()
+    qapp.processEvents()
+    assert not window.teams.space.raising.busy() and window.pet.life.action not in ("rite", "conjure")
+
+
+@pytest.mark.parametrize("how", ["picked up", "another page", "minimised"])
+def test_in_the_window_what_comes_in_between_leaves_nothing_behind(qapp, window, monkeypatch, how):
+    raising = window.teams.space.raising
+    monkeypatch.setattr(opening, "open_tabs", lambda launches: [])
+    window.opener.open([window.snap.sessions["pcb-router"]], window.snap)
+    until(qapp, lambda: raising.busy())
+    if how == "picked up":
+        window.pet.life.lift()
+        raising.came(["pcb-router"])
+        until(qapp, lambda: not raising.busy())
+        assert raising.node("pcb-router").live
+    elif how == "another page":
+        window.canvas.set_mode("list")
+        until(qapp, lambda: not raising.busy(), 3)
+    else:
+        window.showMinimized()
+        until(qapp, lambda: not raising.busy(), 3)
+        window.showNormal()
+    assert not window.pet.life.at_rite()
+
+
+def test_on_the_table_only_its_staff_goes_up(qapp, window, monkeypatch):
+    monkeypatch.setattr(opening, "open_tabs", lambda launches: [])
+    window.canvas.set_mode("list")
+    qapp.processEvents()
+    window.pet.life.rest()
+    window.opener.open([window.snap.sessions["pcb-router"]], window.snap)
+    until(qapp, lambda: window.pet.life.action == "conjure", 5)
+    assert not window.teams.space.raising.busy()
