@@ -40,9 +40,13 @@ COLLECT_MS = 1000  # how often the GUI thread looks whether Python's cycle colle
 # counts no older generation (its get_threshold is (2000, 10, 0) and get_count's last stays 0).
 MIDDLE_EVERY = 10
 FULL_EVERY = 100
-# Seconds from what was loaded set aside (Collector.loaded) to it being looked through again in a quiet moment: the first
-# time soon, the days kept back and the rest read by then, later once an hour.
+# Seconds from what was loaded set aside (Collector.loaded) to what was read since (the days kept back and the rest) being
+# set aside too, and from then to all of it being looked through again, once an hour: each in a quiet moment (Collector.quiet).
 LOOK_SOON, LOOK_AGAIN = 60.0, 3600.0
+# Seconds it waits for a moment in which nothing moves; past the first any in which nobody is at the window will do, past the
+# second any at all.
+LATE, TOO_LATE = 1800.0, 7200.0
+BUSY, ALONE, QUIET = 0, 1, 2  # somebody is at the window; nobody is, but something in it moves; nobody would see it stop
 
 
 class Collector(QObject):
@@ -65,6 +69,7 @@ class Collector(QObject):
         self.was_on = True
         self.young = 0  # the youngest generation's collections here
         self.look_at: float | None = None  # when what is set aside may be looked through again; None: nothing is
+        self.whole = False  # all of it then, not only what came since
         self.timer = QTimer(self)
         self.timer.setInterval(COLLECT_MS)
         self.timer.timeout.connect(self.check)
@@ -89,7 +94,7 @@ class Collector(QObject):
         if not self.held:
             self.timer.stop()
             if self.look_at is not None:
-                self.look_at = None
+                self.look_at, self.whole = None, False
                 gc.unfreeze()
             gc.collect()
             if self.was_on:
@@ -100,15 +105,20 @@ class Collector(QObject):
         if self.held and self.look_at is None:
             self._set_aside(LOOK_SOON)
 
-    def quiet(self) -> None:
-        """Nothing moves and nobody is at the window: the moment to look through what is set aside, if it is due."""
-        if self.look_at is not None and time.monotonic() >= self.look_at:
+    def quiet(self, moment: int = QUIET) -> None:
+        """Whether this is a moment for it (BUSY, ALONE or QUIET), told now and then: what is set aside is looked through
+        if that is due, a third of a second and more without a frame. The longer it waits, the less it asks for."""
+        if self.look_at is None or (late := time.monotonic() - self.look_at) < 0:
+            return
+        if moment >= (QUIET if late < LATE else ALONE if late < TOO_LATE else BUSY):
             self._set_aside(LOOK_AGAIN)
 
     def _set_aside(self, again: float) -> None:
-        gc.unfreeze()
+        if self.whole:
+            gc.unfreeze()
         gc.collect()  # first, so that no garbage is kept
         gc.freeze()
+        self.whole = again == LOOK_AGAIN  # the time after the first: only what was read since
         self.look_at = time.monotonic() + again
 
     def check(self) -> None:
