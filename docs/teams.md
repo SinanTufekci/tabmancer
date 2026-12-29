@@ -50,7 +50,7 @@ Claude Code 2.1.317 in `-p` runs: the lock stayed after the session ended).
   docs ask rather than guess; research changes no files and reports with its sources.
 - **Improve the goal (`Ctrl+E`).** Claude rewrites the goal clearer (what is to be done, what
   must hold, when it is done, as far as you said it), keeping its lines; `Ctrl+Z` in the box puts
-  yours back. Every member is given all of it, so a clear goal pays several times over.
+  yours back. In the window it knows the project's files and may [ask what you left open](using.md#fresh-sessions). Every member is given all of it, so a clear goal pays several times over.
 - **Suggest (`Ctrl+R`).** With the goal and the folder written, Claude reads the goal, the
   project's files (from git, folder by folder; else its top level) and the start of its README,
   and suggests how many members the work needs and why (2 to 8 besides a lead, as few as can
@@ -59,7 +59,8 @@ Claude Code 2.1.317 in `-p` runs: the lock stayed after the session ended).
   lead line only when the parts depend on each other so much that someone must hand out the work
   (else they are peers). Where the lead decides, the size goes into *At most* instead and the
   lead still picks the members. One `claude -p` call on your plan, with your default model at a
-  medium effort, and no tools; it is yours to change after.
+  medium effort, and no tools; it is yours to change after. In the window it says the other way
+  too, one session instead of a team, and `Ctrl+Shift+R` takes its plan back.
 - **A team at work in the project.** The form says so (`▲ shop (3 open) at work in this
   project`), and `Ctrl+R` tells Claude of that team too (who leads it, its goal, each member's
   part and files), which first decides how the goal stands to it:

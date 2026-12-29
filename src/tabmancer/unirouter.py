@@ -19,7 +19,7 @@ import contextlib
 import os
 import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import agy, clis, newforms, picks, router, summarize, teams, usage
@@ -32,7 +32,10 @@ EFFORT = teams.SUGGEST_EFFORT
 TIMEOUT = 180
 MIN_WORDS = 3
 MAX_CHARS = 8000
-MAX_WHY = 160
+MAX_WHY = 160  # characters; asked for in WHY_WORDS
+WHY_WORDS = 20
+MAX_OTHER = 3  # members of the team offered beside a single session
+NEARLY = 90  # percent used from which a limit that does not reset soon is nearly out
 MAX_MEMBERS = 6
 QUOTA_MAX_AGE = 30 * 60  # seconds: reuse cached plan limits up to this old
 
@@ -45,10 +48,13 @@ MODEL_LINE = re.compile(r"^[\s*_#>-]*model[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
 EFFORT_LINE = re.compile(r"^[\s*_#>-]*effort[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
 CONTEXT_LINE = re.compile(r"^[\s*_#>-]*(?:context|cap)[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
 ADVISOR_LINE = re.compile(r"^[\s*_#>-]*advisor[\s*_]*:[\s*_]*(.+)$", re.IGNORECASE)
-NON_MEMBER_LINE = re.compile(
-    r"^[\s*_#>-]*(?:decision|cli|pick|team\s*name|team\s*size|why|model|effort|context|cap|advisor|format|note|summary)[\s*_]*:",
-    re.IGNORECASE,
-)
+FIELD_LINE = re.compile(r"^[\s*_#>-]*(?:decision|pick|team\s*name|team\s*size|why|otherwise)[\s*_]*:", re.IGNORECASE)
+# These may be a member's name too ("cli: the other CLIs' gaps [src/cli] @sonnet"): _is_member tells by what follows.
+FIELD_OR_MEMBER = re.compile(r"^[\s*_#>-]*(cli|model|effort|context|cap|advisor|format|note|summary)[\s*_]*:[\s*_]*(.*)$",
+                             re.IGNORECASE)
+FIELD_VALUE = re.compile(r"^[`'\"(<]*(?:claude|agy|antigravity|codex|gemini|gpt|default|none|auto|\d|o\d|"
+                         + "|".join((*picks.MODELS, *picks.EFFORTS)) + r")\b", re.IGNORECASE)
+OTHER_LINE = re.compile(r"^[\s*_#>-]*otherwise[\s*_]*(?::[\s*_]*(.*?))?[\s*_]*$", re.IGNORECASE)
 BOLD_MEMBER_PREFIX = re.compile(r"^(\s*(?:[-*•]|\d+[.)])?\s*)[`*_]+([^\W\d_][\w-]*)[`*_]+(\s*:\s*)", re.UNICODE)
 FORMAT_PREFIX = re.compile(r"^format\s+[a-d]\s*[—–:-]\s*", re.IGNORECASE)
 CLI_WORD = re.compile(r"\b(claude(?:\s+code)?|agy|antigravity|codex)\b", re.IGNORECASE)
@@ -89,6 +95,7 @@ class QuotaSnapshot:
     agy_why: str = ""
     claude_full: bool = False
     codex_full: bool = False
+    claude_out: tuple[str, ...] = ()  # models at a limit of their own ("week Fable"): the others are not held by it
 
 
 @dataclass(frozen=True)
@@ -107,6 +114,7 @@ class Plan:
     to: str = ""
     message: str = ""
     guessed: bool = False
+    other: Plan | None = None  # the other way, to switch to without asking again: a team for a single session, one for a team
 
 
 def worth_routing(text: str) -> bool:
@@ -125,6 +133,25 @@ def _active_full(limits: list[usage.Limit], now: datetime) -> bool:
     return any(lim.percent >= 100 and (lim.resets is None or lim.resets > now) for lim in limits)
 
 
+def _nearly_out(limits: list[usage.Limit], now: datetime) -> bool:
+    """One is NEARLY used up, and not about to reset: within an hour for a window of hours, a day for a week."""
+    return any(lim.percent >= NEARLY and (lim.resets is None or lim.resets - now > (
+        timedelta(hours=1) if usage.short_window(lim.label) else timedelta(days=1))) for lim in limits)
+
+
+def _flag(limits: list[usage.Limit], now: datetime) -> str:
+    """What is said of a CLI by the limits all of its models share."""
+    if _active_full(limits, now):
+        return " [AT LIMIT — avoid if another CLI has room]"
+    return " [NEARLY OUT — only small work here, prefer another CLI with room]" if _nearly_out(limits, now) else ""
+
+
+def _own_model(limit: usage.Limit) -> str:
+    """The Claude model a limit is for alone ('week Fable' -> 'fable'); '' for one that all of them share."""
+    found = picks.FAMILY.search(limit.label)
+    return found[1].lower() if found else ""
+
+
 def read_quotas(enabled_clis: list[str] | tuple[str, ...] | None = None, refresh_agy: bool = False,
                 now: datetime | None = None) -> QuotaSnapshot:
     """Read live cached limits for every enabled CLI (optionally refreshing agy's free /usage first)."""
@@ -134,16 +161,25 @@ def read_quotas(enabled_clis: list[str] | tuple[str, ...] | None = None, refresh
     lines: list[str] = []
     claude_full = False
     codex_full = False
+    claude_out: list[str] = []
     agy_available = False
     agy_model = ""
     agy_why = ""
 
     if "claude" in enabled:
         claude_lims = [lim for lim in cached if usage.split_label(lim.label)[0] == "claude"]
-        claude_full = _active_full(claude_lims, now)
+        shared = [lim for lim in claude_lims if not _own_model(lim)]
+        claude_full = _active_full(shared, now)
         if claude_lims:
             parts = ", ".join(_fmt_limit(lim, now) for lim in claude_lims)
-            flag = " [AT LIMIT — avoid if another CLI has room]" if claude_full else ""
+            flag = _flag(shared, now)
+            for lim in claude_lims:
+                if model := _own_model(lim):
+                    if _active_full([lim], now):
+                        claude_out.append(model)
+                        flag += f" [{model} AT LIMIT — never pick {model}; the other Claude models are free of this limit]"
+                    elif _nearly_out([lim], now):
+                        flag += f" [{model} nearly out — pick {model} only for small work]"
             lines.append(f"- claude (Claude Code): {parts}{flag}")
         else:
             lines.append("- claude (Claude Code): limits unknown (available)")
@@ -171,6 +207,8 @@ def read_quotas(enabled_clis: list[str] | tuple[str, ...] | None = None, refresh
                     parts.append(f"{item['name']} unknown")
             allowed = ", ".join(agy.selectable_models())
             detail = ", ".join(parts) if parts else (agy.label(model) or agy.name(model))
+            if _nearly_out(agy.bar_limits(now=agy_now), now.astimezone().replace(tzinfo=None) if now.tzinfo else now):
+                detail += " [NEARLY OUT — only small work here, prefer another CLI with room]"
             lines.append(f"- agy (Antigravity): {detail}; active pick {model} (allowed models ONLY: {allowed}; "
                          "never Claude models, never Argon)")
         else:
@@ -187,13 +225,14 @@ def read_quotas(enabled_clis: list[str] | tuple[str, ...] | None = None, refresh
         codex_full = _active_full(codex_lims, now)
         if codex_lims:
             parts = ", ".join(_fmt_limit(lim, now) for lim in codex_lims)
-            flag = " [AT LIMIT — avoid if another CLI has room]" if codex_full else ""
+            flag = _flag(codex_lims, now)
             lines.append(f"- codex (Codex): {parts}{flag}")
         else:
             lines.append("- codex (Codex): limits unknown (available; uses default OpenAI model or -m gpt-*/o*)")
 
     return QuotaSnapshot(enabled=enabled, lines=tuple(lines), agy_available=agy_available,
-                         agy_model=agy_model, agy_why=agy_why, claude_full=claude_full, codex_full=codex_full)
+                         agy_model=agy_model, agy_why=agy_why, claude_full=claude_full, codex_full=codex_full,
+                         claude_out=tuple(claude_out))
 
 
 def _folder_context(folders: list[str]) -> str:
@@ -265,7 +304,7 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
         "- Put a `lead:` line only when parts depend on each other and need coordination/review; omit `lead:` for "
         "independent peers.\n"
         "- Choose CLIs wisely across enabled CLIs using live quotas and task fit: avoid any CLI that is AT LIMIT or "
-        "UNAVAILABLE; in a team, you MAY mix CLIs (e.g. Claude lead/complex design with @agy or @codex workers, "
+        "UNAVAILABLE, and give one that is NEARLY OUT small work only; in a team, you MAY mix CLIs (e.g. Claude lead/complex design with @agy or @codex workers, "
         "reviewers, tests, or research) to save quota and run efficiently.\n"
         f"- {router.GUIDE}\n"
         f"- {router.CAP_GUIDE}\n"
@@ -277,8 +316,8 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
         "- For `codex`: use `default` or an OpenAI model (e.g. `gpt-5.4`, `o3`). In team lines tag `@codex` "
         "(optionally with an OpenAI model).\n"
         "- Name specialist team members `review`, `tests`, `docs`, or `research` when they play those roles.\n\n"
-        "Answer using ONE of these exact formats (nothing outside it; keep `Why:` to one concise sentence in the "
-        "language of the task):\n\n"
+        "Answer with your plan in ONE of these exact formats, then the `Otherwise:` block told below, and nothing else. "
+        f"Every `Why:` is one short sentence of at most {WHY_WORDS} words, in the language of the task.\n\n"
         "Format A — Single session:\n"
         "Decision: single\n"
         f"CLI: <{'|'.join(usable_clis)}>\n"
@@ -298,6 +337,12 @@ def build_prompt(goal: str, folders: list[str], working: list[tuple[teams.Team, 
            "Decision: <team> has it\n"
            "Why: <one short sentence>\n"
            "To <session-name>: <one-line message for the lead or relevant peer>\n" if working else "")
+        + "\nAfter the plan, the other way, so that the user can choose it instead:\n"
+        "Otherwise:\n"
+        f"<Format B in full when your plan is a single session, with at most {MAX_OTHER} member lines, kept short; Format A in full "
+        "when it is a team. Its `Why:` says what that way is better at>\n"
+        "When the task is too small to split between sessions, write only `Otherwise: none`. Decide the plan first, as if "
+        "this block were not asked for.\n"
     )
 
 
@@ -359,6 +404,14 @@ def _match_agy_model(text: str, effort_hint: str = "", default_model: str = "") 
     return ""
 
 
+def _with_room(model: str, quotas: QuotaSnapshot) -> str:
+    """A Claude model, or the nearest one below it (else above) when it is at a limit of its own."""
+    if model not in quotas.claude_out:
+        return model
+    ranked = sorted(picks.RANKS, key=lambda one: (picks.RANKS[one] > picks.RANKS[model], abs(picks.RANKS[one] - picks.RANKS[model])))
+    return next((one for one in ranked if one not in quotas.claude_out), "")
+
+
 def _sanitize_member(member: teams.Member, quotas: QuotaSnapshot) -> teams.Member:
     """Enforce enabled CLIs, agy chain/quota rules, and Codex model rules on one suggested member."""
     cli = member.cli if member.cli in quotas.enabled else _fallback_cli(quotas)
@@ -375,7 +428,7 @@ def _sanitize_member(member: teams.Member, quotas: QuotaSnapshot) -> teams.Membe
         model = member.model if teams.CODEX_MODEL.match(member.model or "") else ""
         return replace(member, cli="codex", model=model, effort="")
     # Claude Code member
-    model = member.model.lower() if (member.model or "").lower() in picks.MODELS else ""
+    model = _with_room(member.model.lower() if (member.model or "").lower() in picks.MODELS else "", quotas)
     effort = member.effort.lower() if (member.effort or "").lower() in picks.EFFORTS else ""
     return replace(member, cli="claude", model=model, effort=effort)
 
@@ -417,20 +470,67 @@ def _parse_single_pick(pick_text: str, cli: str, quotas: QuotaSnapshot) -> tuple
     adv_match = ADVISOR_TAG.search(pick_text)
     cleaned = ADVISOR_TAG.sub("", pick_text)
     model, effort, cap = router._named(cleaned)
+    model = _with_room(model, quotas)
     advisor = adv_match.group(1).lower() if adv_match else ""
-    if advisor not in picks.ADVISORS or not picks.advisor_ok(model, advisor):
+    if advisor not in picks.ADVISORS or advisor in quotas.claude_out or not picks.advisor_ok(model, advisor):
         advisor = ""
     return "claude", picks.Pick(model, effort, cap or picks.default_cap(), advisor)
 
 
 def _clean_why(raw: str) -> str:
-    said = " ".join(raw.split()).rstrip(" .*_")
-    return said if len(said) <= MAX_WHY else said[:MAX_WHY - 1].rstrip() + "…"
+    return teams.cut(raw.rstrip(" .*_"), MAX_WHY)  # a longer one ends at a word
 
 
 def _normalize_member_row(row: str) -> str:
     """Strip markdown emphasis around member names ('- **api**: ...' -> '- api: ...')."""
     return BOLD_MEMBER_PREFIX.sub(r"\1\2\3", row)
+
+
+def _is_member(row: str, after_member: bool) -> bool:
+    """A member's line ("cli: the other CLIs' gaps [src/cli] @sonnet"), not one of the answer's own fields ("CLI: claude").
+    Where a name is both, what follows tells: a member has its files or its @tags after its part, or stands
+    among the members (after_member) with a part in words."""
+    if not teams.MEMBER_LINE.match(row) or FIELD_LINE.match(row):
+        return False
+    both = FIELD_OR_MEMBER.match(row)
+    if both is None:
+        return True
+    value = both[2].strip()
+    part = teams._split_tags(value)[0].strip()
+    if teams.OWNS.search(part):
+        return True
+    words, field_like = len(part.split()) > 3, FIELD_VALUE.match(part) is not None
+    if part != value:
+        return bool(part) and (words or not field_like)
+    return after_member and words and not field_like and both[1].lower() in ("cli", "model", "effort", "context", "cap")
+
+
+def _told_apart(rows: list[str]) -> tuple[list[str], list[str]]:
+    """An answer's lines as (its members', the others)."""
+    members: list[str] = []
+    others: list[str] = []
+    for row in map(_normalize_member_row, rows):
+        ours = _is_member(row, bool(members)) and not teams.TO_LINE.match(row) and not teams.SIZE_LINE.match(row)
+        (members if ours else others).append(row)
+    return members, others
+
+
+def _two_plans(rows: list[str]) -> tuple[list[str], list[str]]:
+    """The answer's plan and the other way after it: from `Otherwise:` on, or from a second `Decision:`."""
+    decided = False
+    for at, row in enumerate(rows):
+        other = OTHER_LINE.match(row)
+        if other and any(before.strip() for before in rows[:at]):
+            rest = rows[at + 1:]
+            said = other[1] or ""
+            if said and not any(map(DECISION_LINE.match, [said, *rest])):
+                said = f"Decision: {said}"  # "Otherwise: new team"
+            return rows[:at], [said, *rest]
+        if DECISION_LINE.match(row):
+            if decided:
+                return rows[:at], rows[at:]
+            decided = True
+    return rows, []
 
 
 def _parse_decision(decided: str, at: dict[str, teams.Team]) -> tuple[str, teams.Team | None]:
@@ -481,8 +581,27 @@ def _extract_single_pick_text(rows: list[str]) -> str:
 
 def parse_plan(answer: str, quotas: QuotaSnapshot, working: list[teams.Team] | None = None,
                taken: set[str] | None = None, goal: str = "") -> Plan | None:
-    """Parse the unified router's response into a sanitized Plan, or None if unreadable."""
-    rows = [row for row in answer.splitlines() if not row.strip().startswith("```")]
+    """Parse the unified router's response into a sanitized Plan, or None if unreadable. The other way it gives goes
+    into Plan.other under the same rules; one that is missing, unreadable or of the same kind leaves the plan as it is."""
+    first, second = _two_plans([row for row in answer.splitlines() if not row.strip().startswith("```")])
+    plan = _parse_one(first, quotas, working, taken, goal)
+    said = next((found[1] for found in map(DECISION_LINE.match, second) if found), None)
+    if plan is None or not second or said is not None and not _parse_decision(said, {})[0]:  # "none" too
+        return plan
+    try:
+        other = _parse_one(second, quotas, None, taken, goal)
+    except summarize.SummaryError:
+        other = None
+    if other is None or other.kind not in (SINGLE, NEW_TEAM) or other.kind == plan.kind:
+        return plan
+    return replace(plan, other=other if other.why else replace(other, why=OTHER_WHY[other.kind]))
+
+
+OTHER_WHY = {SINGLE: "one session does it all, one step after the other", NEW_TEAM: "its parts can go on at the same time"}
+
+
+def _parse_one(rows: list[str], quotas: QuotaSnapshot, working: list[teams.Team] | None, taken: set[str] | None,
+               goal: str) -> Plan | None:
     decided = next((m.group(1).strip(" `'\"*_") for m in map(DECISION_LINE.match, rows) if m), "")
     why_raw = next((m.group(1) for m in map(WHY_LINE.match, rows) if m), "")
     why = _clean_why(why_raw)
@@ -494,8 +613,7 @@ def parse_plan(answer: str, quotas: QuotaSnapshot, working: list[teams.Team] | N
         is_add = kind == ADD_TO
         told = next((i for i, row in enumerate(rows) if teams.TO_LINE.match(row)), None)
         body = rows if told is None else rows[:told]
-        norm_body = [_normalize_member_row(row) for row in body]
-        raw_members = [row for row in norm_body if teams.MEMBER_LINE.match(row) and not NON_MEMBER_LINE.match(row)]
+        raw_members, _ = _told_apart(body)
         members = [_sanitize_member(m, quotas) for m in teams.parse_members("\n".join(raw_members))]
         to, message = "", ""
         if told is not None:
@@ -519,18 +637,15 @@ def parse_plan(answer: str, quotas: QuotaSnapshot, working: list[teams.Team] | N
         return Plan(kind=HAS_IT, why=why, team=target.name, to=to_name, message=message)
 
     # 2. Single session (never falls through to team parsing if Decision explicitly said single)
-    cli_raw = next((m.group(1).strip() for m in map(CLI_LINE.match, rows) if m), "")
-    pick_raw = _extract_single_pick_text(rows)
+    raw_members, fields = _told_apart(rows)
+    cli_raw = next((m.group(1).strip() for m in map(CLI_LINE.match, fields) if m), "")
+    pick_raw = _extract_single_pick_text(fields)
     if kind == SINGLE or (not kind and pick_raw):
         cli = _parse_cli(cli_raw) or newforms.default_cli()
         cli, pick = _parse_single_pick(pick_raw, cli, quotas)
         return Plan(kind=SINGLE, why=why, cli=cli, pick=pick)
 
     # 3. New team
-    norm_rows = [_normalize_member_row(row) for row in rows]
-    raw_members = [row for row in norm_rows if teams.MEMBER_LINE.match(row)
-                   and not NON_MEMBER_LINE.match(row)
-                   and not any(p.match(row) for p in (teams.TO_LINE, teams.SIZE_LINE))]
     parsed = teams.parse_members("\n".join(raw_members), lead_ok=True)
     if kind == NEW_TEAM or parsed:
         if not parsed:
@@ -553,7 +668,8 @@ def guess_plan(goal: str, folders: list[str], quotas: QuotaSnapshot, taken: set[
     """Heuristic single-vs-team fallback when the router model cannot be reached or answered unreadably.
 
     Always honors enabled CLIs and live quota constraints, and sets `guessed=True` so the UI displays
-    it as a fallback and lets the user retry with Ctrl+R.
+    it as a fallback and lets the user retry with Ctrl+R. The other way (Plan.other) goes along where the text
+    names two parts or more.
     """
     clean_folders = [f for f in folders if f]
     bullets = [line.strip() for line in goal.splitlines() if BULLET_ITEM.match(line) and len(line.split()) >= 3]
@@ -567,7 +683,8 @@ def guess_plan(goal: str, folders: list[str], quotas: QuotaSnapshot, taken: set[
         or len(bullets) >= 3
         or (len(areas) >= 3 and words >= 15)
     )
-    if should_team:
+
+    def team() -> Plan:
         chosen_areas = areas[:MAX_MEMBERS]
         if len(chosen_areas) < 2:
             chosen_areas = [(f"part-{i + 1}", teams.cut(b.lstrip("-*•0123456789.) "), 70))
@@ -599,9 +716,10 @@ def guess_plan(goal: str, folders: list[str], quotas: QuotaSnapshot, taken: set[
     cli = _fallback_cli(quotas)
     if not cli:
         raise summarize.SummaryError(quotas.agy_why or "No enabled CLI has quota right now.")
+    could_be_team = len(clean_folders) <= 1 and (len(areas) >= 2 or len(bullets) >= 2)
     guessed_route = router.guess(goal)
     if cli == "claude":
-        pick = guessed_route.pick
+        pick = replace(guessed_route.pick, model=_with_room(guessed_route.pick.model, quotas))
     elif cli == "agy":
         preferred = agy.with_effort(quotas.agy_model, guessed_route.pick.effort, strict=True) if quotas.agy_model else ""
         resolved, _ = agy.resolve(preferred or quotas.agy_model)
@@ -609,7 +727,10 @@ def guess_plan(goal: str, folders: list[str], quotas: QuotaSnapshot, taken: set[
     else:
         pick = picks.Pick("")
     why = _clean_why(f"{prefix}focused task fits a single {clis.label(cli)} session")
-    return Plan(kind=SINGLE, why=why, cli=cli, pick=pick, guessed=True)
+    single = Plan(kind=SINGLE, why=why, cli=cli, pick=pick, guessed=True)
+    if should_team:
+        return replace(team(), other=single)
+    return replace(single, other=team() if could_be_team else None)
 
 
 def suggest_plan(goal: str, folders: list[str], working: list[tuple[teams.Team, set[str]]] | None = None,

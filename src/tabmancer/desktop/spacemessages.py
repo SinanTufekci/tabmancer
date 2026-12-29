@@ -248,7 +248,7 @@ class Messages:
         yours_to: dict[int, str] = {}  # your words in it, by their place
         # The teams known first: a message of theirs is not lost to the first look at the other team it is in.
         for team, own, said in sorted(all_said(snap), key=lambda told: told[0] not in self.seen):
-            short = (len(said), said[-1].at, said[-1].sender, said[-1].receiver, said[-1].text) if said else (0,)
+            short = (len(said), sum(not m.delivered for m in said), said[-1].at, said[-1].sender, said[-1].receiver, said[-1].text) if said else (0,)
             if self.looked.get(team) == short:
                 continue
             self.looked[team] = short
@@ -316,6 +316,9 @@ class Messages:
             return [yours(b, m.text, len(ends), nth, letters=letters, picture=picture) for nth, (_, b) in enumerate(ends)]
         fits = not to_all and self.talks.last.get((b, a), (0.0, ""))[1] == messagekind.QUESTION
         what = self.talks.hear(a, f"{team}/*" if to_all else b, m.at.timestamp(), m.text, m.summary, to_all=to_all)
+        if to_all:  # who asked it something hears this too: that question waits no more
+            for _, b in ends:
+                self.talks.last.pop((b, a), None)
         weight = weighs(len(m.text), what.kind)
         kept = what.kind == messagekind.DONE and (messagekind.in_git(m.text) or committed(snap, members, a, m.at.timestamp()))
         return [Spoken(a, b, what.kind, weight, len(ends), nth, kept, fits and what.kind == messagekind.ANSWER)

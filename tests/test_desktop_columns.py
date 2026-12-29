@@ -14,6 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QLabel
 from test_desktop_main import (
     qapp,  # noqa: F401  (a fixture)
     read,
@@ -73,6 +74,15 @@ def test_in_a_very_wide_window_the_list_grows_as_qt_lets_it_and_never_goes_back(
     assert wide(shown, 2600, 2100, 1660) == was
     shown.columns.resized = lambda: None  # Qt alone
     assert [wide(shown, way) for way in ways] == ours
+
+
+def test_the_line_of_keys_ends_in_dots_where_it_has_no_room(shown):
+    line = shown.hint
+    assert not line.is_cut
+    wide(shown, 1000)
+    assert line.is_cut and QLabel.text(line).endswith("…")
+    wide(shown, 1660)
+    assert QLabel.text(line) == line.text()
 
 
 def drag(shown, by: int) -> None:

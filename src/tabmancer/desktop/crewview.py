@@ -64,40 +64,48 @@ TOP, UNDER = 81, 45  # the stage over its cards (the name, the line-ups) and und
 
 
 class Told(Painted):
-    """One thing said, on two lines at the most: its start in colour, the rest after it. All of it is in its tip."""
+    """What is said, each thing on two lines at the most: its start in colour, the rest after it. All of it is in its
+    tip. Mostly one thing; more stand under each other (tell_all)."""
 
     LINE = 18
 
     def __init__(self, size: float = 9.4, most: int = 2, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.size_, self.most = size, most
-        self.head: tuple[str, str] = ("", look.TEXT)
-        self.rest: tuple[str, str] = ("", look.QUIET)
+        self.things: list[tuple[str, str, str, str]] = []  # head, its ink, the rest, its ink
+
+    @staticmethod
+    def words(thing: tuple[str, str, str, str]) -> str:
+        return " ".join(part for part in (thing[0], thing[2]) if part)
 
     def text(self) -> str:
-        return " ".join(part for part in (self.head[0], self.rest[0]) if part)
+        return "\n".join(self.words(thing) for thing in self.things)
 
     def tell(self, head: str = "", ink: str = look.TEXT, rest: str = "", rest_ink: str = look.QUIET) -> None:
-        self.head, self.rest = (head, ink), (" ".join(rest.split()), rest_ink)
+        self.tell_all([(head, ink, rest, rest_ink)])
+
+    def tell_all(self, things: Iterable[tuple[str, str, str, str]]) -> None:
+        self.things = [(head, ink, " ".join(rest.split()), rest_ink) for head, ink, rest, rest_ink in things if head or rest]
         self.setToolTip(self.text())
         self.setAccessibleName(self.text())
         self.update()
 
-    def broken(self, room: float) -> list[str]:
-        """Its lines; the first begins with the head, which is bold, so a little wider."""
-        spare = width(self.head[0], self.size_, True) - width(self.head[0], self.size_)
-        return wrap(self.text(), self.size_, room - spare - 2, self.most)
+    def broken(self, thing: tuple[str, str, str, str], room: float) -> list[str]:
+        """One thing's lines; the first begins with the head, which is bold, so a little wider."""
+        spare = width(thing[0], self.size_, True) - width(thing[0], self.size_)
+        return wrap(self.words(thing), self.size_, room - spare - 2, self.most)
 
     def high(self, room: float) -> int:
-        return self.LINE * len(self.broken(room)) if self.text() else 0
+        return self.LINE * sum(len(self.broken(thing, room)) for thing in self.things)
 
     def draw(self, p: QPainter) -> None:
         y = self.LINE / 2
-        for i, line in enumerate(self.broken(self.width())):
-            head = self.head[0] if not i and line.startswith(self.head[0]) else ""
-            x = say(p, 0, y, head, self.head[1], self.size_, True) if head else 0
-            say(p, x, y, line[len(head):], self.rest[1], self.size_)
-            y += self.LINE
+        for thing in self.things:
+            for i, line in enumerate(self.broken(thing, self.width())):
+                head = thing[0] if not i and line.startswith(thing[0]) else ""
+                x = say(p, 0, y, head, thing[1], self.size_, True) if head else 0
+                say(p, x, y, line[len(head):], thing[3], self.size_)
+                y += self.LINE
 
 
 class Check(Painted):
@@ -174,7 +182,7 @@ class Word(Painted):
         self.spots["do"] = r
         if self.hot:
             box(p, r, look.LIFTED, "", 3)
-        x = 9 + say(p, 9, r.center().y(), self.words_, look.TEXT, 9)
+        x = 9 + say(p, 9, r.center().y(), self.words_, look.TEXT, 9, room=r.width() - 23 - width(self.key, 8.6))
         say(p, x + 7, r.center().y(), self.key, look.DIM, 8.6)
 
 
@@ -501,9 +509,11 @@ class ProjectsCard(Painted):
 
 class GoalCard(Painted):
     """The box for the prompt or the goal; at its right Bit, on the two buttons that read it; under it, what they
-    found (told)."""
+    found (told), and under a plan the two ways on from it: the other one it could be, and back."""
 
+    WAYS = 24
     SIDE = 168  # Bit's and the buttons' room
+    TWO = 2 * Told.LINE + 9  # the strip with two lines told
 
     def __init__(self, prompt: QPlainTextEdit, improve: house.Act, route: house.Act) -> None:
         super().__init__()
@@ -511,14 +521,31 @@ class GoalCard(Painted):
         self.aside: tuple[str, str] = ("", look.QUIET)
         self.prompt, self.improve, self.route = prompt, improve, route
         self.told = Told(parent=self)
+        self.other = Word("", "Ctrl+J", "The other way it could be done; the first one stays a click away")
+        self.undo = Word("Undo Route", "Ctrl+Shift+R", "Session or Team, the CLI, the model and the members as they were before "
+                                                       "the plan; what you wrote in the box stays")
         self.bit = house.Bit("idle")
+        for part in (self.other, self.undo):
+            part.setParent(self)
+            part.hide()
         for part in (prompt, improve, route, self.bit):
             part.setParent(self)
 
     def strip(self, wide: int) -> int:
         """How high what is told under the box stands, at this width."""
         high = self.told.high(wide - 2 * PAD - 2)
-        return high + 9 if high else 0
+        return high + 9 + (self.WAYS if self.on_from() else 0) if high else 0
+
+    def on_from(self) -> list[Word]:
+        """What stands under the plan."""
+        return [part for part in (self.other, self.undo) if not part.isHidden()]
+
+    def offer(self, other: str, undo: bool) -> None:
+        """other: the other way, '' for none."""
+        if other != self.other.text():
+            self.other.setText(other)
+        self.other.setVisible(bool(other))
+        self.undo.setVisible(undo)
 
     def asks(self, wide: int) -> tuple[int, int]:
         """The least it needs, and what it takes where there is room."""
@@ -542,7 +569,15 @@ class GoalCard(Painted):
             self.bit.SIZE = size
             self.bit.setFixedSize(round(74 * size), round(56 * size))
         self.bit.move(x + (wide - self.bit.width()) // 2, above - self.bit.height() + 2)
-        self.told.setGeometry(PAD + 1, foot + 9, w - 2 * PAD - 2, max(0, strip - 9))
+        ways = self.on_from() if strip else []
+        self.told.setGeometry(PAD + 1, foot + 9, w - 2 * PAD - 2, max(0, strip - 9 - (self.WAYS if ways else 0)))
+        x, room = PAD - 8, w - 2 * PAD + 16
+        for part in reversed(ways):  # the last one whole, the other way cut where there is no room
+            room -= (wide := min(part.wide(), room))
+            part.resize(wide, self.WAYS - 2)
+        for part in ways:
+            part.move(x, h - PAD - self.WAYS + 4)
+            x += part.width()
         self.told.setVisible(bool(strip))
         self.update()
 

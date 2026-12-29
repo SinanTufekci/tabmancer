@@ -131,6 +131,12 @@ def upgrade_command() -> str | None:
     return "pip install --upgrade tabmancer"
 
 
+def how_to_upgrade() -> str | None:
+    """upgrade_command as it is told to you. From the Windows setup: the setup again, as its uv is not on your PATH and a uv
+    of your own knows nothing of that folder."""
+    return f"start the newest setup, {winsetup.SETUP_URL}" if winsetup.home() else upgrade_command()
+
+
 def uv_pip() -> str:
     """How to install into this environment when uv made it without pip (uv venv): by hand only, no upgrade_argv. ""
     where pip does it."""
@@ -330,7 +336,7 @@ def check_now(now: datetime | None = None,
     found = (ask or ask_pypi)()
     if found:
         write_json(STATE, {"answered": now.isoformat(timespec="seconds"), "latest": found}, indent=2)
-    cmd = upgrade_command()
+    cmd = how_to_upgrade()
     return found, cmd, bool(found and newer(found))
 
 
@@ -338,7 +344,7 @@ def news(now: datetime | None = None, ask: Callable[[], str | None] | None = Non
     """(the newer version, the command that upgrades to it) when there is one to tell of."""
     if not enabled():
         return None
-    command = upgrade_command()
+    command = how_to_upgrade()
     if command is None:
         return None
     found = latest(now, ask)

@@ -366,6 +366,7 @@ NOTE = ("These sessions are made up. Try any key: in the demo nothing opens, no 
 HELLO = "These sessions are made up: try anything. Press j, or click a face."  # Bit's first words in the window
 IMPROVED = ("\nLeave the rest as it is, add a test for it, and run the tests.\n"
             "At the end say what you changed and what is still open.")  # what Improve adds to what was typed
+DEMO_ASK = "Ask: Should it be behind a switch at first?"  # what it asks back
 NO_MODEL = "No model is asked in the demo: a ready answer stands in for it."
 SUMMARY_ANSWER = ("Made up for the demo. For real, Claude Code reads the session and says in a few "
                   "sentences what it was about and where it stopped, on your own plan.")
@@ -378,13 +379,17 @@ DEMO_LINEUP = ("Team size: 3, because the endpoints, the pages and the tests can
                "tests: tests for both, end to end [tests] @sonnet @medium")
 DEMO_ROUTE = "Pick: sonnet medium 300k\nWhy: a routine change, well defined"  # the router's answer
 DEMO_UNIFIED_SINGLE = ("Decision: single\nCLI: claude\nPick: sonnet medium 300k\n"
-                       "Why: focused task, faster in one session")
+                       "Why: focused task, faster in one session\n"
+                       "Otherwise:\nDecision: new team\nTeam name: pair\nWhy: one builds while the other tests it\n"
+                       "build: the change itself @sonnet @medium\ntests: tests for it [tests] @sonnet @medium")
 DEMO_UNIFIED_TEAM = ("Decision: new team\nTeam name: checkout-flow\n"
                      "Why: API, UI and tests can proceed in parallel across separate files\n"
                      "lead: plans the work, hands it out and checks it @opus @high\n"
                      "api: checkout endpoints [src/api] @sonnet @medium\n"
                      "ui: payment screens [src/ui] @agy\n"
-                     "tests: end-to-end checkout tests [tests] @sonnet @medium")
+                     "tests: end-to-end checkout tests [tests] @sonnet @medium\n"
+                     "Otherwise:\nDecision: single\nCLI: claude\nPick: opus high 400k\n"
+                     "Why: one session keeps the whole checkout in view, slower but simpler to follow")
 GIT = {  # project -> (changed, to push): what the sidebar's ± and ↑ show
     "pcb-router": (3, 0), "web-app": (0, 2), "docs-site": (1, 0),
 }
@@ -431,6 +436,7 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         focus,
         gitstate,
         handover,
+        improve,
         launch,
         rename,
         report,
@@ -493,6 +499,10 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
         if prompt.startswith(SUGGEST_START):  # the new-team dialog's Ctrl+R
             tell(NO_MODEL)
             return DEMO_LINEUP
+        if prompt.startswith(improve.BETTER_START):  # the New window's Improve (improve.better)
+            tell(NO_MODEL)
+            text = re.findall(r"<(goal|message)>\n(.*)\n</\1>", prompt, re.DOTALL)[-1][1]
+            return f"<better>\n{text}\n</better>" if IMPROVED in text else f"<better>\n{text}{IMPROVED}\n</better>\n{DEMO_ASK}"
         if typed := re.search(r"<(goal|message)>\n(.*)\n</\1>\Z", prompt, re.DOTALL):
             tell(NO_MODEL)  # Improve (improve.goal_prompt, session_prompt: there each line stays one)
             more = IMPROVED if typed[1] == "goal" else IMPROVED.replace("\n", " ")

@@ -2,10 +2,28 @@
 
 ## Next
 
+- **Improve (`Ctrl+E` in New) knows your project.** It sees the project's files and names the one your words speak of. Where the work
+  cannot start well without something you left out, it asks instead of guessing: *Bit asks: Which screen is slow, and when?* The
+  question stays under the box while you write the answer into your text.
+- **Route (`Ctrl+R`) gives you the other way too.** Under its plan stands *or one session: …* or *or a team: …*: a click, or `Ctrl+J`,
+  goes there without asking again, and back. *Undo Route* (`Ctrl+Shift+R`) puts everything back as it was before it, but for your words.
+- Route no longer leaves out a member called `cli`, `model` or `context`, no longer lays the plan for one project out on another you
+  picked meanwhile, and says its reason whole. When only Fable's week is used up it still picks the other Claude models, and it
+  gives a CLI that is nearly out small work only.
+- Installed with the Windows setup, `tabmancer updates`, `tabmancer doctor` and the note of a newer version point to the setup; before,
+  they named a `uv` command that could not upgrade it.
+- Improve and Route pressed together wait for each other, so no answer is thrown away. A text too long for one rewrite is left as it
+  is; before, its end was gone.
+- **In Space, rest the mouse on a member's unread stack or its hourglass** and it says what it is: *api has not read 3 messages, the
+  first 4m ago*, or *docs is at its limit till 16:00, 2 messages wait*, with the first message under it. A click opens that talk.
+- Space: an answer said to the whole team ends its question's snail too. On a small map the snail is as small as the rest and keeps
+  off the heads it passes. A team's name no longer goes under the line at the foot.
 - **Two members that write at the very same moment are both heard.** On Windows one of the two messages could be gone, though both
   were told *Sent*. It is now said only of a message that stands in the team's log, and one that could not be written says so and
   keeps your words.
-- Two tabmancers that save a setting, a pin or a team's colour at the same moment no longer undo each other.
+- Two tabmancers that save a setting, a pin or a team's colour at the same moment no longer undo each other, nor do they lose each
+  other's out-of-quota notes, reports, readings of the limits or Antigravity settings. A saved report no longer writes over another
+  one of the same dates.
 
 ## 0.7.1
 

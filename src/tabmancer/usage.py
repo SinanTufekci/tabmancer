@@ -14,11 +14,12 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from .config import config_dir
+from .config import config_dir, locked, tries_here
 
 LINE = re.compile(
     r"^\s*Current (?P<what>[^:]+):\s*(?P<pct>\d+)% used"
@@ -213,7 +214,8 @@ def read_codex(now: datetime | None = None) -> list[Limit]:
 HISTORY_FILE = "usage-history.jsonl"
 AGY_HISTORY = "agy-usage-history.jsonl"  # Antigravity's quota readings, a file of their own: see agy.quota_readings
 KEEP_DAYS = 90
-TRIM_BYTES = 1024 * 1024  # past this size the history is cut back to KEEP_DAYS
+TRIM_BYTES = 1024 * 1024  # past this size the history is cut back to KEEP_DAYS,
+TRIM_LATE = 7  # days: once its oldest line is this much older than that, not at every line that gets too old
 MIN_SPAN_SECONDS = 20 * 60  # a forecast needs readings at least this far apart
 
 
@@ -230,7 +232,10 @@ def record(limits: list[Limit], now: datetime | None = None, account: str = "",
            name: str = HISTORY_FILE) -> None:
     """Add a reading to the history. The dashboard reads the limits every five minutes;
     each reading is kept, so the stats can chart them and see how fast they fill. account: the key
-    of the Claude account signed in while it was read (the limits are that account's). name: the file."""
+    of the Claude account signed in while it was read (the limits are that account's). name: the file.
+    One process at a time (config.locked): a line added while another cuts the history back would go with the old
+    file, and on Windows two that add at once can write over each other. A reading that cannot be kept (the lock
+    held too long, UI_TRIES on the main thread) is let go, and nothing is said: a point on a chart."""
     if not limits:
         return
     now = now or datetime.now()
@@ -241,31 +246,46 @@ def record(limits: list[Limit], now: datetime | None = None, account: str = "",
                        for lim in limits]}
     path = config_dir() / name
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(line) + "\n")
-        if path.stat().st_size > TRIM_BYTES:
-            keep = [r for r in _raw_history(name) if now - r[0] < timedelta(days=KEEP_DAYS)]
-            fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{name}.", suffix=".tmp")
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
-                    tmp_f.write("".join(json.dumps(r[1]) + "\n" for r in keep))
-                os.replace(tmp_name, path)
-            except BaseException:
-                try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
-                raise
-    except OSError:
+        with locked(name, tries_here()):
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+            if path.stat().st_size > TRIM_BYTES:
+                _trim(path, now)
+    except OSError:  # config.Busy too
         pass  # without a history the stats only show the current reading
+
+
+def _trim(path: Path, now: datetime) -> None:
+    """The history without its lines older than KEEP_DAYS. Only the first line is read while it is not TRIM_LATE yet:
+    three months of readings are more than TRIM_BYTES, and would be read and written whole at each new one. An
+    OSError leaves the file as it is."""
+    with path.open(encoding="utf-8", errors="replace") as f:
+        oldest = _dated([f.readline()])
+        if oldest and now - oldest[0][0] < timedelta(days=KEEP_DAYS + TRIM_LATE):
+            return
+        keep = [data for at, data in [*oldest, *_dated(f)] if now - at < timedelta(days=KEEP_DAYS)]
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as tmp_f:
+            tmp_f.write("".join(json.dumps(data) + "\n" for data in keep))
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 
 def _raw_history(name: str = HISTORY_FILE) -> list[tuple[datetime, dict]]:
     try:
-        lines = (config_dir() / name).read_text(encoding="utf-8").splitlines()
+        return _dated((config_dir() / name).read_text(encoding="utf-8").splitlines())
     except OSError:
         return []
+
+
+def _dated(lines: Iterable[str]) -> list[tuple[datetime, dict]]:
+    """A history's lines, each with its time; those that cannot be read are left out."""
     out = []
     for line in lines:
         try:

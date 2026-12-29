@@ -50,8 +50,10 @@ def requirement(*wanted: str) -> str:
 
 def install(*wanted: str) -> str:
     """The one command that adds the wanted extras and keeps the ones there, the way tabmancer was installed."""
-    from . import updates
+    from . import updates, winsetup
 
+    if winsetup.home():  # it brings both extras, with a uv that is not on your PATH
+        return f"start the setup again, {winsetup.SETUP_URL}"
     extras = requirement(*wanted)
     how = updates.upgrade_command()
     if how is None:  # a checkout of the source (editable), or run from it uninstalled

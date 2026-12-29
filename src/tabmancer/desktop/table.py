@@ -200,10 +200,11 @@ class Table(FaceMotion, QTreeView):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setFont(look.ui_font(8.6))
+        header.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.setStyleSheet(
             f"QTreeView {{ background:{look.GROUND}; border:none; outline:none; }}"
             f"QHeaderView, QHeaderView::section {{ background:{look.GROUND}; color:{look.QUIET}; border:none; }}"
-            "QHeaderView::section { padding:9px 0; }")
+            "QHeaderView::section { padding:9px 4px 9px 0; }")
         self.doubleClicked.connect(self._on_double_clicked)
         self.label_columns()
 

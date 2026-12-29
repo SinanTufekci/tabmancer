@@ -24,7 +24,7 @@ from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import pixelheads as PH
 from tabmancer.desktop import spacemessages as SM
 from tabmancer.desktop.spacemessages import Spoken, Unread
-from tabmancer.desktop.spacetalk import Said, Who, waits_words
+from tabmancer.desktop.spacetalk import Said, Who, pile_words, waits_words
 from tabmancer.desktop.teamgraph import YOU
 
 look.fonts_for_offscreen()
@@ -274,6 +274,77 @@ def test_where_nothing_moves_there_is_no_snail_to_ask(space, snail):
     assert not space.scenes.snails and space.on_snail is None
 
 
+@pytest.fixture
+def pile(space, snail):
+    """What docs has not read, in the snail's world: told(how many, limit in seconds) is where it lies."""
+    def told(many, limit=None, sender="shop/lead", seconds=8):
+        wall = space.clock()
+        unread = [Unread(("lead", f"Message number {n} is this one.", wall - 240 + n), sender, 0.4, wall - 240 + n) for n in range(many)]
+        space.scenes.know(PH.Known(unread={"shop/docs": unread} if many else {}, lifts={"shop/docs": wall + limit} if limit else {}), wall)
+        if seconds:
+            fly(space, seconds)
+        return space.scenes.pile_box("shop/docs")
+    return told
+
+
+def test_the_mouse_on_blocks_not_read_is_told_how_many_and_since_when(space, pile):
+    at = pile(3).center()
+    rest_on(space, at.x(), at.y())
+    assert space.note.isVisible() and " ".join(space.note.waits) == "docs has not read 3 messages, the first 4m ago"
+    assert space.note.lines == ["Message number 0 is this one."] and space.note.foot == "6 words · the first of 3"
+    assert not space.scenes.pile_box("shop/docs").adjusted(2, 2, -2, -2).intersects(space.note.geometry().toRectF())
+    pile(4, seconds=0)  # one more, the mouse stands still
+    assert space.note.isVisible() and "4 messages" in " ".join(space.note.waits)
+    asked = []
+    space.talk_picked.connect(asked.append)
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(space, QMouseEvent(kind, at, space.mapToGlobal(at), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+                                                  Qt.KeyboardModifier.NoModifier))
+    assert [set(pairs[0]) for pairs in asked] == [{"shop/lead", "shop/docs"}]
+    rest_on(space, 3, 3)
+    rest_on(space, at.x(), at.y())
+    assert space.note.isVisible()
+    pile(0, seconds=1)
+    assert space.note.isHidden() and space.on_pile is None
+
+
+def test_the_mouse_on_an_hourglass_is_told_when_the_limit_lifts(space, pile):
+    at = pile(2, limit=3600).center()
+    assert space.scenes.glasses and not space.scenes.stacks
+    rest_on(space, at.x(), at.y())
+    till = datetime.fromtimestamp(space.scenes.known.lifts["shop/docs"])
+    assert " ".join(space.note.waits) == f"docs is at its limit till {till:%H:%M}, 2 messages wait"
+    fly(space, 1)
+    assert space.note.isVisible()  # its sand runs on under it
+    pile(2, seconds=0)  # it lifted
+    assert space.note.isHidden() or "limit" not in " ".join(space.note.waits)
+
+
+def test_blocks_of_one_who_has_no_head_here_have_their_line_too(space, pile):
+    at = pile(1, sender="").center()
+    rest_on(space, at.x(), at.y())
+    assert " ".join(space.note.waits) == "docs has not read a message sent 4m ago" and space.note.foot == "6 words · not read yet"
+    assert not space.on_link  # there is no talk to open
+    rest_on(space, 3, 3)
+    assert space.note.isHidden() and space.on_pile is None
+
+
+def test_the_notes_for_you_keep_their_own_words(space):
+    know(space, unread={YOU: [letter(space)]})
+    fly(space, 8)
+    box = space.scenes.yours()
+    assert box is not None and space.scenes.pile_box(YOU) is None
+    assert space.scenes.pile_at(box.center().x(), box.center().y()) is None
+
+
+def test_the_words_of_blocks_and_glass():
+    now = datetime(2026, 3, 4, 12, 0)
+    ends, at = (Who("lead", "#fff"), Who("api", "#fff")), now - timedelta(hours=2)
+    assert pile_words(ends, at, now, 1) == "api has not read what lead wrote 2h ago"
+    assert pile_words(ends, at, now, 1, now + timedelta(hours=4)) == "api is at its limit till 16:00, 1 message waits"
+    assert pile_words(ends, at, now, 2, now + timedelta(days=2)) == "api is at its limit till Fri 12:00, 2 messages wait"
+
+
 @pytest.mark.parametrize(("seconds", "said"), [(5, "1m"), (200, "3m"), (7300, "2h")])
 def test_the_words_of_a_snail(seconds, said):
     now = datetime(2026, 3, 4, 12, 0)
@@ -300,6 +371,37 @@ def test_a_snail_never_rests_on_the_words_under_a_head(space):
     assert seen > 20
 
 
+def test_a_snail_keeps_off_the_heads_it_passes(space):
+    """It stood half behind one that had nothing to do with its question."""
+    lead, api, ui = (space.space.nodes[f"shop/{name}"] for name in ("lead", "api", "ui"))
+    space.cam.s = 1.0
+    lead.x, lead.y, api.x, api.y, ui.x, ui.y = -220.0, 0.0, 220.0, 0.0, 10.0, -14.0
+    space.clear_ways()
+    space.way_of = lambda a, b: [(space.space.nodes[key].x, space.space.nodes[key].y) for key in (a, b)]  # straight, right by it
+    crawl = PH.Crawl("shop/lead", "shop/api", space.clock.at)
+    snail, spot = crawl.at(space.scenes.stage), space.scenes.stage.spot("shop/ui")
+    for step in range(snail.STEPS + 1):
+        left, top, right, bottom = snail.box(space.clock.at + snail.WAKES + (step + 0.9) * PH.STEP)
+        assert not (left < spot.x + spot.r and spot.x - spot.r < right and top < spot.y + spot.r and spot.y - spot.r < bottom), step
+    assert snail.stops == sorted(snail.stops) and snail.stops[-1] > snail.stops[0] + 100  # it goes on all the same
+    was = snail.stops
+    ui.y = -200.0  # out of its way: it needs no room any more
+    assert crawl.at(space.scenes.stage).stops != was
+
+
+def test_a_snail_is_as_small_as_the_rest_on_a_small_map(space):
+    """It alone kept its size there, and covered whole teams in a small panel."""
+    tall = {}
+    for zoom in (1.0, 0.5):
+        space.cam.s = zoom
+        snail = PH.Crawl("shop/lead", "blog/lead", space.clock.at).at(space.scenes.stage)
+        ys = [q.y for q in snail.squares(space.clock.at + 5) if q.ink != snail.dots]
+        tall[zoom] = max(ys) - min(ys)
+        _left, top, _right, bottom = snail.box(space.clock.at + 5)
+        assert bottom - top == pytest.approx(27.0 * space.flows.size())  # where the mouse finds it
+    assert tall[0.5] < 0.75 * tall[1.0]
+
+
 @pytest.mark.parametrize("kind", ["done", "report", "trouble", "handover"])
 def test_what_has_a_way_of_its_own_keeps_it_to_one_at_rest(space, kind):
     know(space, rested={"shop/ui": space.clock.at - 700})
@@ -315,6 +417,15 @@ def test_a_forgotten_question_has_none_and_five_are_the_most(space):
     assert not space.scenes.snails
     know(space, asked={(a, b): space.clock.at - 100 for a in keys for b in keys if a != b})
     assert len(space.scenes.snails) == PH.SNAILS
+
+
+def test_newer_questions_take_the_place_of_the_oldest_snail(space):
+    keys, at = [n.key for n in space.space.nodes.values() if n.key != YOU], space.clock.at
+    pairs = [(a, b) for a in keys for b in keys if a != b][:PH.SNAILS + 1]
+    know(space, asked={pair: at - 200 + k for k, pair in enumerate(pairs[:-1])})
+    assert set(space.scenes.snails) == set(pairs[:-1])
+    know(space, asked={pair: at - 200 + k for k, pair in enumerate(pairs)})
+    assert set(space.scenes.snails) == set(pairs[1:])
 
 
 def test_between_teams_a_bridge_and_to_all_cells_or_flowers(space):

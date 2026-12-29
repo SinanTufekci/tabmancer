@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tabmancer import shortcuts, updates, updating, winsetup
+from tabmancer import cli, doctor, extras, shortcuts, updates, updating, winsetup
 
 LONG = ";".join(f"C:\\Program Files\\Some Maker\\Tool {n}\\bin" for n in range(60))  # over 2,000 letters: NSIS would cut it
 
@@ -65,6 +65,18 @@ def test_only_the_setups_own_folder_is_one(folder, monkeypatch):
     monkeypatch.setattr(winsetup, "WINDOWS", False)
     (folder / "uv.exe").write_text("", encoding="utf-8")
     assert winsetup.home() is None
+
+
+def test_you_are_told_of_the_setup_not_of_a_uv_that_is_not_on_your_path(folder, monkeypatch, capsys):
+    monkeypatch.setattr(updates.metadata, "distribution", lambda name: SimpleNamespace(read_text=lambda file: None))
+    monkeypatch.setattr(updates, "ask_pypi", lambda timeout=5: "9.0.0")
+    cli.manage_updates(None)
+    told = [capsys.readouterr().out, doctor.update_check()[1], updates.news()[1], updates.check_now()[1],
+            extras.install(extras.TERMINAL)]
+    assert all(winsetup.SETUP_URL in words and "uv tool" not in words for words in told), told
+    assert updates.upgrade_argv() == [str(folder / "uv.exe"), "tool", "upgrade", "tabmancer"]  # the window's Update, as before
+    (folder / "uv.exe").unlink()
+    assert updates.news()[1] == "uv tool upgrade tabmancer"  # a uv tool of yours
 
 
 def test_a_path_keeps_every_letter_of_yours():

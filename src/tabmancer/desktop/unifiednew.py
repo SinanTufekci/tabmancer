@@ -65,12 +65,15 @@ from .newsession import IMPROVE, QUOTA, ROUTE, SEVERITY, SPIN_MS, Asker, Improvi
 SESSION_MODE, TEAM_MODE = "session", "team"
 WIDE, TALL = 1200, 760  # the window at its best
 LEAST_WIDE, LEAST_TALL = 1060, 600
+GROUND_LEAST = 420  # its middle, with two lines told under the box; for more of them it scrolls where it must
 SESSION_NEEDS = 372  # the session's card with its rows well apart
 EDGE = 6  # a press this near the window's edge sizes it
 
 KEYS = [
     ("Ctrl+S", "starts what the foot says"), ("Enter", "in the projects: starts there at once (Team: picks it)"),
     ("Ctrl+M", "Session or Team"), ("Ctrl+R", "Route: what fits the task, a session or a team, and on which CLI"),
+    ("Ctrl+J", "after Route: the other way it could be done, and back"),
+    ("Ctrl+Shift+R", "takes Route's plan back: all as it was before, but for what you wrote"),
     ("Ctrl+E", "Improve: the prompt or goal, better said (Ctrl+Z brings yours back)"),
     ("Space", "ticks a project; several open together"), ("Tab", "to the next thing; arrows change the one you are on"),
     ("Ctrl+O", "Session: the next CLI. Team: own git worktrees"), ("Ctrl+T", "the next line-up"),
@@ -82,6 +85,11 @@ KEYS = [
     ("+  Del  F2", "on a card: one more member, this one out, another name"),
     ("Ctrl+Z", "on a card: the last change taken back, a new line-up too"), ("Esc", "closes; what you typed is kept"),
 ]
+
+
+CHANGED = {"cli": "the CLI", "model": "the model", "effort": "the effort", "cap": "the context", "advisor": "the advisor",
+           "agy-model": "the model", "agy-effort": "the effort", "codex-model": "the model", "name": "the team's name",
+           "members": "the members", "most": "how many at most"}  # what a plan lays out, as a note calls it
 
 
 @dataclass(frozen=True)
@@ -125,12 +133,13 @@ def route_plan_now(seq: int, goal: str, folders: list[str], working: list[tuple[
         return seq, goal, None, str(problem) or type(problem).__name__
 
 
-def improve_prompt_now(text: str, folder: str) -> tuple[str, str, str]:
-    """Rewrite a single or multi-line prompt/goal while keeping line breaks."""
+def improve_prompt_now(text: str, folders: list[str], team: bool) -> tuple[str, str, str, tuple[str, ...]]:
+    """Rewrite a single or multi-line prompt/goal while keeping line breaks: (sent, better, why not, what it asks)."""
     try:
-        return text, improve.improve_goal(text, folder), ""
+        got = improve.better(text, folders, team=team)
+        return text, got.text, "", tuple(got.asks)
     except Exception as problem:  # noqa: BLE001 - no rewrite leaves text intact and says why
-        return text, "", str(problem) or type(problem).__name__
+        return text, "", str(problem) or type(problem).__name__, ()
 
 
 
@@ -210,7 +219,7 @@ class Ground(QWidget):
     def __init__(self, lay_out: Callable[[], None]) -> None:
         super().__init__()
         self.lay_out = lay_out
-        self.setMinimumSize(1020, 420)
+        self.setMinimumSize(1004, GROUND_LEAST)  # the least window's, less a scroll bar's room
 
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
@@ -275,7 +284,18 @@ class UnifiedNewDialog(House):
         self.route_error = ""
         self._route_seq = 0
         self._routed_prompt = ""
+        self._routed_where: tuple[str, ...] | None = None  # the projects Route was asked about
+        self._plan_where: tuple[str, ...] | None = None  # and those its plan is laid out for
+        self.ways: tuple[unirouter.Plan, ...] = ()  # Route's plan, and the other way it could be done
+        self.gone_to: list[unirouter.Plan] = []  # those of them laid out already: going back to one changes nothing on it
+        self.left_toward: dict[int, tuple] = {}  # which way: a message to a team at work, as he left it
+        self.before: dict[str, Any] | None = None  # the fields (state) just before the plan...
+        self.laid: dict[str, Any] = {}  # ...and as it laid them out
+        self.sure: dict[str, Any] | None = None  # as they stood when he was told what an undo takes along
         self.improving: str | None = None
+        self.asks: tuple[str, ...] = ()  # what Improve could not know: it stays while he writes his answer
+        self.after = ""  # ROUTE or IMPROVE, pressed while the other was at it: goes next
+        self._rewriting = False  # Improve's words going into the box: the plan stays good for them
         self.user_named = False
         self._setting_name = False
         self._agy_families: list[dict] = []
@@ -411,6 +431,8 @@ class UnifiedNewDialog(House):
         for key, act in (
             ("Ctrl+S", lambda: self.submit(force=True)),
             ("Ctrl+R", self.route),
+            ("Ctrl+J", self.go_other_way),
+            ("Ctrl+Shift+R", self.undo_route),
             ("Ctrl+E", self.improve_text),
             ("Ctrl+M", self.toggle_mode),
             ("Ctrl+O", self.ctrl_o),
@@ -437,8 +459,10 @@ class UnifiedNewDialog(House):
         self.note_timer.setSingleShot(True)
         self.note_timer.timeout.connect(self.hush)
 
+        self.goal.other.clicked.connect(lambda _key: self.go_other_way())
+        self.goal.undo.clicked.connect(lambda _key: self.undo_route())
         self.improve_btn.clicked.connect(self.improve_text)
-        self.route_btn.clicked.connect(self.route)
+        self.route_btn.clicked.connect(lambda *_: self.route())
         self.filter.textChanged.connect(self.show_folders)
         self.filter.down.connect(self.folders.setFocus)
         self.folders.tick.connect(lambda: self.toggle_folder(self.current_key()))
@@ -515,6 +539,10 @@ class UnifiedNewDialog(House):
         self.projects.setGeometry(0, 0, left, h)
         x = left + 10
         least, best = self.goal.asks(w - x)
+        more = max(0, self.goal.strip(w - x) - self.goal.TWO)
+        if self.ground.minimumHeight() != GROUND_LEAST + more:
+            self.ground.setMinimumHeight(GROUND_LEAST + more)  # the card under it keeps its room
+            h = max(h, GROUND_LEAST + more)
         need = self.stage.asks() if self.mode == TEAM_MODE else SESSION_NEEDS
         goal = max(least, min(best, h - 10 - need))
         self.goal.setGeometry(x, 0, w - x, goal)
@@ -571,6 +599,15 @@ class UnifiedNewDialog(House):
                 "advisor": self.team_advisor, "tint": self.picked_tint,
                 "runs": (form.background, form.worktrees, form.quiet_workers)}
 
+    def put_rows(self, values: dict[str, str]) -> None:
+        for name, value in values.items():
+            if name == "codex-model":
+                self.set_codex_model(value)
+            elif value in self.rows[name].words_:
+                self.rows[name].pick(value)
+            if name == "agy-model":
+                self._sync_agy_efforts()  # the efforts are the model's
+
     def take_drafts(self) -> None:
         """The words and fields left the last time put back, over the ones it opened with."""
         self.prompt.setPlainText(self.drafts.words.get(self.mode, ""))
@@ -579,13 +616,7 @@ class UnifiedNewDialog(House):
             if kept["cli"] in clis.enabled():
                 self.session_form.cli = kept["cli"]
             self.account.pick(kept["account"])
-            for name, value in kept["rows"].items():
-                if name == "codex-model":
-                    self.set_codex_model(value)
-                elif value in self.rows[name].words_:
-                    self.rows[name].pick(value)
-                if name == "agy-model":
-                    self._sync_agy_efforts()  # the efforts are the model's
+            self.put_rows(kept["rows"])
             start, ticks = kept["ticks"]
             if start == self.start_key and ticks:  # opened on another project since: that one counts
                 known = {folder_key(p.cwd) for p in self.session_form.everything()}
@@ -680,7 +711,8 @@ class UnifiedNewDialog(House):
     def toggle_mode(self) -> None:
         self.set_mode(TEAM_MODE if self.mode == SESSION_MODE else SESSION_MODE)
 
-    def set_mode(self, mode: str) -> None:
+    def set_mode(self, mode: str, *, words: bool = True) -> None:
+        """words: the box's go along (words_through); else they are left as they are."""
         if mode not in (SESSION_MODE, TEAM_MODE) or mode == self.mode:
             return
         self.mode = mode
@@ -690,7 +722,10 @@ class UnifiedNewDialog(House):
             self.enforce_single_folder()
         else:
             self.ticks_back()
-        self.words_through(mode)
+        if words:
+            self.words_through(mode)
+        else:
+            self.words_of.add(mode)
         self.apply_mode_visibility()
         if mode == TEAM_MODE:
             self.crew.deal_all()
@@ -764,6 +799,10 @@ class UnifiedNewDialog(House):
             return chosen[:1] if self.mode == TEAM_MODE else chosen
         cur = self.primary_folder()
         return [cur] if cur else []
+
+    def where(self) -> tuple[str, ...]:
+        """The projects it is all about now, to tell whether they changed."""
+        return tuple(folder_key(cwd) for cwd in self.active_folders())
 
     def show_folders(self) -> None:
         was = self.current_key() or ""
@@ -1353,36 +1392,58 @@ class UnifiedNewDialog(House):
         self.goal.update()
 
     def show_told(self) -> None:
-        """What Improve and Route are at, or came to."""
-        told, note, plan = self.goal.told, self.improve_note, self.last_plan
+        """What Improve and Route are at, or came to; what Improve asks stands under it."""
+        note, plan, things = self.improve_note, self.plan_here(), []
         self.goal.bit.do("read" if self.routing or self.improving is not None else "idea" if self.has_idea else "idle")
         if self.routing and self.route_since is not None:
-            told.tell("Bit reads it", look.TEXT, f"and asks {summarize.asker_label(unirouter.MODEL)} who fits: every CLI you "
-                      f"use, and what is left of their quotas · {int(self.clock() - self.route_since)}s")
+            things.append(("Bit reads it", look.TEXT, f"and asks {summarize.asker_label(unirouter.MODEL)} who fits: every CLI "
+                           f"you use, and what is left of their quotas · {int(self.clock() - self.route_since)}s"
+                           + (" · Improve is next" if self.after else ""), look.QUIET))
         elif self.improving is not None and note.since is not None:
-            told.tell("Improving it", look.TEXT, f"{note.doing()} · {int(self.clock() - note.since)}s")
-        elif self.route_error:
-            told.tell("▲ No plan came back:", look.AMBER, f"{self.route_error}. Ctrl+R tries again.")
-        elif plan is not None:
-            told.tell(*self.plan_words(plan))
+            things.append(("Improving it", look.TEXT, f"{note.doing()} · {int(self.clock() - note.since)}s"
+                           + (" · Route is next, and reads the new words" if self.after else ""), look.QUIET))
         elif note.outcome is not None and self.prompt.toPlainText() == note.about:
-            told.tell(*note.outcome)
-        else:
-            told.tell()
+            things.append((*note.outcome, "", look.QUIET))
+        things += [("Bit asks:" if not i else "And:", look.TEXT, asked, look.TEXT) for i, asked in enumerate(self.asks)]
+        if not self.routing:
+            if self.route_error:
+                things.append(("▲ No plan came back:", look.AMBER, f"{self.route_error}. Ctrl+R tries again.", look.QUIET))
+            elif plan is not None:
+                things.append(self.plan_words(plan))
+        self.goal.told.tell_all(things)
+        shown = plan is not None and not self.routing and not self.route_error
+        other = self.other_way() if shown else None
+        self.goal.offer(self.other_words(other) if other is not None else "", shown and self.before is not None)
 
-    def plan_words(self, plan: unirouter.Plan) -> tuple[str, str, str, str]:
-        """The router's answer: what, and why."""
+    def plan_here(self) -> unirouter.Plan | None:
+        """The plan laid out, unless it was for another project than the one picked now."""
+        return self.last_plan if self._plan_where in (None, self.where()) else None
+
+    def other_way(self) -> unirouter.Plan | None:
+        """Of the plan and its other way, the one not laid out now."""
+        return next((plan for plan in self.ways if plan is not self.last_plan), None) if len(self.ways) > 1 else None
+
+    def other_words(self, plan: unirouter.Plan) -> str:
+        what = self.plan_what(plan)
+        return f"or a team: {what[0].lower()}{what[1:]}" if plan.kind == unirouter.NEW_TEAM else f"or {what[0].lower()}{what[1:]}"
+
+    def plan_what(self, plan: unirouter.Plan) -> str:
         if plan.kind == unirouter.SINGLE:
             pick = (newforms.pick_parts(plan.pick) if plan.cli == "claude" else
                     [agy.label(plan.pick.model) or agy.name(plan.pick.model)] if plan.cli == "agy" and plan.pick.model else
                     [plan.pick.model or "default"])
-            what = f"One session: {' · '.join([clis.label(plan.cli), *pick])}."
-        elif plan.kind == unirouter.NEW_TEAM:
+            return f"One session: {' · '.join([clis.label(plan.cli), *pick])}"
+        if plan.kind == unirouter.NEW_TEAM:
             size = plan_size(plan)
-            what = f"{size[0].upper()}{size[1:]}."
-        else:
-            what = f"For {plan.team}, at work here: " + ("more members." if plan.kind == unirouter.ADD_TO else "it has this.")
-        why = f"{plan.why.rstrip('. ')}." if plan.why else ""
+            return f"{size[0].upper()}{size[1:]}"
+        return f"For {plan.team}, at work here: " + ("more members" if plan.kind == unirouter.ADD_TO else "it has this")
+
+    def plan_words(self, plan: unirouter.Plan) -> tuple[str, str, str, str]:
+        """The router's answer: what, and why."""
+        what = f"{self.plan_what(plan)}."
+        why = plan.why.strip()
+        if why and why[-1] not in ".…!?":  # one cut short ends in its dots
+            why += "."
         if plan.guessed:
             return f"▲ A guess, no answer came: {what}", look.AMBER, f"{why} Ctrl+R tries again.".strip(), look.TEXT
         return what, look.GREEN if plan.kind in (unirouter.SINGLE, unirouter.NEW_TEAM) else look.AMBER, why, look.TEXT
@@ -1456,13 +1517,21 @@ class UnifiedNewDialog(House):
     # --- Ctrl+R (Unified Router) & Ctrl+E (Improve) ------------------------------------------------------
 
     def prompt_changed(self) -> None:
+        if self._rewriting:
+            return  # improved() looks at it all once they are in
         current = self.prompt.toPlainText()
+        if not current.strip():
+            self.asks = ()
         if current != self._routed_prompt:
             if self.routing:
                 self._route_seq += 1
                 self.routing = False
                 self.route_since = None
                 self.route_btn.setEnabled(True)
+                if self.after == IMPROVE:  # it would take the box from him in the middle of a word
+                    self.after = ""
+                    self.improve_btn.setEnabled(True)
+                    self.say(Note("You changed the text, so Improve did not start: Ctrl+E asks again.", "information", 6))
                 if self.improving is None:
                     self.spinner.stop()
             if self.last_plan is not None or self.route_error:
@@ -1470,15 +1539,32 @@ class UnifiedNewDialog(House):
                 self.route_error = ""
         self.refresh_view()
 
-    def route(self) -> None:
-        """Ctrl+R: ask the unified router off the UI thread."""
+    def next_up(self) -> None:
+        """What was pressed while the other was at it."""
+        what, self.after = self.after, ""
+        if what == ROUTE:
+            self.route_btn.setEnabled(True)
+            self.route(then=True)
+        elif what == IMPROVE:
+            self.improve_btn.setEnabled(True)
+            self.improve_text()
+
+    def route(self, *, then: bool = False) -> None:
+        """Ctrl+R: ask the unified router off the UI thread; while Improve is at it, once that is done."""
         if self.routing:
+            return
+        if self.improving is not None:
+            self.after = ROUTE
+            self.route_btn.setEnabled(False)
+            self.refresh_view()
             return
         text = self.prompt.toPlainText()
         if not unirouter.worth_routing(text):
             self.say(Note("Ctrl+R needs a prompt or goal (3 words or more) first.", "warning", 5),
                      until=lambda: unirouter.worth_routing(self.prompt.toPlainText()))
             return
+        if not then:
+            self.asks = ()
         folders = self.active_folders()
         if self.team_form.toward is not None:
             self.members.setPlainText(self.team_form.leave_toward(self.members.toPlainText()))
@@ -1486,7 +1572,7 @@ class UnifiedNewDialog(House):
         here = self.team_form.teams_here(primary) if primary else []
         self._route_seq += 1
         seq = self._route_seq
-        self._routed_prompt = text
+        self._routed_prompt, self._routed_where = text, self.where()
         self.routing = True
         self.route_since = self.clock()
         self.route_error = ""
@@ -1506,9 +1592,18 @@ class UnifiedNewDialog(House):
         if plan is None or error:
             self.route_error = error or "no recommendation returned"
             self.say(Note(f"Router failed: {self.route_error}", "warning", 8))
-            self.refresh_view()
-            return
-        self.apply_plan(plan)
+        elif self.where() != self._routed_where:  # it weighed the other project, its quotas and its teams at work
+            self.last_plan = None
+            self.say(Note("You picked another project meanwhile, so the plan for the first was not used: Ctrl+R asks again.",
+                          "warning", 8))
+        else:
+            self.ways = (plan,) if plan.other is None else (plan, plan.other)
+            self.gone_to, self.left_toward = [], {}
+            self.crew.stop_writing(keep=True)  # what is being typed on a card is his, from before the plan
+            self.before, self.laid = self.state(), {}
+            self.lay_out_way(plan)
+        self.refresh_view()
+        self.next_up()
 
     def apply_plan(self, plan: unirouter.Plan) -> None:
         """Apply the unified router's Plan to the dialog (switching Session ↔ Team if recommended)."""
@@ -1568,36 +1663,139 @@ class UnifiedNewDialog(House):
             self.say(done.note)
         self.refresh_view()
 
+    # --- the other way it could be done, and back to before Route ----------------------------------------
+
+    def state(self) -> dict[str, Any]:
+        """All a plan may change, field by field. Never the prompt or goal: its box has its own Ctrl+Z."""
+        form = self.team_form
+        return {"mode": self.mode, "cli": self.session_form.cli, **{name: row.value for name, row in self.rows.items()},
+                "name": (self.team_name.text(), self.user_named), "members": self.members.toPlainText(),
+                "lineup": form.picked(), "most": self.most, "toward": form.toward}
+
+    def lay_out_way(self, plan: unirouter.Plan) -> None:
+        """A plan into the fields, and what it changed there noted (laid): anything else is his."""
+        was = self.state()
+        self._plan_where = None  # it may go over to one project itself
+        self.apply_plan(plan)
+        self._plan_where = self.where()
+        self.gone_to.append(plan)
+        now = self.state()
+        self.laid = {name: value if value != was[name] else self.laid.get(name, value) for name, value in now.items()}
+        self.sure = None
+
+    def go_other_way(self) -> None:
+        """Ctrl+J: the other way Route found, without asking. Each way stands as he left it when he comes back to it."""
+        other, form = self.other_way(), self.team_form
+        if other is None or self.routing or self.plan_here() is None:
+            return
+        self.crew.stop_writing(keep=True)
+        left = self.ways.index(self.last_plan)
+        if form.toward is not None:
+            self.left_toward[left] = form.toward, form.before_toward, self.members.toPlainText()
+        single = [plan.kind == unirouter.SINGLE for plan in (self.last_plan, other)]
+        kept = self.left_toward.pop(self.ways.index(other), None)
+        if kept is None and not (any(plan is other for plan in self.gone_to) and single[0] != single[1]):
+            self.lay_out_way(other)
+            self.refresh_view()
+            return
+        if form.toward is not None:
+            self.members.setPlainText(form.leave_toward(self.members.toPlainText()))
+        self._plan_where, self.last_plan = None, other
+        self.set_mode(SESSION_MODE if single[1] else TEAM_MODE, words=False)
+        if kept is not None:
+            form.toward, form.before_toward = kept[:2]
+            self.members.setPlainText(kept[2])
+        self._plan_where = self.where()
+        self.refresh_view()
+
+    def undo_route(self) -> None:
+        """Ctrl+Shift+R: all that Route laid out as it was just before. What he changed since where the plan had laid
+        nothing stays; what he changed on the plan itself goes along only at a second press, once it was said."""
+        if self.before is None:
+            self.say(Note("There is no plan of Route's to take back.", "information", 4))
+            return
+        self.crew.stop_writing(keep=True)
+        before, now = self.before, self.state()
+        his = [name for name in CHANGED if before[name] != self.laid[name] and now[name] not in (before[name], self.laid[name])]
+        if his and self.sure != now:
+            self.sure = now
+            named = list(dict.fromkeys(CHANGED[name] for name in his))
+            self.say(Note(f"You changed {', '.join(named[:-1])}{' and ' if named[:-1] else ''}{named[-1]} after the plan: "
+                          "Ctrl+Shift+R again takes that back too.", "warning", 8))
+            return
+        back = {name for name in before if before[name] != self.laid[name]}
+        form = self.team_form
+        if form.toward is not None and "toward" in back:
+            self.members.setPlainText(form.leave_toward(self.members.toPlainText()))
+        self.last_plan, self.ways, self.gone_to, self.left_toward = None, (), [], {}
+        self.before = self.sure = self._plan_where = None
+        self.set_mode(before["mode"], words=False)
+        if "cli" in back and before["cli"] in clis.enabled():
+            self.session_form.cli = before["cli"]
+            self.cli_choice.pick(before["cli"])
+        self.put_rows({name: before[name] for name in self.rows if name in back})
+        self.show_cli_rows()
+        self.show_session_pick()
+        if "members" in back:
+            self.put_lineup(before["members"])  # a step of its box's own: Ctrl+Z there brings the plan's members back
+            self.put_beside = None
+        if "lineup" in back and before["lineup"] in form.lineups:
+            form.template = form.lineups.index(before["lineup"])
+        if "name" in back:
+            self.set_team_name(before["name"][0])
+            self.user_named = before["name"][1]
+        self.refresh_view()
+        self.say(Note("All as it was before Route, and your words as they are now.", "done", 5))
+
     def improve_text(self) -> None:
+        """Ctrl+E: the words better said; while Route is at it, once that is done."""
         if self.improving is not None:
+            return
+        if self.routing:
+            self.after = IMPROVE
+            self.improve_btn.setEnabled(False)
+            self.refresh_view()
             return
         text = self.prompt.toPlainText()
         if not improve.worth_improving(text):
             self.say(Note("Ctrl+E needs a prompt or goal (3 words or more) to improve.", "warning", 5),
                      until=lambda: improve.worth_improving(self.prompt.toPlainText()))
             return
-        self.improving = text
+        self.improving, self.asks, self.route_error = text, (), ""
         self.improve_note.since, self.improve_note.outcome = self.clock(), None
         self.prompt.setReadOnly(True)
         self.improve_btn.setEnabled(False)
         self.spinner.start()
         self.refresh_view()
-        self.asker.ask(self, IMPROVE, improve_prompt_now, text, self.primary_folder())
+        self.asker.ask(self, IMPROVE, improve_prompt_now, text, self.active_folders(), self.mode == TEAM_MODE)
 
-    def improved(self, sent: str, better: str, why: str) -> None:
+    def improved(self, sent: str, better: str, why: str, asks: tuple[str, ...] = ()) -> None:
         self.improving = None
         if not self.routing:
             self.spinner.stop()
         self.improve_note.since = None
         self.prompt.setReadOnly(False)
         self.improve_btn.setEnabled(True)
-        put, words, colour, note, severity = put_improved(self.prompt, sent, better, why)
-        self.improve_note.outcome, self.improve_note.about = (words, colour), self.prompt.toPlainText()
-        self.refresh_view()
+        planned = self.last_plan is not None and self.prompt.toPlainText() == self._routed_prompt
+        self._rewriting = True
+        try:
+            put, words, colour, note, severity = put_improved(self.prompt, sent, better, why)
+        finally:
+            self._rewriting = False
+        now = self.prompt.toPlainText()
+        if put and planned:
+            self._routed_prompt = now  # the same task, better said: its plan stands
+        if put or now == sent:
+            self.asks = asks
+        self.improve_note.outcome, self.improve_note.about = (words, colour), now
+        if asks and not put and not why and now == sent:  # not "clear as it was": it asks
+            self.improve_note.outcome, note = None, ""
+        self.prompt_changed()
         if put:
             self.say(Note("Prompt improved: Ctrl+Z in the box puts yours back.", "done", 6))
         elif note:
             self.say(Note(note, severity or "information", 8))
+        self.next_up()
 
     def tick_spinner(self) -> None:
         self.show_told()

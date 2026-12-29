@@ -82,7 +82,8 @@ version is got ready aside and started there once, then put in place, and the wi
 stay open. With a form open, words half typed or a handover on its way, it waits for that first. If anything goes wrong
 before it is put in place, the version you have is as it was.
 
-From a terminal:
+Installed with the Windows setup? Press **Update**, or start the newest `tabmancer-setup.exe`: the command below does not
+reach that one. From a terminal:
 
 ```sh
 uv tool upgrade tabmancer    # or: pipx upgrade tabmancer
@@ -136,7 +137,6 @@ tabmancer report         # a report of the week, written by Claude (--save)
 tabmancer wrapped        # your week as a picture to share, in Downloads (--show: the window's; --out, --story, --share x); off: none, and no word of it
 tabmancer --days 30      # look further back (default 14)
 tabmancer --all          # include claude -p, desktop app and IDE sessions
-tabmancer live           # the dashboard on its Live view (l)
 tabmancer --terminal     # the terminal dashboard (with --demo, live or team watch too)
 tabmancer doctor         # check that everything tabmancer relies on still works
 tabmancer updates        # whether a newer tabmancer is out (off: never ask PyPI)

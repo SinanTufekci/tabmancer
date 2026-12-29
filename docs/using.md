@@ -630,6 +630,10 @@ often the better move. Press `n`:
   it is done, as far as your words say so, in your language and with nothing made up. One line
   stays one line, since each line is a session. The rewrite goes into the box as one edit:
   `Ctrl+Z` there puts yours back.
+  In the window it sees the project's file names and the start of its README too, so it names the file or folder your words
+  speak of, and your text keeps its lines. When the work cannot start well without something you did not say, it asks
+  (`Bit asks: Which screen is slow, and when?`), at most twice, under the box: the question stays while you write the answer
+  into your text. A text longer than 12,000 characters is left as it is.
 - **Several topics at once (the terminal dashboard).** In the message box `Enter` adds a line, and each line is a session
   of its own, in every ticked folder: two related topics in one project are two lines. The tab of
   each is titled by its line.
@@ -661,7 +665,13 @@ often the better move. Press `n`:
   whether a lone session or a team fits best — and why (`✓ the router's pick — ...`). It is never
   asked by itself, so nothing is sent while you are still writing; the pick stays yours to change
   after. It weighs the cost to your plan: the cheapest CLI, model and effort that will still do the
-  work well, and a wider cap only where the work needs much of a codebase in view at once.
+  work well, and a wider cap only where the work needs much of a codebase in view at once. A CLI that is nearly out of its
+  limit gets small work only.
+- **The other way (`Ctrl+J`), and back (`Ctrl+Shift+R`), in the window.** Under the router's plan stands the other way it could
+  be done: *or one session: Claude Code · opus · high* under a team, *or a team: a lead and 3 members* under a session. A
+  click goes there without asking again, and back; work too small to split has none. *Undo Route* puts everything the plan
+  laid out back as it was, never your words; if you changed something on the plan since, it says so first and does it at the
+  second press. Pick another project and the plan for the first one is not used.
 
 Claude Code resumes a session on the model it ran on, but at your default effort. So a session
 opened here with an effort gets its id from tabmancer (`--session-id`), and whenever tabmancer

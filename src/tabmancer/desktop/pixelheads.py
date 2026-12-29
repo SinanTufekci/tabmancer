@@ -49,6 +49,7 @@ NAMED = 0.38  # farther out than this no head has words (graphspace.NO_NAMES)
 TELLING = ("waits", "wakes", "runs down", "fetches")  # how things stand: they come whenever it is so (Flows.telling)
 STEP = 25.0  # from one step of it to the next,
 FORGOTTEN = 1800.0  # and after which it is taken off the map
+PILED = 140.0  # pixels from its head: no blocks and no glass are farther
 SNAILS = 5  # at the most, the newest questions'
 
 
@@ -187,6 +188,16 @@ class Stage:
             return None
         return at.x - n.half, at.y + at.r, at.x + n.half, at.y + at.r + n.below - 2 * n.radius
 
+    def others(self, keys: Iterable[str]) -> list[tuple[float, float, float, float]]:
+        """Where all heads but these are, and their words: left, top, right, bottom."""
+        out = []
+        for key in self.space.space.nodes.keys() - set(keys):
+            if (at := self.spot(key)) is not None:
+                out.append((at.x - at.r, at.y - at.r, at.x + at.r, at.y + at.r))
+                if (words := self.words(key)) is not None:
+                    out.append(words)
+        return out
+
     def colour(self, key: str) -> str:
         n = self.space.space.nodes.get(key)
         return self.space.colour_of(n) if n is not None else look.MUTED
@@ -228,6 +239,10 @@ class Act:
     def next(self, now: float) -> float:
         """When it moves again, while it does not."""
         return math.inf
+
+    def stands(self, stage: Stage) -> tuple:
+        """All that its places depend on but the time."""
+        return stage.stands(self.keys)
 
     def heads(self, now: float) -> Iterable[str]:
         """Those that do something in it just now."""
@@ -620,15 +635,19 @@ class Crawl(Act):
         self.laid: tuple = ()
         self.hit = self.end = math.inf
 
+    def stands(self, stage: Stage) -> tuple:
+        return stage.stands(stage.space.space.nodes)  # it keeps off those it passes too
+
     def at(self, stage: Stage) -> Snail | None:
         """It, over the map as it is now."""
-        stands = stage.stands(self.keys)
+        stands = self.stands(stage)
         if self.laid != stands:
             self.laid, line, one, other = stands, stage.line(self.owing, self.asker), stage.spot(self.owing), stage.spot(self.asker)
             self.snail = None
             if line is not None and one is not None and other is not None and line.long - one.r - other.r > 75:
                 words = [box for key in self.keys if (box := stage.words(key)) is not None]
-                snail = Snail([row[:2] for row in line.rows], (one.r, other.r), stage.colour(self.owing), self.start, STEP, words)
+                snail = Snail([row[:2] for row in line.rows], (one.r, other.r), stage.colour(self.owing), self.start, STEP, words,
+                              stage.others(self.keys), stage.scale)
                 if snail.room >= ROOM:  # else there is only the words to stand on
                     self.snail = snail
                     if self.answer is not None:
@@ -1066,6 +1085,33 @@ class Scenes:
         left, top, right, bottom = snail.box(now)
         return QRectF(left, top, right - left, bottom - top)
 
+    def pile_at(self, x: float, y: float) -> str | None:
+        """Whose messages not read yet lie at that place of the screen, as blocks or as the sand of its hourglass. Not
+        yours: they have a tip and a click of their own."""
+        best, near = None, math.inf
+        for key in self.stacks.keys() | self.glasses.keys():
+            if (spot := self.stage.spot(key)) is None or math.hypot(spot.x - x, spot.y - y) > PILED:
+                continue
+            if (box := self.pile_box(key)) is not None and box.contains(x, y):
+                off = math.hypot(box.center().x() - x, box.center().y() - y)
+                if off < near:
+                    best, near = key, off
+        return best
+
+    def pile_box(self, key: str) -> QRectF | None:
+        """Where on the screen they are, while there is one it has not read."""
+        glass, stack = self.glasses.get(key), self.stacks.get(key)
+        act = glass if glass is not None and glass.over == math.inf else stack
+        if act is None or key == YOU or not self.known.unread.get(key):
+            return None
+        box = self.shown(act, self.space.now()).box()
+        return QRectF(box) if box is not None else None
+
+    def lifts(self, key: str) -> float | None:
+        """When its limit lifts, in epoch seconds; None: it is at none."""
+        till = self.known.lifts.get(key)
+        return till if till is not None and till - self.ahead > self.space.now() else None
+
     def tidy(self, was: dict[Act, Shown], now: float) -> None:
         """What stood and is gone or another now is drawn anew: no frame does it."""
         still = {act: self.shown(act, now) for act in self.every() if not self.space.lively() or not act.moves(now)}
@@ -1093,7 +1139,8 @@ class Scenes:
     def ask(self, known: Known, now: float) -> None:
         old = {pair: at - self.ahead for pair, at in known.asked.items() if at - self.ahead > now - FORGOTTEN and at - self.ahead + ASKED <= now
                and all((n := self.space.space.nodes.get(key)) is not None and n.live and n.gone is None for key in pair)}
-        for pair in sorted(old, key=lambda pair: -old[pair])[:SNAILS]:
+        newest = sorted(old, key=lambda pair: -old[pair])[:SNAILS]
+        for pair in newest:
             if pair not in self.snails:
                 self.snails[pair] = Crawl(*pair, old[pair] + ASKED if now - old[pair] > ASKED + 10 else now)
         going = self.space.flows.going
@@ -1103,7 +1150,7 @@ class Scenes:
                 continue
             if pair not in known.asked and crawl.end == math.inf:
                 crawl.end = now + 0.6  # its answer comes just now (pick), or nobody waits any more
-            elif pair in known.asked and pair not in old:
+            elif pair in known.asked and pair not in newest:
                 del self.snails[pair]
 
     def pick(self, a: str, b: str, said: Spoken, now: float) -> Way | None:
@@ -1193,7 +1240,7 @@ class Scenes:
 
     def shown(self, act: Act, now: float) -> Shown:
         """A scene as it is now; one that does not move, as it was."""
-        key = now if self.space.lively() and act.moves(now) else None, self.stage.stands(act.keys)
+        key = now if self.space.lively() and act.moves(now) else None, act.stands(self.stage)
         kept = self.kept.get(act)
         if kept is None or kept[0] != key:
             kept = self.kept[act] = key, act.show(now, self.stage)

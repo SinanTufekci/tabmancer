@@ -314,6 +314,15 @@ def settings_file() -> Path:
     return agy.home() / "settings.json"  # ~/.gemini/antigravity-cli/settings.json
 
 
+def settings_lock():
+    """One tabmancer at a time in a read-then-write of agy's settings (the plugin's allow list and the status line
+    are two commands). Raises config.Busy. agy itself knows nothing of it: what it saves in the same few
+    milliseconds can still be lost."""
+    from .config import locked
+
+    return locked("agy-settings.json")
+
+
 def allow_entry(tool: str) -> str:
     return f"mcp({SERVER_NAME}/{tool})"
 
@@ -364,13 +373,14 @@ def asked_tools() -> list[str]:
 def allow_tools() -> list[str]:
     """Add the team's tools that are missing to agy's allow list, after what is there, which is kept
     as it was. The entries it added (none: the file is not written). SettingsError: nothing done."""
-    settings = _read_settings()
-    allowed = settings.setdefault("permissions", {}).setdefault("allow", [])
-    added = [allow_entry(tool) for tool in TEAM_TOOLS if allow_entry(tool) not in allowed]
-    if added:
-        allowed.extend(added)
-        _write_settings(settings)
-    return added
+    with settings_lock():
+        settings = _read_settings()
+        allowed = settings.setdefault("permissions", {}).setdefault("allow", [])
+        added = [allow_entry(tool) for tool in TEAM_TOOLS if allow_entry(tool) not in allowed]
+        if added:
+            allowed.extend(added)
+            _write_settings(settings)
+        return added
 
 
 def disallow_tools(entries: list[str]) -> list[str]:
@@ -378,13 +388,14 @@ def disallow_tools(entries: list[str]) -> list[str]:
     ours = {allow_entry(tool) for tool in TEAM_TOOLS}
     if not settings_file().exists():
         return []
-    settings = _read_settings()
-    allowed = settings.get("permissions", {}).get("allow", [])
-    going = [e for e in allowed if e in ours and e in entries]
-    if going:
-        settings["permissions"]["allow"] = [e for e in allowed if e not in going]
-        _write_settings(settings)
-    return going
+    with settings_lock():
+        settings = _read_settings()
+        allowed = settings.get("permissions", {}).get("allow", [])
+        going = [e for e in allowed if e in ours and e in entries]
+        if going:
+            settings["permissions"]["allow"] = [e for e in allowed if e not in going]
+            _write_settings(settings)
+        return going
 
 
 def status() -> str:
@@ -427,7 +438,7 @@ def install(runner=None) -> tuple[bool, str]:
     agy_exe = _agy()
     if agy_exe is None:
         return False, "agy is not on PATH: install Antigravity's CLI first."
-    from .config import kept_json, write_json
+    from .config import Busy, change_json, locked
 
     try:
         _read_settings()
@@ -435,7 +446,14 @@ def install(runner=None) -> tuple[bool, str]:
         return False, (f"Nothing installed: {problem}. tabmancer adds the team's tools to its permissions.allow "
                        "and will not rewrite a file it cannot read; fix it or move it away, then install again.")
     if not _state_path().is_file():  # the first install: what agy had before it, for remove
-        write_json(STATE_FILE, {"manifest": manifest_file().is_file(), "data": data_dir().is_dir()})
+        had = {"manifest": manifest_file().is_file(), "data": data_dir().is_dir()}
+        try:
+            with locked(STATE_FILE):  # another install's note, made meanwhile, stays
+                noted = change_json(STATE_FILE, lambda state: state or state.update(had))
+        except Busy:
+            noted = False
+        if not noted:
+            return False, f"Nothing installed: what agy has now could not be noted for a later remove ({_state_path()})."
     folder = source_dir()
     folder.mkdir(parents=True, exist_ok=True)
     for name, text in files().items():
@@ -451,10 +469,16 @@ def install(runner=None) -> tuple[bool, str]:
     except (SettingsError, OSError) as problem:
         return False, (f"Installed agy plugin {NAME}, but its tools are not in agy's allow list ({problem}): agy "
                        f"will ask for {', '.join(asked_tools())}.")
-    state = kept_json(STATE_FILE)
-    if state is not None:  # else what agy had before it stays noted; remove takes all of the team's tools then
+
+    def note(state: dict) -> None:
         mine = state.get("allowed") if isinstance(state.get("allowed"), list) else []
-        write_json(STATE_FILE, {**state, "allowed": [*mine, *(e for e in added if e not in mine)]})
+        state["allowed"] = [*mine, *(e for e in added if e not in mine)]
+
+    try:  # not noted (held, or it could not be read): remove takes all of the team's tools then
+        with locked(STATE_FILE):
+            change_json(STATE_FILE, note)
+    except Busy:
+        pass
     return True, (f"Installed agy plugin {NAME}: agy members of tabmancer teams get the team_* tools and messages "
                   f"handed over while they work and when a turn ends. {', '.join(TEAM_TOOLS)} are in agy's allow list "
                   f"({settings_file()}, permissions.allow; {len(added)} added), so agy runs them without "

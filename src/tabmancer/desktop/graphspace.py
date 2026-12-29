@@ -71,6 +71,7 @@ from .. import accounts, clis, teamtints
 from .. import viewmodel as VM
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
+from ..teams import Message
 from . import faces, jobgear, look, poses, reacts, signs
 from .faces import mark_of
 from .panelparts import Face as OneFace
@@ -108,7 +109,18 @@ from .spacemessages import (
     said_in,
     waiting_letters,
 )
-from .spacetalk import Pairs, Said, TalkNote, TalkOf, Who, between, near_path, note_spot
+from .spacetalk import (
+    Pairs,
+    Said,
+    TalkNote,
+    TalkOf,
+    Who,
+    between,
+    near_path,
+    note_spot,
+    pile_words,
+    waits_words,
+)
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
 from .teamgraph import (
@@ -724,6 +736,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.on_link = False  # the pointer is on the link itself: a click opens the talk
         self.on_snail: tuple[str, str] | None = None  # and on the snail of a question there: who asked, and whom
         self.pointer = QPointF()
+        self.on_pile: str | None = None  # and on what this one has not read yet: its blocks, or its hourglass
+        self.pile_told = 0  # so many the note counted
         self.note = TalkNote(self)
         self.noting = QTimer(self)  # the pointer only passing over a link brings no note
         self.noting.setSingleShot(True)
@@ -2032,7 +2046,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         def covers(x: float, y: float, there: list[tuple[float, float, Node]], s: float) -> float:
             """How much is under the name there: a head weighs more than words. One cut by the view's edge counts too."""
             on_x, on_y = self.width() / 2 + (x - self.aim.x) * s, self.view_height() / 2 + (y - self.aim.y) * s
-            total, down = 0.0 if 0 <= on_y < self.height() - 18 else 6.0, y + 18 / s
+            total, down = 0.0 if 0 <= on_y < self.view_height() - 18 else 40.0, y + 18 / s  # out of sight, or under the foot
             x += (max(half, min(on_x, self.width() - half)) - on_x) / s if 0 < on_x < self.width() else 0.0  # as spot_of keeps it in
             if self.corner.intersects(QRectF(on_x - half, on_y - 2, 2 * half, 22)):
                 total += 24.0  # unread there
@@ -2843,18 +2857,21 @@ class GraphSpace(Flights, Arranged, QWidget):
         last = max(links, key=lambda link: link.at, default=None)
         return ((last.a, last.b),) if key and last is not None and self.clock() - last.at < JUST_SAID else ()
 
-    def hover_talk(self, pairs: Pairs, point: QPointF, on_link: bool = False, snail: tuple[str, str] | None = None) -> None:
-        """snail: the pointer is on that question's, and the note says what it waits for."""
-        came = (on_link, snail) != (self.on_link, self.on_snail)  # onto the link itself, or off it: a click there does another thing
+    def hover_talk(self, pairs: Pairs, point: QPointF, on_link: bool = False, snail: tuple[str, str] | None = None,
+                   pile: str | None = None) -> None:
+        """snail: the pointer is on that question's, and the note says what it waits for. pile: it is on what this one
+        has not read yet, and the note says so."""
+        came = (on_link, snail, pile) != (self.on_link, self.on_snail, self.on_pile)  # onto the link itself, or off it: a click there does another thing
         self.pointer, self.on_link, self.on_snail = QPointF(point), on_link, snail
-        if pairs == self.talk_over:
+        one_pile, self.on_pile = pile == self.on_pile, pile
+        if pairs == self.talk_over and (one_pile or pairs):
             if came and self.note.isVisible():
                 self.show_note()
             elif self.note.isVisible() and QRectF(self.note.geometry()).adjusted(-4, -4, 4, 4).contains(point):
                 self.show_note()  # it is in the pointer's way
             return
         shown, self.talk_over = self.note.isVisible(), pairs
-        if not pairs:
+        if not pairs and pile is None:
             self.hush_note()
         elif shown:
             self.show_note()
@@ -2862,9 +2879,25 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.noting.start()
 
     def snail_goes(self) -> None:
-        """The snail under a pointer that stands still has gone on, or its answer is there: its note goes too."""
+        """The snail under a pointer that stands still has gone on, or its answer is there: its note goes too. So does
+        that of blocks that were read; where more have come it counts them."""
         if self.on_snail is not None and self.scenes.snail_at(self.pointer.x(), self.pointer.y()) != self.on_snail:
             self.hover_talk((), self.pointer)
+        if self.on_pile is not None:
+            if self.scenes.pile_at(self.pointer.x(), self.pointer.y()) != self.on_pile:
+                self.hover_talk((), self.pointer)
+            elif self.note.isVisible() and len(self.scenes.known.unread[self.on_pile]) != self.pile_told:
+                self.show_note()
+
+    def pile_said(self, key: str) -> tuple[Said, str] | None:
+        """The first message it has not read, and what the note says of all of them."""
+        if not (unread := self.scenes.known.unread.get(key)):
+            return None
+        first, till, now = unread[0], self.scenes.lifts(key), datetime.fromtimestamp(self.clock())
+        self.pile_told = len(unread)
+        at = datetime.fromtimestamp(first.at)
+        one = Said(first.sender, key, Message(at, first.id[0], key.split("/")[-1], first.id[1], delivered=False))
+        return one, pile_words(self.ends_of(one), at, now, len(unread), datetime.fromtimestamp(till) if till is not None else None)
 
     def set_guests(self, ask: Callable[[], Collection[QRect]]) -> None:
         """Who asks a method of its window where others (Bit) stand over the space, on the screen: not held by it."""
@@ -2910,6 +2943,9 @@ class GraphSpace(Flights, Arranged, QWidget):
     def show_note(self) -> None:
         """The last thing said on that link, beside the pointer (for a head, beside its link), clear of heads and words."""
         said = self.talk_of(self.talk_over) if self.talk_of is not None and self.talk_over else []
+        pile = self.pile_said(self.on_pile) if self.on_pile is not None else None
+        if pile is not None:
+            said = [pile[0]]
         if not said or self.held or self.panning is not None or not self.isVisible():
             self.hush_note()
             return
@@ -2921,8 +2957,10 @@ class GraphSpace(Flights, Arranged, QWidget):
                 self.hush_note()
                 return
         self.light_talk(self.talk_over)
-        size = self.note.tell(one, self.ends_of(one), len(said), datetime.fromtimestamp(self.clock()), click=self.on_link,
-                              waits=self.on_snail is not None)
+        ends, now, many = self.ends_of(one), datetime.fromtimestamp(self.clock()), self.pile_told
+        waits = pile[1] if pile is not None else waits_words(ends, one.message.at, now) if self.on_snail is not None else ""
+        size = self.note.tell(one, ends, len(said), now, click=self.on_link, waits=waits,
+                              place="" if pile is None else f"the first of {many}" if many > 1 else "not read yet")
         at, s = self.pointer, self.cam.s
         two = {key for ends in self.talk_over for key in ends}
         lit = self.neighbours(self.hovered) if self.hovered else set()  # the rest is dim: rather over that
@@ -2930,10 +2968,12 @@ class GraphSpace(Flights, Arranged, QWidget):
         taken += [(QRectF(QPointF(self.mapFromGlobal(box.topLeft())), QSizeF(box.size())), 8.0) for box in self.guests_now()]
         if self.on_snail is not None and (box := self.scenes.snail_box(self.on_snail)) is not None:
             taken.append((box, 8.0))
+        if self.on_pile is not None and (box := self.scenes.pile_box(self.on_pile)) is not None:
+            taken.append((box, 8.0))
         for n in self.space.alive():
             spot, r = self.to_screen(n.x, n.y), (n.radius + 4.0) * s
             taken.append((QRectF(spot.x() - r, spot.y() - r, 2 * r, 2 * r), 4.0 if n.key in two else 3.0 if n.key in lit else 0.5 if lit or not n.live else 1.0))
-        link = self.space.links.get(self.talk_over[0])
+        link = self.space.links.get(self.talk_over[0]) if self.talk_over else None
         path = self._link_path(link, self.space.nodes[link.a], self.space.nodes[link.b]) if link is not None else None
         if path is not None:  # a message's squares run beside it: they stay in sight
             many = max(1, math.ceil(path.length() * s / ALONG))
@@ -3531,13 +3571,19 @@ class GraphSpace(Flights, Arranged, QWidget):
         team = self.team_at(point)
         self.follow(key if key is not None or team is None else f"team:{team}", point)
         snail = self.scenes.snail_at(point.x(), point.y()) if key is None and team is None else None  # it is over the links
-        tied = self.link_at(point) if key is None and team is None and snail is None else None
-        thread = self.thread_at(point) if key is None and team is None and tied is None and snail is None else None
+        pile = self.scenes.pile_at(point.x(), point.y()) if key is None and team is None and snail is None else None
+        free = key is None and team is None and snail is None and pile is None
+        tied = self.link_at(point) if free else None
+        thread = self.thread_at(point) if free and tied is None else None
         if thread != self.thread_over:
             self.thread_over = thread
             self.redraw()
-        on_link = (pair(*snail),) if snail is not None else self.talk_at(point) if key is None and team is None and tied is None else ()
-        self.hover_talk(on_link or (self.just_talked(key) if asker is None else ()), point, bool(on_link), snail)  # a bubble has its own tip
+        if pile is not None:  # a click opens the talk with who wrote the first
+            sender = self.scenes.known.unread[pile][0].sender
+            on_link = (pair(sender, pile),) if sender else ()
+        else:
+            on_link = (pair(*snail),) if snail is not None else self.talk_at(point) if free and tied is None else ()
+        self.hover_talk(on_link or (self.just_talked(key) if asker is None else ()), point, bool(on_link), snail, pile)  # a bubble has its own tip
         self.setCursor(Qt.CursorShape.PointingHandCursor if (key and (key != YOU or self.notes)) or team or tied or on_link
                        else Qt.CursorShape.ArrowCursor)
         tip = (LINK_TIP if tied else look.tip(self.notes_words()) if key == YOU and self.notes else "") if asker is None else look.tip(
