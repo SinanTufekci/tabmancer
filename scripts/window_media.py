@@ -43,7 +43,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from tabmancer import clis, commands, unirouter, usage
+from tabmancer import clis, commands, picks, unirouter, usage, workspaces
 from tabmancer.desktop import bitacts, bitpet, bitspeech, frame, look, main, unifiednew
 from tabmancer.desktop.graphspace import YOU
 from tabmancer.desktop.spacemessages import Spoken
@@ -319,19 +319,23 @@ def scene_new(shown) -> None:
     asked.open()
     asked.resize(1200, 760)
     asked.prompt.setPlainText("Add Stripe checkout end to end:\n- payment intents, webhooks and the pages\n- a security review")
-    asked._routed_prompt = asked.prompt.toPlainText()
-    asked.apply_plan(unirouter.Plan(
+    is_folder, workspaces.is_folder = workspaces.is_folder, lambda _path: True
+    asked._routed_prompt, asked._routed_where = asked.prompt.toPlainText(), asked.where()
+    asked.routed(asked._route_seq, asked._routed_prompt, unirouter.Plan(
         kind=unirouter.NEW_TEAM, why="API, UI and review each have their own folders; three CLIs share the cost",
         team_name="checkout", count=3, lead=True,
         lines=("lead: hands out the work and checks it together @opus @high\napi: payment intents and webhooks [src/api] @sonnet @medium\n"
-               "ui: checkout pages and their states [src/ui] @agy\nreview: reads the changes for security holes @codex")))
+               "ui: checkout pages and their states [src/ui] @agy\nreview: reads the changes for security holes @codex"),
+        other=unirouter.Plan(why="one hand from the payment to the page", pick=picks.Pick("opus", "high"))), "")
     settle(0.8)
     asked.moves.settle()
     asked.hush()
     asked.crew.cards[1].setFocus()
     asked.projects.path = "C:\\dev\\web-app"  # not where this machine keeps its temporary folders
+    asked._plan_where = None  # the plan is for this one
     still("new-dialog", grab(asked))
     asked.close()
+    workspaces.is_folder = is_folder
     settle(0.2)
     shutil.rmtree(home, ignore_errors=True)
 
