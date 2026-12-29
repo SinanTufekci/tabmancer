@@ -1,4 +1,4 @@
-"""The first reading on the window (loading.py): Bit's figure eight, the dots it leaves, the way down."""
+"""The first reading on the window (loading.py, landing.py): Tabmancer hangs there, lands, the faces wake, and it goes home."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from tabmancer import marks
-from tabmancer.desktop import bitpet, frame, loading, loadspell, main, teamgraph
+from tabmancer.desktop import bitpet, frame, landing, loading, main, teamgraph
 from tabmancer.store import SESSIONS_STEP, TEAMS_STEP, Read
 
 STEP = 1 / 30
@@ -74,91 +74,89 @@ def snapshot(shown):
 # --- the way it flies ------------------------------------------------------------------------------------------
 
 
-def way(home=(60.0, 40.0)) -> loading.Way:
-    return loading.Way(home, (750.0, 420.0), 330.0, 150.0, 1.0)
+def way(home=(60.0, 40.0)) -> landing.Dive:
+    return landing.Dive(home, (750.0, 420.0), 330.0, 150.0, 1.0)
 
 
+@pytest.mark.parametrize("told", [1.2, 1.6, 3.0, 9.0])
 @pytest.mark.parametrize("home", [(60.0, 40.0), (1440.0, 40.0), (400.0, 860.0)])
-def test_the_way_is_one_line_without_a_leap_from_its_floor_to_its_floor(home):
+def test_the_way_is_one_line_from_its_floor_down_to_where_it_lands_and_home(home, told):
     flown = way(home)
-    flown.finish(1.4, home)
+    flown.dive(told, (700.0, 450.0), home)
+    lands = told + landing.DIVES
     assert flown.at(0.0) == home and flown.at(flown.down_at) == home
-    ts = [i / 240 for i in range(round((flown.down_at + 0.2) * 240))]
-    spots = [flown.at(t) for t in ts]
-    assert max(math.dist(a, b) for a, b in pairwise(spots)) < 9  # 240 a second: some 2000 pixels at the most
-    xs, ys = [x for x, _ in spots], [y for _, y in spots]
-    assert max(xs) >= 1075 and min(ys) >= 0 and min(xs) <= 425  # both loops
+    assert all(math.dist(flown.at(lands + s), (700.0, 450.0)) < 1e-6 for s in (0.0, 0.5, landing.KNEELS + landing.STANDS - 0.01))
+    assert flown.out_at == pytest.approx(lands + landing.KNEELS + landing.STANDS) and 0.7 <= flown.down_at - flown.out_at <= 1.35
+    spots = [flown.at(i / 240) for i in range(round((flown.down_at + 0.2) * 240))]
+    assert max(math.dist(a, b) for a, b in pairwise(spots)) < 26  # 240 a second: the dive is the fastest of it
 
 
-def test_the_list_in_it_ends_the_eight_it_is_in_and_begins_no_other():
-    for told in (0.0, 1.2, 1.7, 2.9, 3.5, 4.1, 6.6, 9.0):
-        flown = way()
-        flown.finish(told, (60.0, 40.0))
-        assert flown.out_at >= told and flown.out_at - max(told, flown.in_at) <= loading.LAP + 1e-6
-        laps = (flown.out_at - flown.in_at) / loading.LAP
-        assert abs(laps - math.floor(laps) - 0.75) < 0.1  # out at the far end on its floor's side
-        flown.finish(told + 0.1, (0.0, 0.0))  # told once
-        assert flown.floor == (60.0, 40.0)
-
-
-def test_told_to_land_it_comes_down_from_where_it_is():
+def test_told_to_go_home_it_does_so_from_where_it_is():
     flown = way()
     before = flown.at(2.3)
     flown.land(2.3, (60.0, 40.0))
-    assert math.dist(flown.at(2.3), before) < 1e-6 and flown.down_at - 2.3 < 1.0
+    assert math.dist(flown.at(2.3), before) < 1e-6 and flown.down_at - 2.3 < 1.4
     assert math.dist(flown.at(2.31), before) < 20  # at the speed it had
 
 
-def test_its_tricks_go_round_and_never_the_same_twice_running():
+def test_what_comes_into_the_flame_makes_it_larger_up_to_a_point():
     flown = way()
-    seen = []
-    for i in range(round(9 * loading.LAP * 60)):
-        what, _ = flown.trick(1.0 + i / 60)
-        if what and (not seen or seen[-1] != what):
-            seen.append(what)
-    assert seen[:6] == ["roll", "flip", "wave"] * 2
+    flares = [landing.pose(flown, 3.0, 1 - math.exp(-fed / loading.FILLS), 0.0)[0].flare for fed in (0, 30, 300, 5000)]
+    assert flares == sorted(flares) and flares[1] > flares[0] + 0.2 and flares[-1] <= 2.0 + 1e-6
+
+
+def test_it_never_hangs_there_like_a_picture():
+    """However long the reading takes it does something small every few seconds, and none of it with a jump."""
+    flown = way()
+    ts = [2.5 + i / 30 for i in range(round(3 * landing.ACTS * 30))]
+    poses = [landing.pose(flown, t, 0.5, 0.0)[0] for t in ts]
+    for k in range(3):
+        some = poses[round(k * landing.ACTS * 30):round((k + 1) * landing.ACTS * 30)]
+        assert max(p.turn for p in some) - min(p.turn for p in some) > 40 or any(p.left.kind == "raise" for p in some)
+    turned = [abs((b.turn - a.turn + 180) % 360 - 180) for a, b in pairwise(poses)]
+    assert max(turned) < 40
 
 
 # --- on the window ---------------------------------------------------------------------------------------------
 
 
-def test_it_flies_the_eight_leaves_the_sessions_read_as_dots_and_they_become_its_heads(qapp, window):
+def test_what_is_read_goes_into_the_flame_and_the_list_in_it_lands_and_the_faces_wake(qapp, window):
     shown = window()
-    flown = shown.loading
-    snap = snapshot(shown)
-    live = [s for s in snap.sessions.values() if s.cli == "claude"][:6]
+    flown, space, snap = shown.loading, shown.teams.space, snapshot(shown)
+    clock = [space.now()]
+    space.now = lambda: clock[0]
+
+    def on(seconds):
+        for _ in range(round(seconds / STEP)):
+            clock[0] += STEP
+            step(shown, STEP)
+            space.on_frame()
+
     top = shown.canvas.top_hud.left
     step(shown, 1.0)
     assert flown.way is not None and shown.pet.isHidden()
-    for n, s in enumerate(live, 1):
-        shown.reading_told(SESSIONS_STEP, n, 9, Read(s.session_id, s.project, True))
-        step(shown, 0.2)
+    for n in range(6):
+        shown.reading_told(SESSIONS_STEP, n + 1, 9, Read(f"s{n}", "blog", n < 2))
+        step(shown, 0.1)
     assert top.isVisible() and top.says("reading") == "Reading 6 of 9" and top.says("open") is None
+    assert len(flown.souls) == 6 and not flown.grab().toImage().isNull()
     wide = top.width_then()
-    shown.reading_told(SESSIONS_STEP, 9, 9, Read("old", "blog", False))
-    step(shown, 0.2)
-    assert top.width_then() == wide and set(flown.spots) == {s.session_id for s in live} | {"old"}
-    assert len({hue for *_, hue in flown.dots}) > 1 and flown.trail
-    assert not flown.grab().toImage().isNull()
+    step(shown, 1.4)
+    assert flown.fed == 4 and len(flown.souls) == 2 and 0 < flown.full < 0.2  # the open ones go round it
     shown.reading_told(TEAMS_STEP, 0, 0)
-    flown.first_read = -1e9  # no quick reading
-    space = shown.teams.space
-    clock = [space.now()]
-    space.now = lambda: clock[0]
+    assert top.width_then() == wide
     shown.take(shown.store, snap, False, "", more=True)
     assert shown.snap is snap and top.says("open") is not None and top.says("reading") is None  # yours at once
-    assert shown.loading is flown and shown.pet.isHidden()
-    for n in space.space.alive():
-        if n.session in flown.spots and not n.pinned:
-            spot = space.to_screen(n.x, n.y)
-            at = space.mapTo(shown, QPoint(round(spot.x()), round(spot.y())))
-            assert math.dist((at.x(), at.y()), flown.spots[n.session]) < 3
-    assert space.gathered(clock[0]) == 0.0
-    clock[0] += 5
-    assert space.gathered(clock[0]) == 1.0
-    step(shown, 0.3)
-    assert space.watched is not None  # the heads awake look at it
-    step(shown, loading.LAP + 1.5)
+    assert shown.loading is flown and shown.pet.isHidden() and space.gathered(clock[0]) == 0.0
+    there = sorted(space.gathering.heads.values())
+    assert there[0] - clock[0] <= 0.3 and there[-1] + landing.FORMS - clock[0] <= 1.0  # no longer than this for a face
+    on(0.5)
+    assert flown.blow is not None and not flown.souls and space.watched is not None  # the heads awake look at it
+    on(0.6)
+    assert space.gathering is None and not any(space.hides(n) for n in space.space.alive())
+    on(0.6)
+    assert flown.way.at(flown.t) == flown.way.rests  # it stands there a while
+    on(2.2)
     assert shown.loading is None and not shown.pet.isHidden() and space.watched is None
     assert math.dist(flown_floor(shown), feet(shown)) < 3
 
@@ -173,12 +171,35 @@ def feet(shown):
     return at.center().x(), at.bottom() + 1
 
 
-def test_a_reading_over_before_it_is_up_flies_one_eight_at_the_most(qapp, window):
+@pytest.mark.parametrize("read", [0.1, 0.4, 0.6])
+def test_a_quick_reading_has_its_landing_too_once_it_is_up(qapp, window, read):
     shown = window()
-    step(shown, 0.4)
+    step(shown, read)
     shown.take(shown.store, snapshot(shown), False, "", more=True)
     flown = shown.loading
-    assert flown.way.out_at < flown.way.in_at + loading.LAP
+    if read < 0.3:
+        assert flown.down and not shown.pet.isHidden()  # not off its floor yet: it stays there
+    else:
+        assert flown.way.held_at < math.inf
+    step(shown, 4.0)
+    assert shown.loading is None and not shown.pet.isHidden()
+
+
+@pytest.mark.parametrize("size", [(1500, 900), (1280, 720)])
+@pytest.mark.parametrize("many", [0, 1, 300])
+def test_it_lands_on_no_face_whatever_there_is(qapp, window, many, size):
+    shown = window(*size)
+    step(shown, 1.6)
+    snap = snapshot(shown)
+    one = next(s for s in snap.sessions.values() if s.cli == "claude")
+    made = {f"s{n}": replace(one, session_id=f"s{n}", cwd=f"C:/work/p{n % 40}") for n in range(many)}
+    shown.canvas_scope_changed(True)
+    shown.take(shown.store, replace(snap, sessions=made, team_states={}).with_marks(marks.Marks()), False, "", more=True)
+    flown, space = shown.loading, shown.teams.space
+    assert flown.way.held_at < math.inf and 0 < flown.way.rests[0] < size[0] and 0 < flown.way.rests[1] < size[1]
+    x, y = flown.wave.foot.toTuple()
+    if 0 < many < 300:
+        assert all(math.dist(space.to_screen(n.x, n.y).toTuple(), (x, y - 30)) > 30 for n in space.space.alive())
     step(shown, 4.5)
     assert shown.loading is None and not shown.pet.isHidden()
 
@@ -200,7 +221,7 @@ def test_a_key_or_a_drag_sends_it_down_at_once_and_a_click_goes_through(qapp, wi
         QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, at)
     assert (flown.way.out_at < math.inf) == (how != "click")
     if how != "click":
-        step(shown, 1.4)
+        step(shown, 1.7)
         assert not shown.pet.isHidden() and shown.loading is flown  # down on its floor, the reading goes on
         shown.reading_told(SESSIONS_STEP, 4, 9)
         step(shown, 0.1)
@@ -219,7 +240,7 @@ def test_no_flight_with_no_motion_no_bit_or_no_room(qapp, window, monkeypatch, s
     assert flown.way is None and flown.down and not shown.pet.isHidden()
     shown.reading_told(SESSIONS_STEP, 2, 9, Read("a", "blog", True))
     step(shown, 0.2)
-    assert not flown.dots and shown.canvas.top_hud.left.says("reading") == "Reading 2 of 9"
+    assert not flown.souls and shown.canvas.top_hud.left.says("reading") == "Reading 2 of 9"
     assert not flown.grab().toImage().isNull()
     shown.take(shown.store, snapshot(shown), False, "", more=True)
     if still in ("off", "calm"):
@@ -236,18 +257,18 @@ def test_over_a_list_it_comes_down_as_soon_as_the_list_is_in(qapp, window, where
     step(shown, 1.6)
     shown.take(shown.store, snapshot(shown), False, "", more=True)
     flown = shown.loading
-    assert flown.way.down_at - flown.t < 1.0
-    step(shown, 1.6)
+    assert flown.way.held_at == math.inf and flown.way.down_at - flown.t < 1.4
+    step(shown, 1.8)
     assert shown.loading is None and not shown.pet.isHidden()
 
 
-def test_another_size_flies_on_in_the_room_there_is(qapp, window):
+def test_another_size_hangs_in_the_room_there_is(qapp, window):
     shown = window()
     step(shown, 1.6)
     flown = shown.loading
     shown.resize(1000, 700)
     qapp.processEvents()
-    assert flown.size() == shown.size() and flown.way.wide < loading.WIDE and not flown.trail
+    assert flown.size() == shown.size() and flown.way.wide < loading.WIDE
     shown.resize(620, 440)
     qapp.processEvents()
     assert flown.way is None and not shown.pet.isHidden()  # no room any more
@@ -311,7 +332,7 @@ def test_an_update_found_meanwhile_is_told_once_bit_is_down(qapp, window):
 
 
 def test_only_what_moves_is_drawn_again(qapp, window):
-    """The reading's thread shares the GIL with this one: a frame of the flight is a few small pieces."""
+    """The reading's thread shares the GIL with this one: a frame of it is a few small pieces."""
     shown = window()
     step(shown, 4.0)
     drawn = sum(r.width() * r.height() for r in shown.loading.drawn)
@@ -330,48 +351,33 @@ def test_a_window_that_goes_for_good_in_the_middle_of_it_is_not_told(qapp):
     bare.deleteLater()
 
 
-@pytest.mark.parametrize("kind", ["spell", "call"])
-@pytest.mark.parametrize("how", ["watched", "key", "resized", "quick", "at once", "failed"])
-def test_the_spells_leave_every_head_there_and_it_on_its_floor(qapp, window, monkeypatch, kind, how):
-    monkeypatch.setattr(loadspell, "LOOK", kind)
+@pytest.mark.parametrize("how", ["key", "resized", "failed"])
+def test_cut_short_every_head_is_there_and_it_goes_home(qapp, window, how):
     shown = window()
     flown, space, snap = shown.loading, shown.teams.space, snapshot(shown)
     clock = [space.now()]
     space.now = lambda: clock[0]
-
-    def on(seconds):
-        for _ in range(round(seconds / STEP)):
-            clock[0] += STEP
-            step(shown, STEP)
-            space.on_frame()
-            space.grab()
-
-    if how != "at once":
-        on(1.2)
-        for n, s in enumerate(snap.sessions.values(), 1):
-            shown.reading_told(SESSIONS_STEP, n, 40, Read(s.session_id, s.project, n % 2 == 0))
-            on(STEP)
-        on(1.0)
-        assert flown.souls
+    step(shown, 1.2)
+    for n in range(20):
+        shown.reading_told(SESSIONS_STEP, n, 40, Read(f"s{n}", "blog", n % 2 == 0))
+    step(shown, 0.3)
+    assert flown.souls
     if how == "failed":
         flown.failed("no")
-        on(1.5)
+        step(shown, 1.6)
         assert flown.down and not flown.souls
         return
-    flown.first_read = None if how == "quick" else -1e9
     shown.take(shown.store, snap, False, "", more=True)
-    assert shown.snap is snap
-    if how != "at once":
-        assert space.gathering is not None and any(space.hides(n) for n in space.space.alive())
-        assert bool(space.gathering.souls) == (how != "quick")
-        on(0.5)
+    assert any(space.hides(n) for n in space.space.alive())
+    clock[0] += 0.3
+    step(shown, 0.3)
+    space.on_frame()
+    space.grab()
     if how == "key":
         QTest.keyClick(shown.windowHandle(), Qt.Key.Key_Shift)
-        assert space.gathering is None and not any(space.hides(n) for n in space.space.alive())
-    elif how == "resized":
+    else:
         shown.resize(1200, 800)
         qapp.processEvents()
-    on(0.8)
-    assert space.gathering is None and space.gathered(clock[0] + 1) == 1.0
-    on(1.2)
+    assert space.gathering is None and not any(space.hides(n) for n in space.space.alive()) and space.gathered(clock[0] + 0.4) == 1.0
+    step(shown, 2.0)
     assert shown.loading is None and not shown.pet.isHidden()
