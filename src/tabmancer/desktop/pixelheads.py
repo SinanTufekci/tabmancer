@@ -187,6 +187,16 @@ class Stage:
             return None
         return at.x - n.half, at.y + at.r, at.x + n.half, at.y + at.r + n.below - 2 * n.radius
 
+    def others(self, keys: Iterable[str]) -> list[tuple[float, float, float, float]]:
+        """Where all heads but these are, and their words: left, top, right, bottom."""
+        out = []
+        for key in self.space.space.nodes.keys() - set(keys):
+            if (at := self.spot(key)) is not None:
+                out.append((at.x - at.r, at.y - at.r, at.x + at.r, at.y + at.r))
+                if (words := self.words(key)) is not None:
+                    out.append(words)
+        return out
+
     def colour(self, key: str) -> str:
         n = self.space.space.nodes.get(key)
         return self.space.colour_of(n) if n is not None else look.MUTED
@@ -228,6 +238,10 @@ class Act:
     def next(self, now: float) -> float:
         """When it moves again, while it does not."""
         return math.inf
+
+    def stands(self, stage: Stage) -> tuple:
+        """All that its places depend on but the time."""
+        return stage.stands(self.keys)
 
     def heads(self, now: float) -> Iterable[str]:
         """Those that do something in it just now."""
@@ -620,15 +634,19 @@ class Crawl(Act):
         self.laid: tuple = ()
         self.hit = self.end = math.inf
 
+    def stands(self, stage: Stage) -> tuple:
+        return stage.stands(stage.space.space.nodes)  # it keeps off those it passes too
+
     def at(self, stage: Stage) -> Snail | None:
         """It, over the map as it is now."""
-        stands = stage.stands(self.keys)
+        stands = self.stands(stage)
         if self.laid != stands:
             self.laid, line, one, other = stands, stage.line(self.owing, self.asker), stage.spot(self.owing), stage.spot(self.asker)
             self.snail = None
             if line is not None and one is not None and other is not None and line.long - one.r - other.r > 75:
                 words = [box for key in self.keys if (box := stage.words(key)) is not None]
-                snail = Snail([row[:2] for row in line.rows], (one.r, other.r), stage.colour(self.owing), self.start, STEP, words)
+                snail = Snail([row[:2] for row in line.rows], (one.r, other.r), stage.colour(self.owing), self.start, STEP, words,
+                              stage.others(self.keys), stage.scale)
                 if snail.room >= ROOM:  # else there is only the words to stand on
                     self.snail = snail
                     if self.answer is not None:
@@ -1093,7 +1111,8 @@ class Scenes:
     def ask(self, known: Known, now: float) -> None:
         old = {pair: at - self.ahead for pair, at in known.asked.items() if at - self.ahead > now - FORGOTTEN and at - self.ahead + ASKED <= now
                and all((n := self.space.space.nodes.get(key)) is not None and n.live and n.gone is None for key in pair)}
-        for pair in sorted(old, key=lambda pair: -old[pair])[:SNAILS]:
+        newest = sorted(old, key=lambda pair: -old[pair])[:SNAILS]
+        for pair in newest:
             if pair not in self.snails:
                 self.snails[pair] = Crawl(*pair, old[pair] + ASKED if now - old[pair] > ASKED + 10 else now)
         going = self.space.flows.going
@@ -1103,7 +1122,7 @@ class Scenes:
                 continue
             if pair not in known.asked and crawl.end == math.inf:
                 crawl.end = now + 0.6  # its answer comes just now (pick), or nobody waits any more
-            elif pair in known.asked and pair not in old:
+            elif pair in known.asked and pair not in newest:
                 del self.snails[pair]
 
     def pick(self, a: str, b: str, said: Spoken, now: float) -> Way | None:
@@ -1193,7 +1212,7 @@ class Scenes:
 
     def shown(self, act: Act, now: float) -> Shown:
         """A scene as it is now; one that does not move, as it was."""
-        key = now if self.space.lively() and act.moves(now) else None, self.stage.stands(act.keys)
+        key = now if self.space.lively() and act.moves(now) else None, act.stands(self.stage)
         kept = self.kept.get(act)
         if kept is None or kept[0] != key:
             kept = self.kept[act] = key, act.show(now, self.stage)
