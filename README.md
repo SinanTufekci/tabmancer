@@ -96,7 +96,7 @@ Beside Space there are three more views, a click each in the bar above (`v` goes
 
 - **Table.** A team is one block of faces, and a second line says what each one wants, asks or runs. A simple question has
   its answers there as buttons. A command that waits for your OK has them too, there and in Space, once you switch it on in
-  `Settings > Allow or refuse from here` ([how](docs/using.md#allowing-or-refusing-from-the-list-and-space)).
+  `Settings > Allow or refuse from here` ([how](docs/using.md#allowing-or-refusing-from-the-table-and-space)).
 - **Board.** A band for each team across *Waiting for you* and *Open now*: a member walks over when it needs you.
 - **Live.** What each open session did in the last hour, who told whom, and what you missed while you were away.
 
@@ -116,6 +116,7 @@ or the agent said in it.
 - **Sessions come back.** Closed before they were done, by you, a reboot or a crash, they say how they ended and wait
   under *To continue*. `Enter` opens them where they left off, each in its own tab and folder, and the ones cut off
   mid-task are told to carry on. `Enter` twice brings a closed team back whole. After a reboot the ones that were open are ticked already: one `Enter` brings them all back.
+  In Space you see it: the robot brings its staff down and their faces come together again.
 - **Past a usage limit.** Sessions stopped at a limit say when it lifts. `c` continues them all then, or right away
   once you have switched to another account (`A`).
 - **Two accounts side by side**, if you have them: each with its own limits in the bar, a new session opens in the one you
@@ -145,8 +146,9 @@ Codex: its members message each other over tabmancer's own bus, with a lead or a
 
 ### And Tabmancer, the robot
 
-Tabmancer, the robot, lives in the window. It walks your panels, follows your cursor, likes to be petted, and catches itself with
-its jetpack when you throw it. It tells you who needs you, from the taskbar too while the window is away.
+Tabmancer, the robot, lives in the window: a small necromancer with a tab for a head, two cursors for eyes, a cape and a
+staff. It walks your panels, follows your cursor, likes to be petted, and catches itself with its jetpack when you throw it.
+It tells you who needs you, from the taskbar too while the window is away.
 
 **Codex and Antigravity** are off until you turn them on with `,`. Antigravity is marked experimental: tabmancer reads the
 files `agy` keeps for itself, which an update of `agy` can change.

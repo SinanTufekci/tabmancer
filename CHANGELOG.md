@@ -2,7 +2,12 @@
 
 ## 0.9.0
 
-- **The robot has a new name: Tabmancer.** It was called Bit until 0.8.0; the same robot, and your settings stay as they are.
+- **The robot has a new name and a new look.** Bit is now Tabmancer, a small necromancer: a tab for a head, cursors for
+  eyes, a cape, a staff and now and then a little ghost. The icon changes with it. Your settings stay as they are.
+- **Closed sessions come back before your eyes.** Open them from the window and, in Space, Tabmancer brings its staff down
+  and their faces come together out of small squares; for up to three it writes a line of code for each. Nothing waits for
+  it, and calm, away or with no motion sessions open as before.
+- **A throw leaves a green line, and a fall from high ends on one knee.**
 - **A calmer inbox.** A question a session ends its turn with now stands on the session itself (a bubble on its face, its words
   and `Answer` in its row, Up next), not in the inbox. The inbox lists what sessions leave on purpose, **Needs you** apart from
   **To know**. A closed session's question is listed, and **Settings ▸ Questions in the inbox too** lists them all. Sessions

@@ -333,6 +333,15 @@ session on another to tie them with a dashed line of your own, or to make them a
 One message to several goes to a team's members over the team bus; it is typed into the tab of any
 other open session as soon as that one waits for you. Closed ones are left out, and tabmancer says so.
 
+### Brought back in Space
+
+Open closed sessions from the window (`Enter`, a closed team, a workspace) and they come back before your eyes.
+Tabmancer goes to them in Space and brings its staff down, and each face comes together again out of small squares that
+rise from under it; for up to three it writes a line of code for each first. The tabs open meanwhile and wait for
+nothing here. A session that is slow keeps some of its squares under it; one that does not come falls apart again and
+stands there closed. Out of Space, or with no room there, it only raises its staff where it stands. A Codex session is
+seen a little later, and wakes then. Calm, away or with no motion, sessions just open.
+
 ### Answering a question from Space
 
 A click on a session's speech bubble opens its question beside its head: the options with what each means, the
@@ -346,12 +355,12 @@ brought it. A session you opened by hand, one that was open before, a background
 sessions are answered in their tab: the click takes you there, and Tabmancer says why. Permissions (the red `!`) are given in
 the tab too, unless you switch on what follows.
 
-### Allowing or refusing from the List and Space
+### Allowing or refusing from the Table and Space
 
 `Settings > Allow or refuse from here` is **off until you switch it on**, and a small window tells you its risk first. With it on, a
 Claude Code session that needs your OK for a command or a change to a file can be answered where you see it:
 
-- In the List its row shows the command itself with `Allow once` and `Refuse` beside it, but only where all of it stands there to
+- In the Table its row shows the command itself with `Allow once` and `Refuse` beside it, but only where all of it stands there to
   read. Otherwise there is `Look`, which opens the whole command or change; it can be allowed there once you have seen its end.
 - In Space a small red bubble at its head says what it wants, and a click on the bubble opens the same.
 - `Allow once` is for that one request and never for the next. `Refuse` stops the session as `No` does in its tab; in what `Look`
@@ -383,7 +392,7 @@ Sessions that tabmancer opens are told how: a line in their reply that begins wi
 that ends with a colon takes the list after it.
 
 **A question a session ends its turn with is not listed.** It was asked in the tab already, so it stands on the session: a
-speech bubble on its face in Space, its words and `Answer` in its row of the List, its words in Up next. A click opens it beside
+speech bubble on its face in Space, its words and `Answer` in its row of the Table, its words in Up next. A click opens it beside
 the session, to read and to answer. It counts among those that need you until you have seen it, and stays on the session until
 you write to it or put it away. When the session has closed meanwhile, it is listed under Needs you, so that it is not lost.
 tabmancer reads it off the reply for a session in its own tab and for a team's lead, not for a lead's members, who ask their
@@ -463,6 +472,9 @@ for a moment. With **No motion** no message is shown on its way. The unread mail
 
 ## Tabmancer in the window
 
+Tabmancer is the window's robot, a small necromancer: its head is a tab, its eyes two text cursors, and it has a
+cape, a staff with a flame at its tip and, now and then, a little ghost. It was called Bit until 0.8.0.
+
 In the window, Tabmancer walks on floors: each panel's title strip (it stands in the strip, never over
 what the panel shows) and the window's bottom, just above the key bar. It strolls along the one
 it is on and now and then hops onto a neighbouring panel's; when a panel closes under it, it
@@ -483,8 +495,8 @@ to another lane, it carries a picture of the card from its old place to its new 
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
 stands. Press b until it is away, or turn it off in Settings, and there is no robot in the window.
 
-Let go of it with a flick and it flies: as fast as your hand was, with a line behind it, and it brakes on its jetpack before
-the wall and lands on its feet. Flick it straight up and it stays in the air for a while. You can catch it on its way and
+Let go of it with a flick and it flies: as fast as your hand was, with a green line behind it, and it brakes on its jetpack
+before the wall and lands on its feet; down from high it lands on one knee and its staff. Flick it straight up and it stays in the air for a while. You can catch it on its way and
 throw it again. Left alone it does tricks of its own now and then: a figure eight, a barrel roll, a loop, a corkscrew across
 the window, a dive that ends just over the floor, and one with its jetpack off at the top; about once an hour two or three in
 a row, with a bow. **Right-click Tabmancer ▸ Jetpack trick** asks for one at full speed. By itself it does none while it says
@@ -580,7 +592,7 @@ time runs from left to right, and at its end, at "now", stands the session's fac
 - **a small heart**: you wrote to it, or answered its question
 
 A session at work that has written nothing for five minutes, and has no command known to run still, says "quiet": a look
-at its tab tells why. The List and Space say it too.
+at its tab tells why. The Table and Space say it too.
 
 Those that need you most come first when you open the view; after that nothing changes places while you look. When
 one that needs you is out of sight, a small plate at that edge says who, and a click goes there.
@@ -628,8 +640,8 @@ Above them a strip shows at which hours something was finished or got stuck. A t
 counts as nothing finished.
 
 **What you can do there.** Answer a question by its options, or a note in a line. A command that waits for your OK can be allowed or
-refused there once you have [switched that on](#allowing-or-refusing-from-the-list-and-space); else a button takes you to its tab.
-A click on a line goes to that session or team; a closed session is picked in the List. `Esc` or `y` closes the summary.
+refused there once you have [switched that on](#allowing-or-refusing-from-the-table-and-space); else a button takes you to its tab.
+A click on a line goes to that session or team; a closed session is picked in the Table. `Esc` or `y` closes the summary.
 
 **When it comes.** After one to four hours away Tabmancer says one line, and a click on it opens the summary. After four hours or more
 it opens by itself, once, when you look at the window again. When nothing came of that time, neither happens. `y` opens it
