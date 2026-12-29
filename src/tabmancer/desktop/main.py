@@ -977,7 +977,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
-        self.raisedesk = RaiseDesk(self, self.teams.space, self.pet, self.in_canvas_space, self.read_now)  # closed ones brought back
+        self.raisedesk = RaiseDesk(self, self.teams.space, self.pet, self.in_canvas_space, self.read_now, agy=not self.demo)  # closed ones brought back
         self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
@@ -1440,9 +1440,11 @@ class MainWindow(QMainWindow):
 
     # --- reading ----------------------------------------------------------------------------------
 
-    def read_now(self) -> bool:
-        """Read again; whether that began: not while a reading is under way."""
+    def read_now(self, others: bool = False) -> bool:
+        """Read again, the other CLIs' sessions too (others); whether that began: not while a reading is under way."""
         began = not self.waiting
+        if began and others:
+            self.store.due.pop("others", None)  # due now
         self.poll()
         return began
 
@@ -2248,6 +2250,8 @@ class MainWindow(QMainWindow):
             self.toggle_card(self.card)
         elif self.project != VM.ALL_PROJECTS:
             self.set_project(VM.ALL_PROJECTS)
+        elif self.teams.space.raising.busy():  # those coming back are there at once: the window does not close for that
+            self.teams.space.raising.clear()
         else:
             self.close()
 

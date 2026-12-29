@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter
 
-from . import faces
+from . import faces, look
 from .bitlooks import SPIRIT
 from .paint import clamp, ease_out, mixed
 from .poses import smooth
@@ -31,7 +31,8 @@ SOUL = 0.75  # its eyes from the spirits' green to their own colour
 WAITS = 8.0  # after the staff came down, its session still not open: it falls apart again
 APART, IN_ALL = 0.24, 2.0  # from one face to the next, and from the first to the last at the most
 TRAVELS = 0.14  # the light from the staff to the first one
-KEPT = 20.0  # it is awake here, though the last reading had it closed: so long at the most
+KEPT = 25.0  # it is awake here, though the last reading had it closed: so long at the most
+OPEN = "open"  # under it till a reading says more
 DARK, DARK_S = 0.2, 0.55
 GHOSTS, GHOST_S = 3, 1.25  # so many faces have a small ghost among their squares
 LEDGE = 11  # squares to each side of where it stands
@@ -59,7 +60,6 @@ class Rising:
     session: str
     sets_off: float
     ghost: bool = False
-    waits: float = WAITS
     opened: float = math.inf  # its session is open since
     woke: float = math.inf
     lost: float = math.inf
@@ -116,8 +116,7 @@ class Raising:
         one_team = len({n.team for n in ways.values()}) == 1
         return sorted(ways, key=lambda s: (not (one_team and ways[s].lead), math.dist((ways[s].x, ways[s].y), (x, y))))
 
-    def begin(self, sessions: list[str], after: float, stands: Callable[[], QPointF | None] | None = None,
-              more: float = 0.0) -> None:
+    def begin(self, sessions: list[str], after: float, stands: Callable[[], QPointF | None] | None = None) -> None:
         """These come back once the staff is down, in so many seconds: those near it first, a team's lead after its members.
         While it stands there for others: these at once."""
         now, more = self.space.now(), bool(self.rising)
@@ -134,7 +133,7 @@ class Raising:
         apart, first = min(APART, IN_ALL / max(1, len(order) - 1)), max(self.strike, now) + TRAVELS
         for i, session in enumerate(order):
             self.kept.pop(session, None)
-            self.rising[session] = Rising(session, first + i * apart, SPOOKY and i < GHOSTS, WAITS + more)
+            self.rising[session] = Rising(session, first + i * apart, SPOOKY and i < GHOSTS)
         self.lift_out()
 
     def came(self, sessions: Iterable[str]) -> None:
@@ -170,13 +169,16 @@ class Raising:
                 if m.live:
                     self.came((m.session,))
                     n = self.node(m.session)
-                    m = replace(m, live=False, state=n.state if n is not None else "idle")
+                    if n is None:
+                        m = replace(m, live=False, state="idle")
+                    else:  # its words too: they change with its face
+                        m = replace(m, live=False, state=n.state, model=n.model, colour=n.colour, mark=n.mark, activity=n.activity, context=n.context)
             elif m.session in self.kept:
                 if m.live or now > self.kept[m.session]:
                     if one is None:
                         del self.kept[m.session]
                 else:
-                    m = replace(m, live=True, state="idle")
+                    m = replace(m, live=True, state="idle", model=OPEN, colour=look.MUTED, mark="", activity="", context=None)
             out.append(m)
         return out
 
@@ -238,7 +240,7 @@ class Raising:
                 del self.rising[session]
                 gone = True
             elif one.asleep() and one.lost == math.inf:
-                if one.opened == math.inf and now > max(self.strike, one.sets_off) + one.waits:
+                if one.opened == math.inf and now > max(self.strike, one.sets_off) + WAITS:
                     one.lost = now
                 elif now >= one.whole + TREMBLES:
                     one.woke, self.kept[session], woke = now, now + KEPT, True
