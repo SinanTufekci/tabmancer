@@ -18,6 +18,7 @@ AIR = 45.0  # it stops so far from a wall...
 OVER_FLOOR = 12.0  # ...and so far over a floor it does not land on yet
 TOSS = (216.0, -252.0)  # let go upwards, so fast at the least and no more to the side: it catches itself up there
 LONGEST = 0.9  # seconds it is off by itself after a throw
+MOST_S = 3.0  # and a throw is over after so many, all of it
 LEAST = 0.5  # a trick smaller than this, of its full size, is not worth it
 ON_FACES = 0.45  # seconds a trick may be over what is not to be covered
 TRICKS = ("figure8", "barrel", "loop", "cork", "dive", "cut")
@@ -133,6 +134,12 @@ def throw(at: Spot, speed: Spot, sky: Sky) -> tuple[Plan, str | None]:
         if turn > 0.01:
             plan.free(turn, "turn", lambda now: feet)
         plan.change(stop, "brake", 0.3)
+    if quick >= HARD and not up:
+        longer = Plan(plan.at, plan.speed, list(plan.pieces))
+        if round_back(longer, speed, sky):
+            onto = landing(longer, sky)
+            if sum(piece.long for piece in longer.pieces) <= MOST_S:
+                return longer, onto
     return plan, None if up else landing(plan, sky, -math.copysign(min(95.0, quick * 0.08), speed[0]))
 
 
@@ -142,19 +149,35 @@ def round_once(at: Spot, speed: Spot, sky: Sky) -> Plan | None:
     open_ = Sky(sky.wide, sky.high, ())  # it goes round in front of the panels, as in its tricks: their floors are not in its way
     much = (quick - HARD) / (MOST - HARD)
     ahead, way = (speed[0] / quick, speed[1] / quick), 1 if speed[0] >= 0 else -1
-    for size, boost in ((1.0, True), (0.85, False), (0.7, False), (0.55, False)):
-        plan = Plan(at, speed).free(0.07, "startled", lambda now: 10.0 * way)
+    for size, boost in ((1.0, True), (0.85, False), (0.7, False), (0.6, False)):  # the less room, the sooner and the smaller
+        plan = Plan(at, speed).free(0.07 if boost else 0.03, "startled", lambda now: 10.0 * way)
         if boost and much > 0.1:
             faster = quick + 320 * much
             plan.change((ahead[0] * faster, ahead[1] * faster - 200 * much), "boost", 0.12, heading, push=11000.0)
             plan.pieces[-1].burn = 2.0
         slower = (900 + 350 * much) * math.sqrt(size)
-        plan.change((ahead[0] * slower, ahead[1] * slower), "slow", 0.18, heading, push=11000.0 if boost else 15000.0)
+        plan.change((ahead[0] * slower, ahead[1] * slower), "slow", 0.18 if boost else 0.1, heading, push=11000.0 if boost else 17000.0)
         plan.loop((120 + 45 * much) * size, way)
-        plan.change((0.0, -60.0), "brake", 0.3)
+        plan.change((0.0, -60.0), "brake", 0.3 if boost else 0.18)
         if clear(open_, box, spots_of(plan)):
             return plan
     return None
+
+
+def round_back(plan: Plan, speed: Spot, sky: Sky) -> bool:
+    """Thrown hard with the wall too near for that: it has braked before it, and goes round on its way back. Whether there is
+    room."""
+    kept, at, now = list(plan.pieces), plan.at, plan.speed
+    much, way = (math.hypot(*speed) - HARD) / (MOST - HARD), -1 if speed[0] >= 0 else 1
+    for size in (1.0, 0.8, 0.6):
+        quick = (750 + 250 * much) * math.sqrt(size)
+        plan.change((way * quick, -60.0), "boost", 0.2, heading)
+        plan.loop((95 + 35 * much) * size, way)
+        plan.change((0.0, -60.0), "brake", 0.2)
+        if clear(Sky(sky.wide, sky.high, ()), sky.room(at, 20.0), spots_of(plan, len(kept))):
+            return True
+        plan.pieces, plan.at, plan.speed = list(kept), at, now
+    return False
 
 
 def settle(at: Spot, speed: Spot, sky: Sky) -> tuple[Plan, str]:

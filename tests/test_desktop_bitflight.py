@@ -63,6 +63,15 @@ def test_thrown_harder_it_goes_faster_and_only_the_hardest_goes_round():
     assert tops == sorted(tops) and tops[0] >= 480 and tops[-1] >= 2200
 
 
+@pytest.mark.parametrize("quick", (1850, 2400, 5000))
+def test_thrown_hard_near_the_wall_it_still_goes_round(quick):
+    for size in ((1500, 900), (900, 600)):
+        for x in (0.5, 0.65, 0.8):
+            for way in (1, -1):
+                plan, _ = bitstunts.throw((size[0] * (x if way > 0 else 1 - x), size[1] * 0.6), (way * quick, -quick * 0.15), sky(*size))
+                assert "loop" in [piece.act for piece in plan.pieces]
+
+
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("names", [*((name,) for name in bitstunts.TRICKS), *bitstunts.SHOWS])
 def test_a_trick_stays_in_the_room_or_is_not_done(size, names):
