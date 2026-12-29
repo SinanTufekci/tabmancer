@@ -4103,7 +4103,8 @@ class MainWindow(QMainWindow):
         if pet.way == "away" or not pet.isVisible() or pet.settle_in() is None or pet.life.holding():
             return
         if teamgraph.motion() != "full":
-            pet.wait_on(panel, 0.86)
+            if pet.wait_on(panel, 0.86) and pet.life.action in bitpet.AIR:
+                pet.life.fall_now()  # it was on its way somewhere
             pet.draw()
             return
         pet.life.set_ledges(pet.ledges())

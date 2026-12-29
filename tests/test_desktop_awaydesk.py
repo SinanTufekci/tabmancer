@@ -25,7 +25,7 @@ from test_desktop_wrapday import qapp, window  # noqa: F401  (fixtures)
 from tabmancer import asking, awaysum, lasthour
 from tabmancer.asking import Asking, Option, Permit, Question
 from tabmancer.awaysum import DONE, LINE, OPEN, WAITS, Item, Summary
-from tabmancer.desktop import awaycard, awaydesk, main, touch
+from tabmancer.desktop import awaycard, awaydesk, bitpet, main, teamgraph, touch
 from tabmancer.sessions import Exit
 
 
@@ -196,6 +196,15 @@ def test_a_permission_is_given_here_only_where_settings_allows_it(shown, monkeyp
     assert decided == [(permit, True)]
 
 
+@pytest.mark.parametrize(("doing", "ran", "words"), [
+    ("Msg → lead", (), "Needs your OK"), ("TaskUpdate", (), "Needs your OK"), ("", (), "Needs your OK"),
+    ("Edit map.ts", (), "Needs your OK to edit map.ts"), ("Run pytest", (), "Needs your OK to run pytest"),
+    ("Try the maps offline", ("Try the maps offline", "npm test"), "Needs your OK to run npm test")])
+def test_what_your_ok_is_wanted_for_is_said_in_plain_words(shown, doing, ran, words):
+    session = replace(shown.snap.sessions["nightly"], last_action=doing, ran=ran)
+    assert awaydesk.needs_ok(session) == words
+
+
 def test_a_click_on_a_closed_session_picks_it_in_the_list(shown):
     closed = next(s for s in shown.snap.sessions.values() if s.exit is not Exit.RUNNING and s.session_id not in shown.snap.hidden)
     card = opened(shown, summary(shown, Item(DONE, (closed.session_id,), closed.title, closed.project, "", "Done.", time.time() - 9000)))
@@ -241,3 +250,30 @@ def test_a_touch_is_told_once_a_minute_and_says_nothing_of_itself(shown):
     seen.rest.stop()
     seen.rest.timeout.emit()
     assert seen.windows
+
+
+def test_bit_flies_onto_the_cards_edge(shown, monkeypatch):
+    monkeypatch.setattr(teamgraph, "motion", lambda: "full")
+    shown.pet.set_motion("full")
+    began = time.monotonic()
+    card = opened(shown, summary(shown))
+    settled(lambda: shown.pet.life.on == card.panel.objectName() and shown.pet.life.resting(), 6)
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize("mode", ["calm", "off"])
+def test_with_bit_calm_or_no_motion_the_card_stands_there_at_once(shown, monkeypatch, mode):
+    monkeypatch.setattr(teamgraph, "motion", lambda: mode)
+    shown.pet.set_motion(mode)
+    shown.pet.life.action = "hop"  # just then on its way
+    card = opened(shown, summary(shown))
+    assert not card.moves and card.panel.geometry() == card.at
+    assert shown.pet.life.on == card.panel.objectName()
+    assert shown.pet.life.action not in bitpet.AIR  # on its edge, without a flight
+
+
+def test_with_bit_away_the_card_opens_without_it(shown):
+    shown.pet.set_way("away")
+    card = opened(shown, summary(shown))
+    assert shown.away.card is card and card.isVisible() and not card.bit
+    assert shown.pet.life.on != card.panel.objectName()

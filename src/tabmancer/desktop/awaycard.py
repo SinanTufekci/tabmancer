@@ -355,6 +355,7 @@ class AwayCard(QWidget):
     def __init__(self, window: QWidget, told: Summary, faces: dict[Item, Face], tints: dict[str, str], accent: str, *,
                  strip: awaysum.Strip | None = None, moves: bool = True, bit: bool = True, by_itself: bool = True, now: float | None = None) -> None:
         super().__init__(window)
+        self.setObjectName("away-cover")  # Bit does no tricks by itself while something named so is up (bitpet.FRONT)
         self.told, self.accent, self.moves, self.bit = told, accent, moves, bit
         self.share, self.going, self.since = 1.0, False, time.monotonic()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
