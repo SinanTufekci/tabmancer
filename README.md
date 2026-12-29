@@ -104,6 +104,9 @@ Beside Space there are three more views, a click each in the bar above (`v` goes
 
 ![Live: a lane for each open session with what it did in the last hour, and its face at now](docs/live.png)
 
+Back after hours away, a summary says who waits for you, what was finished and what is stuck; `y` opens it any time
+([how](docs/using.md#while-you-were-away)).
+
 `j` goes to the next session that needs you, and `Enter` on an open one to its tab (in Windows Terminal, tmux, iTerm2 and
 Terminal.app; sessions in other terminals show too, but there you go to the tab yourself). `/` finds a session by anything you
 or the agent said in it.

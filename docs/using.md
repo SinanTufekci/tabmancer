@@ -573,7 +573,7 @@ effort, the context and when it last wrote. `↑` `↓` pick a lane, and every k
 the Table. `+` and `-`, the mouse wheel with `Ctrl`, or the names at the top change the time in sight: 15 minutes, an
 hour, or today.
 
-**While you were away.** When you come back after five minutes or more, Bit stands at the top and says, of the sessions
+**Live's line when you come back.** After five minutes or more away, Bit stands at the top and says, of the sessions
 still open, who needs you, who is done or at its limit, and how many messages went round. A click on a name goes to its lane, `×` puts
 the line away. "Away" means that tabmancer's window was not in front and you did nothing in any open session: no word, no
 answer, no OK. If you leave the window in front and walk off, this line takes you for being there. For this tabmancer notes when it
@@ -604,11 +604,15 @@ Come back after hours, and a summary says what became of your sessions meanwhile
 
 - **who waits for you**: a question, a permission, or a note that needs something, the one that has waited longest first
 - **what was finished**: each session's closing words, and how many commits it made. A team has one line, by its lead's words;
-  "still working" stands there when some of it goes on
+  "still working" stands there when some of it goes on. A member that waits for you has a line of its own above
 - **what is stuck**: stopped at a usage limit, by an error, or closed in the middle of its work
 
 Above them a strip shows at which hours something was finished or got stuck. A turn in which a team only passed messages round
 counts as nothing finished.
+
+**What you can do there.** Answer a question by its options, or a note in a line. A command that waits for your OK can be allowed or
+refused there once you have [switched that on](#allowing-or-refusing-from-the-list-and-space); else a button takes you to its tab.
+A click on a line goes to that session or team; a closed session is picked in the List. `Esc` or `y` closes the summary.
 
 **When it comes.** After one to four hours away Bit says one line, and a click on it opens the summary. After four hours or more
 it opens by itself, once, when you look at the window again. When nothing came of that time, neither happens. `y` opens it
@@ -619,8 +623,8 @@ a quarter of an hour after the last key, click or move of the mouse in it: left 
 away. If you come back in a terminal, the summary waits until you look at
 the window.
 
-To have it come only by the key, set `"away_summary": false` in tabmancer's `config.json`. Switched on again, it tells of the
-next time away, not of those that passed meanwhile.
+To have it come only by the key, click **Turn off** under the summary, or untick **Settings ▸ While you were away**. Switched on
+again, it tells of the next time away, not of those that passed meanwhile.
 
 **What it costs.** Nothing: it is read from the transcripts on your computer and from `git log`, without a model. Of the summary
 only the time it was last shown is kept, none of its words. What a CLI does not write down is left out, not guessed.
