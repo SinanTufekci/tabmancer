@@ -1,5 +1,8 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.7.1
+- A snail in Space is a question nobody has answered yet. Rest the mouse on it: it says who asked whom, and since when.
+
 ## 0.7.0
 - An inbox at the right: a session that needs something of you leaves a short note there and works on. Answer it right in the note.
 - In Space you see the note come to the ring called you, wait there as a small block, and go back behind your answer.
