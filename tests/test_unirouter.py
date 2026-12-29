@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -263,3 +264,111 @@ def test_suggest_plan_falls_back_to_guess_plan_for_single_and_team_on_failure(cf
     monkeypatch.setattr(summarize, "ask", lambda prompt, model, timeout=180, effort="": "I am not sure.")
     fallback = unirouter.suggest_plan("Refactor the session parser safely", ["C:/work/demo"], refresh_agy=False)
     assert fallback.guessed and fallback.kind == unirouter.SINGLE and fallback.pick.model == "opus"
+
+
+ROOMY = unirouter.QuotaSnapshot(enabled=("claude", "agy", "codex"), lines=(), agy_available=True, agy_model=NEON)
+
+
+def names_of(plan: unirouter.Plan) -> list[str]:
+    return [m.name for m in teams.parse_members(plan.lines, lead_ok=True)]
+
+
+FIELDS = ("cli", "model", "effort", "context", "cap", "advisor", "format", "note", "summary")
+
+
+@pytest.mark.parametrize("name", FIELDS)
+def test_a_member_named_as_a_field_of_the_answer_stays_in_the_team(cfg, tmp_path, name):
+    rows = f"api: endpoints [src/api] @sonnet @high\n{name}: closes the gaps of the others [src/{name}] @claude @opus @high"
+    new = unirouter.parse_plan(f"Decision: new team\nTeam name: x\nWhy: apart\n{rows}", ROOMY)
+    assert names_of(new) == ["api", name] and new.count == 2
+    bold = unirouter.parse_plan(f"Decision: new team\nWhy: apart\n- **{name}**: closes gaps @opus\n- **api**: endpoints", ROOMY)
+    assert names_of(bold) == [name, "api"]
+    shop = teams.new_team("shop", str(tmp_path), "Storefront", teams.parse_members("lead: lead", lead_ok=True))
+    added = unirouter.parse_plan(f"Decision: add to shop\nWhy: more\n{rows}\nTo shop-lead: two join", ROOMY, working=[shop])
+    assert added.kind == unirouter.ADD_TO and names_of(added) == ["api", name]
+
+
+def test_a_member_without_tags_is_told_by_its_part_in_words(cfg):
+    plan = unirouter.parse_plan("Decision: new team\nWhy: apart\napi: endpoints\ncli: Antigravity ve Codex eksiklerini tamamlar\n"
+                                "model: the data model and its migrations", ROOMY)
+    assert names_of(plan) == ["api", "model"]  # a part that begins as a CLI line does may be one: it needs its tags
+
+
+@pytest.mark.parametrize("fields", [
+    "CLI: claude (Claude Code)\nModel: opus\nEffort: high\nContext: 300k\nAdvisor: fable",
+    "Format: B\nNote: the two never touch the same files\nSummary: a team of two",
+    "**CLI:** mixed\n**Model:** opus @high",
+])
+def test_the_answers_own_fields_are_no_members(cfg, fields):
+    for answer in (f"Decision: new team\n{fields}\napi: endpoints @sonnet\nui: screens @sonnet",
+                   f"Decision: new team\napi: endpoints @sonnet\nui: screens @sonnet\n{fields}"):
+        assert names_of(unirouter.parse_plan(answer, ROOMY)) == ["api", "ui"]
+
+
+TEAM = "Decision: new team\nTeam name: shop\nWhy: apart\nlead: leads @opus\napi: endpoints @sonnet\nui: screens @codex @opus"
+ONE = "Decision: single\nCLI: claude\nPick: opus high 300k\nWhy: tightly coupled"
+
+
+def test_the_other_way_comes_along_under_the_same_rules(cfg):
+    taken = {"shop"}
+    plain = unirouter.parse_plan(ONE, ROOMY)
+    single = unirouter.parse_plan(f"{ONE}\n\nOtherwise:\n{TEAM}", ROOMY, taken=taken)
+    assert replace(single, other=None) == plain and single.other.kind == unirouter.NEW_TEAM
+    assert single.other.team_name == "shop-2" and single.other.why == "apart" and single.other.other is None
+    assert "@codex @opus" not in single.other.lines  # no Claude model on Codex, here either
+    team = unirouter.parse_plan(f"{TEAM}\n**Otherwise:**\n{ONE}", ROOMY)
+    assert names_of(team) == ["lead", "api", "ui"] and team.other == plain
+    no_agy = unirouter.QuotaSnapshot(enabled=("claude", "agy"), lines=(), agy_available=False)
+    swapped = unirouter.parse_plan(f"{TEAM}\nOtherwise:\nDecision: single\nCLI: agy\nPick: {NEON}", no_agy).other
+    assert swapped.cli == "claude" and swapped.why  # words of its own when it gave none
+
+
+@pytest.mark.parametrize("rest", [
+    "Otherwise: none", "Otherwise:\nnone", "Otherwise:", f"Otherwise:\n{ONE}", "Otherwise:\nnot worth it, too small",
+    "Otherwise:\nDecision: new team\nlead: alone @opus", "Otherwise:\nDecision: add to shop\ntests: more [tests]"])
+def test_no_readable_other_way_leaves_the_plan_as_it_is(cfg, rest):
+    assert unirouter.parse_plan(f"{ONE}\n{rest}", ROOMY) == unirouter.parse_plan(ONE, ROOMY)
+
+
+def test_a_second_decision_without_its_word_does_not_run_into_the_first(cfg):
+    plan = unirouter.parse_plan(f"{TEAM}\n\nDecision: new team\ndocs: pages @haiku\nops: the build @haiku", ROOMY)
+    assert names_of(plan) == ["lead", "api", "ui"] and plan.other is None
+    assert unirouter.parse_plan(f"{TEAM}\nOtherwise: single\nCLI: claude\nPick: opus", ROOMY).other.pick.model == "opus"
+
+
+def test_the_guess_gives_the_other_way_where_the_text_names_two_parts(cfg):
+    both = unirouter.guess_plan("Fix the API endpoint and its docs page", ["C:/work/x"], ROOMY)
+    assert both.kind == unirouter.SINGLE and both.other.kind == unirouter.NEW_TEAM and both.other.guessed
+    assert unirouter.guess_plan("Fix the typo please", ["C:/work/x"], ROOMY).other is None
+    team = unirouter.guess_plan("- new api endpoints here\n- new screens for them\n- pages in the docs", ["C:/work/x"], ROOMY)
+    assert team.kind == unirouter.NEW_TEAM and team.other.kind == unirouter.SINGLE and team.other.other is None
+
+
+def test_a_long_why_ends_at_a_word(cfg):
+    why = "Ayarlar ve geçmiş ortak çekirdekte " * 8
+    said = unirouter.parse_plan(f"Decision: single\nCLI: claude\nPick: opus\nWhy: {why}", ROOMY).why
+    assert len(said) <= unirouter.MAX_WHY + 1 and said.endswith("…") and said[:-1].split()[-1] in why.split()
+    assert f"at most {unirouter.WHY_WORDS} words" in unirouter.build_prompt("Fix it all now", [], quotas=ROOMY)
+
+
+def test_a_limit_of_one_model_holds_that_model_only(cfg):
+    now = datetime(2026, 12, 3, 14, 0)
+    usage.record([usage.Limit("session", 20, now + timedelta(hours=2), ""), usage.Limit("week", 40, now + timedelta(days=3), ""),
+                  usage.Limit("week Fable", 100, now + timedelta(days=3), "")], now=now)
+    snap = unirouter.read_quotas(now=now)
+    line = next(one for one in snap.lines if one.startswith("- claude"))
+    assert not snap.claude_full and snap.claude_out == ("fable",)
+    assert "[fable AT LIMIT — never pick fable" in line and "[AT LIMIT" not in line
+    plan = unirouter.parse_plan("Decision: single\nCLI: claude\nPick: fable high advisor:fable", snap)
+    assert plan.cli == "claude" and plan.pick.model == "opus" and plan.pick.advisor == ""
+    assert "@opus" in unirouter.parse_plan("Decision: new team\nlead: leads @fable\napi: endpoints @sonnet", snap).lines
+
+
+@pytest.mark.parametrize(("label", "percent", "left", "said"), [
+    ("week", 93, timedelta(days=3), True), ("week", 93, timedelta(hours=5), False), ("week", 89, timedelta(days=3), False),
+    ("session", 95, timedelta(hours=3), True), ("session", 95, timedelta(minutes=30), False), ("week", 100, timedelta(days=3), False)])
+def test_a_limit_nearly_used_up_is_said_unless_it_resets_soon(cfg, label, percent, left, said):
+    now = datetime(2026, 12, 3, 14, 0)
+    usage.record([usage.Limit(label, percent, now + left, "")], now=now)
+    snap = unirouter.read_quotas(now=now)
+    assert ("NEARLY OUT" in snap.lines[0]) is said and snap.claude_full is (percent == 100)
