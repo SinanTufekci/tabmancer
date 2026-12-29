@@ -6,8 +6,8 @@
 
 - **A dashboard in a window of its own, or in your terminal.** Canvas Space shows your sessions
   and teams as faces that stay where you put them, and round it your projects, the week's tokens
-  by project, who is up next, and the one you picked with a box to write to it. Switch to List
-  view (`v`) for the Table, the Board or Live;
+  by project, who is up next, and the one you picked with a box to write to it. `v` goes to the
+  Table, the Board or Live behind it;
   panels for your projects, your teams and the week's tokens float or dock where you leave them.
   First-time users (and `Help ▸ Quick Tour…`) get five short cards, each with a small moving picture of what it tells. The terminal
   dashboard (the `terminal` extra, kept as it is) has live counters over one list, a project
@@ -20,12 +20,12 @@
 - **What happened while you were away.** Back after four hours or more, a summary opens once: who waits for you, answered right
   there, what was finished, with its commits, and what is stuck, over a strip of the hours. After one hour Tabmancer, the robot, says it in a line.
   No model is asked for it ([how](using.md#while-you-were-away)).
-- **Your OK without going to the tab.** A command that waits for it can be allowed or refused from the List and from Space. Off
-  until you switch it on, with its risk told first; one request at a time ([how](using.md#allowing-or-refusing-from-the-list-and-space)).
+- **Your OK without going to the tab.** A command that waits for it can be allowed or refused from the Table and from Space. Off
+  until you switch it on, with its risk told first; one request at a time ([how](using.md#allowing-or-refusing-from-the-table-and-space)).
 - **An inbox for what they need of you.** A session that lacks a key, a choice or a file leaves you a short note and works on,
   apart from what is only to know; a question it ends its turn with stands on its face. You see the note come to you in Space, answer it there, and the answer
   goes to its tab or over its team's bus ([how](using.md#the-inbox)).
-- **A List that tells you what each one is at.** A session is its face, a team one block with its members' faces side
+- **A Table that tells you what each one is at.** A session is its face, a team one block with its members' faces side
   by side. Under a title stands what is worth a second line: what a session wants your OK for, the question it asks,
   the last sentence of one that waits for you, the command of one at work. A simple question has its answers there as
   buttons. Rows move only when something happens, and what you read stays where it is.
@@ -97,10 +97,8 @@
   back on every resume, which Claude Code forgets. The list's context bars count against the cap.
 - **Teams.** Several sessions on one project, each with its own focus, one of them the
   orchestrator, or none: peers on related topics, each in its tab. They message each other, and
-  you watch it happen: the team is one card on the board, its members as chips, and the Team
-  panel shows who talks to whom: the lead in the middle and the members around it, every
-  message running from one to the other, and the conversation drawn as arrows between the members'
-  lanes. A closed team comes back as
+  you watch it happen: in Space the lead stands with the members round it and every message runs
+  from one to the other; on the Board the team is one band. A closed team comes back as
   a team: `Enter` twice, or `s` on its row, resumes every member as itself. `T` lists your teams and starts new ones;
   in its form `Ctrl+R` has Claude suggest the line-up for the goal and how many it needs, and,
   with a team at work in the project, whether the goal is that team's (members added to it, or
@@ -112,6 +110,9 @@
   the line-up for the rest, and the team starts again as a new generation of itself.
 - **The model and effort of each session.** A column in the list, as Claude Code writes them on
   each reply.
+- **Brought back before your eyes.** Closed sessions opened from here come back in Space with a little ceremony:
+  Tabmancer, the robot, brings its staff down and their faces come together out of small squares. Nothing waits for it
+  ([how](using.md#brought-back-in-space)).
 - **All at once.** Every chosen session opens in its own tab in one go, in the same
   window. The dashboard stays open (its window, or its own tab in the terminal), so you can come
   back and open more.
