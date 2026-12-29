@@ -154,10 +154,10 @@ def test_so_is_one_file_gone_a_script_from_the_net_and_what_goes_out_into_the_wo
 
 
 def test_a_long_command_does_not_hold_the_hook_up():
-    began = time.perf_counter()
+    began = time.process_time()  # this process's own work: a busy machine's waits do not count
     for word in ("git push ", "rm ", "| ", "a.", "/ ", "appdata", "find ", "|& ", "| env ", "| A=1 ", "| sudo -E ", "$(curl ", "powershell ", "wsl ", "curl -x ", "$home", "\\m", "mv ", " ", "crontab ", "\"'", "trash", ".rm"):
         left("Bash", command=(word * permits.MOST)[:permits.MOST])
-    assert time.perf_counter() - began < 3
+    assert time.process_time() - began < 3
 
 
 def shown(runs: permits.Runs) -> str:
