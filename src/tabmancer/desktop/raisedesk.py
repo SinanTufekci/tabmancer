@@ -70,7 +70,7 @@ class RaiseDesk(QObject):
             raising.begin(here, 0.0)
         else:
             raising.over = self.pet.raised
-            raising.begin(here, WITHOUT if after is None else after, None if after is None else partial(self.pet.stands_at, self.space))
+            raising.begin(here, WITHOUT if after is None else after, None if after is None else partial(self.pet.staff_at, self.space))
         if up:
             raising.came(here)
         self.space.wake(physics=False)

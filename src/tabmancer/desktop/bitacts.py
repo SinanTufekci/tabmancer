@@ -36,9 +36,18 @@ class Now:
 
 # --- times and places ---------------------------------------------------------------------------------
 
+WINDS_S, FALLS_S, HOLDS_S = 0.32, 0.067, 0.034  # its staff: this long before the strike it goes up, and comes down; pressed flat after it
+RAISE_S = 0.24  # up at closed sessions: so long there before it
+CONJURE_S = 0.45  # standing, the strike comes this long after it begins
+
+
 def ease(x: float) -> float:
     x = max(0.0, min(1.0, x))
     return x * x * (3 - 2 * x)
+
+
+def clamp01(x: float) -> float:
+    return max(0.0, min(1.0, x))
 
 
 def mix(a: float, b: float, k: float) -> float:
@@ -410,9 +419,38 @@ def bow(n: Now) -> Frame:
 
 def conjure(n: Now) -> Frame:
     """Sessions open: its staff up for a moment, where it stands."""
-    k = during(n.t, 0.0, n.t + n.left - 0.1, 0.3)
-    pose = raising(k, n.t)
-    return Frame(replace(pose, turn=12.0 * n.way * k, lids=eyes("happy") if n.left < 0.6 else pose.lids))
+    pose = struck(n.t - CONJURE_S, n.t, n.way)
+    away = ease((n.left - 0.05) / 0.25)
+    return Frame(replace(pose, turn=pose.turn * away, body=pose.body * away, **{"lids": eyes("happy")} if n.left < 0.6 else {}))
+
+
+def struck(since: float, t: float, way: int) -> Fine:
+    """Its staff brought down, so many seconds since that (before it: less than 0): it reaches up with it and grows long, has it
+    down in four frames, is pressed flat by it for two, and comes up again. Its cape goes after it by itself (bitbody)."""
+    if since < -FALLS_S:  # up, slower at the top
+        k = ease((since + WINDS_S) / (WINDS_S - FALLS_S - 0.04))
+        pose = raising(k, t)
+        return replace(pose, squash=1 + 0.11 * k, lift=3.5 * k, head_y=-3.0 * k, turn=13.0 * way, body=8.0 * way, blown=(0.0, -0.75 * k), flare=1 + 0.75 * k)
+    if since < 0:
+        k = clamp01((since + FALLS_S) / FALLS_S) ** 1.6
+        pose = raising(1 - k, t)
+        return replace(pose, right=at_foot(pose.right, 5 * k), squash=1.11 - 0.05 * k, lift=3.5 * (1 - k), head_y=-3.0 + 5.0 * k, turn=13.0 * way, body=9.0 * way,
+                       lean=2.0 * k, left=hang(52 + 14 * k), blown=(0.0, -0.9), flare=1.75)
+    held, up_ = since < HOLDS_S, ease((since - HOLDS_S) / 0.16)
+    spring = 0.0 if held else math.exp(-(since - HOLDS_S) * 9) * math.cos((since - HOLDS_S) * 21)
+    flat = 1.0 if held else spring
+    burst = max(0.0, 1 - since / 0.22)
+    waits = math.sin(t * TAU * 0.7)
+    pose = raising(0.0, t)
+    return replace(pose, right=at_foot(pose.right, 5 * max(0.0, flat)), squash=1 - 0.2 * flat, head_y=4.5 * flat, lean=2.0 * (1 - up_), turn=13.0 * way, body=9.0 * way,
+                   left=hang(mix(66, 14 + 2 * waits, ease((since - 0.05) / 0.35))), blown=(0.0, 0.5 * burst - 0.02),
+                   lids=eyes("squint") if since < 0.14 else eyes("focused" if since < 1.2 else "open"), look=(2.4 * way * up_, 1.6 * (1 - up_) + 0.4),
+                   flare=2.1 * burst + 0.55 + 0.45 * ease((since - 0.25) / 0.35), beacon=1.0, chest=1.0)
+
+
+def at_foot(arm: Arm, down: float) -> Arm:
+    """The arm with the staff, so much lower."""
+    return replace(arm, to=(arm.to[0], arm.to[1] + down), elbow=(arm.elbow[0] + 0.3 * down, arm.elbow[1] + 0.5 * down))
 
 
 # --- small things ---------------------------------------------------------------------------------------

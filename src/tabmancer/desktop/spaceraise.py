@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -19,6 +19,7 @@ from . import faces, look
 from .bitlooks import SPIRIT
 from .paint import clamp, ease_out, mixed
 from .poses import smooth
+from .stafflight import StaffLight
 
 if TYPE_CHECKING:
     from .graphspace import GraphSpace, Member, Node
@@ -30,15 +31,19 @@ TREMBLES, FALLS = 0.2, 0.55
 SOUL = 0.75  # its eyes from the spirits' green to their own colour
 WAITS = 8.0  # after the staff came down, its session still not open: it falls apart again
 APART, IN_ALL = 0.24, 2.0  # from one face to the next, and from the first to the last at the most
-TRAVELS = 0.14  # the light from the staff to the first one
+TRAVELS = 0.30  # from the staff to the first one
+QUICK, FASTEST, SLOWEST = 950.0, 0.28, 0.50  # what flies there: pixels a second, and the seconds it takes at the least and at the most
 KEPT = 25.0  # it is awake here, though the last reading had it closed: so long at the most
 OPEN = "open"  # under it till a reading says more
 DARK, DARK_S = 0.2, 0.55
 GHOSTS, GHOST_S = 3, 1.25  # so many faces have a small ghost among their squares
-LEDGE = 11  # squares to each side of where it stands
 GHOST = (".###.", "#####", "#o#o#", "#####", "#.#.#")
 LIGHT, LIT, EYES = QColor(*SPIRIT), QColor(232, 255, 246), QColor(faces.FACE)
+LOW = 1.24  # radii under a face's middle: where what the staff sends comes to, and its squares rise from
 SHADES = 5  # a square goes from the spirits' green to its own colour in so many steps
+
+
+Staff = tuple[QPointF, QPointF]  # its flame, its foot
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +68,7 @@ class Rising:
     opened: float = math.inf  # its session is open since
     woke: float = math.inf
     lost: float = math.inf
+    sent: bool = False  # what the staff sends to it is on its way
     r: float = 0.0
     unit: float = 1.0
     picture: QImage | None = None
@@ -83,13 +89,13 @@ class Raising:
         self.space = space
         self.rising: dict[str, Rising] = {}  # by session, in the order they rise
         self.kept: dict[str, float] = {}  # awake here before a reading says so: till when
-        self.stands: Callable[[], QPointF | None] = lambda: None  # where its feet are, in the space; None: it is not here (any more)
+        self.stands: Callable[[], Staff | None] = lambda: None  # where its staff is, in the space; None: it is not here (any more)
         self.over: Callable[[], None] = lambda: None
         self.strike = math.inf  # when the staff comes down
         self.struck = False
-        self.feet: QPointF | None = None
+        self.light = StaffLight(space)
+        self.staff: Staff | None = None
         self.stale: list[int] = []  # layers of the still picture (GraphSpace.cache) yet to be drawn again
-        self.left = math.inf  # since when it is not there any more
 
     # --- which, and when ------------------------------------------------------------------------------------
 
@@ -116,13 +122,14 @@ class Raising:
         one_team = len({n.team for n in ways.values()}) == 1
         return sorted(ways, key=lambda s: (not (one_team and ways[s].lead), math.dist((ways[s].x, ways[s].y), (x, y))))
 
-    def begin(self, sessions: list[str], after: float, stands: Callable[[], QPointF | None] | None = None) -> None:
+    def begin(self, sessions: list[str], after: float, stands: Callable[[], Staff | None] | None = None) -> None:
         """These come back once the staff is down, in so many seconds: those near it first, a team's lead after its members.
         While it stands there for others: these at once."""
         now, more = self.space.now(), bool(self.rising)
         if not more:
-            self.strike, self.struck, self.left = now + after, False, math.inf
-            self.stands, self.feet = stands or (lambda: None), None
+            self.strike, self.struck = now + after, False
+            self.stands, self.staff = stands or (lambda: None), None
+            self.light.clear()
         ways = {s: n for s in sessions if (n := self.node(s)) is not None}
         if not ways:
             return
@@ -192,7 +199,8 @@ class Raising:
         self.space.set_members(*self.space.last_set)
 
     def ended(self) -> None:
-        self.strike, self.feet = math.inf, None
+        self.strike, self.staff = math.inf, None
+        self.light.clear()
         self.over()
 
     def lift_out(self) -> None:
@@ -228,12 +236,13 @@ class Raising:
                 early = self.strike - now
                 for one in self.rising.values():
                     one.sets_off -= max(0.0, early)
-                self.strike, self.left = min(self.strike, now), -math.inf
+                self.strike = min(self.strike, now)
+            else:
+                self.light.strike(at[1], now)
             self.struck = True
-        if self.struck and self.feet is not None and at is None and self.left == math.inf:
-            self.left = now
-        if at is not None and self.left == math.inf:
-            self.feet = at
+        self.staff = at
+        if self.struck and at is not None:
+            self.send(at[0], now)
         woke = gone = False
         for session, one in list(self.rising.items()):
             if self.node(session) is None:
@@ -259,15 +268,24 @@ class Raising:
             return [self.space.rect()]
         if (uncut := next((one for one in self.rising.values() if one.picture is None), None)) is not None:
             self.cut(uncut, self.node(uncut.session))  # one a frame, before its squares are wanted
-        if SPOOKY and self.struck and self.feet is not None and now < self.strike + DARK_S + 0.03:
+        if self.dark(now) or self.dark(now - 0.03):
             return [self.space.rect()]
-        areas = [QRectF(x - side, y - side, 2 * side, 2 * side).toAlignedRect() for x, y, side, _, _ in self.lights(now)]
-        areas += fresh
+        areas = [*self.light.step(now), *fresh]
         areas += [self.area(n) for session in self.rising if (n := self.node(session)) is not None]
-        if self.feet is not None:
-            x, y = self.feet.x(), self.feet.y()
-            areas.append(QRectF(x - 7 * LEDGE - 8, y - 14, 14 * LEDGE + 16, 26).toAlignedRect())
         return areas
+
+    def send(self, tip: QPointF, now: float) -> None:
+        """What is due sets off from the staff's flame: each is there as its face's first square rises."""
+        for i, one in enumerate(self.rising.values()):
+            if one.sent or (n := self.node(one.session)) is None:
+                continue
+            to = n.x, n.y + n.radius * LOW
+            far = math.dist((tip.x(), tip.y()), self.space.to_screen(*to).toTuple())
+            begin = max(self.strike, one.sets_off - max(FASTEST, min(SLOWEST, far / QUICK)))
+            if now >= begin:
+                one.sent = True
+                if one.sets_off > now:
+                    self.light.send(one.session, tip, to, now, one.sets_off - now, i)
 
     def area(self, n: Node) -> QRect:
         spot, r = self.space.to_screen(n.x, n.y), n.radius * self.space.cam.s
@@ -296,8 +314,8 @@ class Raising:
                     continue
                 up = clamp((wide + r - y) / (2 * r))
                 shades = tuple(mixed(LIGHT.name(), colour.name(), k / (SHADES - 1)) for k in range(SHADES))
-                one.squares.append(Square(x - wide, y - wide, shades, up * 0.26 + rng.random() * 0.10, rng.uniform(-0.85, 0.85) * r,
-                                          r * rng.uniform(2.0, 2.7), rng.uniform(0, math.tau), up > 0.58 and rng.random() < 0.5))
+                one.squares.append(Square(x - wide, y - wide, shades, up * 0.26 + rng.random() * 0.10, rng.uniform(-0.4, 0.4) * r,
+                                          r * rng.uniform(LOW, LOW + 0.3), rng.uniform(0, math.tau), up > 0.58 and rng.random() < 0.5))
         one.picture = picture
 
     def draw(self, p: QPainter, now: float) -> None:
@@ -320,15 +338,16 @@ class Raising:
                     self.draw_ghost(p, one, n, now)
         p.resetTransform()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
-        if self.feet is not None:
-            self.draw_light(p, now)
-            self.draw_ledge(p, now)
+        self.light.draw(p, now)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    def dark(self, now: float) -> bool:
+        return SPOOKY and self.struck and self.light.foot is not None and 0 < now - self.strike < DARK_S
 
     def draw_dark(self, p: QPainter, now: float) -> None:
         """The staff comes down: a breath of dark over the space."""
-        gone = (now - self.strike) / DARK_S
-        if SPOOKY and self.struck and self.feet is not None and 0 < gone < 1:
+        if self.dark(now):
+            gone = (now - self.strike) / DARK_S
             p.fillRect(self.space.rect(), QColor(4, 6, 10, round(255 * DARK * math.sin(math.pi * gone ** 0.6))))
 
     def draw_face(self, p: QPainter, one: Rising, n: Node, now: float) -> None:
@@ -404,44 +423,6 @@ class Raising:
                 if what == "." or (j == 4 and (i + int(u * 9)) % 2):
                     continue
                 p.fillRect(QRectF(x + i * unit, y + j * unit, unit * 1.04, unit * 1.04), EYES if what == "o" else LIT if j == 0 else LIGHT)
-        p.setOpacity(1.0)
-
-    def draw_light(self, p: QPainter, now: float) -> None:
-        """From where the staff came down to under each face."""
-        for x, y, side, seen, colour in self.lights(now):
-            p.setOpacity(seen)
-            p.fillRect(QRectF(x - side / 2, y - side / 2, side, side), colour)
-        p.setOpacity(1.0)
-
-    def lights(self, now: float) -> Iterator[tuple[float, float, float, float, QColor]]:
-        """Each square of it: its middle, its side, how clear, its colour."""
-        if not self.struck or self.feet is None:
-            return
-        x0, y0 = self.feet.x() + 24, self.feet.y() + 1
-        for session, one in self.rising.items():
-            begin = max(self.strike, one.sets_off - 0.55)
-            long = max(0.08, one.sets_off - begin)
-            if not begin <= now < one.sets_off + 0.2 or (n := self.node(session)) is None:
-                continue
-            to = self.space.to_screen(n.x, n.y)
-            low = to.y() + n.radius * self.space.cam.s * 1.5
-            for i in range(8):
-                k = (now - begin) / long - i * 0.05
-                if 0 < k < 1:
-                    e, side = k * k * (3 - 2 * k), 5.0 - i * 0.42
-                    yield x0 + (to.x() - x0) * e, y0 + (low - y0) * e + 10 * math.sin(math.pi * e), side, 1 - i * 0.11, LIT if i < 2 else LIGHT
-
-    def draw_ledge(self, p: QPainter, now: float) -> None:
-        """What it stands on in the air: a line of squares, that runs out where the staff strikes, and is short while it waits."""
-        t = now - self.strike + 0.1
-        seen = clamp(t / 0.08) * (1 - smooth((now - self.left) / 0.3))
-        if seen <= 0:
-            return
-        reach = int(3 + (LEDGE - 3) * smooth(t / 0.22) * (1 - 0.6 * smooth((t - 0.9) / 0.4)))
-        for i in range(-reach, reach + 1):
-            hop = 9 * math.sin(math.pi * clamp((now - self.strike - abs(i) * 0.014) / 0.24))
-            p.setOpacity(seen * clamp(1.05 - abs(i) / (reach + 1)))
-            p.fillRect(QRectF(self.feet.x() + i * 7 - 2.5, self.feet.y() + 2 - hop, 5, 4 if i % 4 else 5), LIGHT if i % 3 else LIT)
         p.setOpacity(1.0)
 
 

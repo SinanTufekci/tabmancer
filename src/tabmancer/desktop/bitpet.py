@@ -99,7 +99,7 @@ from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import Exit, Session, Status
 from ..viewmodel import asks_words, at_limit, in_turn, needs_attention
-from . import bitacts, bitair, bitfine, bitoften, bitsays, bitstunts, look
+from . import bitacts, bitair, bitfine, bitoften, bitsays, bitstunts, look, stafflight
 from .bitbody import Body, Glide
 from .bitflight import Flight, Now, Plan, upright
 from .bitspeech import BUBBLE_EDGE, UPDATE_CARD, Speech, Spoken
@@ -236,10 +236,11 @@ PER_FRAME = OCTANT * FPS  # pixels a second in an octant pixel a frame
 AGAIN = 0.35  # of its landings after a throw, how often it asks for more
 SHOWS = 0.12  # of the tricks you ask for, how often it makes a show of it
 TRAIL = 24.0  # pixels a frame (1,500 a second) from which the line behind a throw thins out sooner
-CONJURE_S = 0.45  # its staff is up where it stands
 CALLING = ("call", "ask", "alarm")  # it wants you
 ERRANDS = ("carry", "catch", "drop")  # its hands are full
-RAISE_S, RITE_S = 0.40, 14.0  # its staff goes up in so many seconds; it stands there at the longest
+RITE_S = 14.0  # it stands there with its staff at the longest
+REARS, STANDS = 9.0, 0.6  # pixels it goes up by before that; seconds it stands on what it struck, before its jetpack holds it again
+STRUCK = ("right", "left", "squash", "head_y", "lean", "lift")
 FLAME_MS = 260  # still: this often its staff's flame is another
 CURSOR = (True,) * 4 + (False,) * 4 + (True,) * 4 + (False,)
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
@@ -920,17 +921,31 @@ class Life:
         speed = (self.vel_x * PER_FRAME, self.vel_y * PER_FRAME) if self.action == "hover" else (0.0, 0.0)
         climb = max(0.5, min(0.95, 0.42 + math.dist(at, to) / 1300))
         plan = Plan(at, speed).to(to, (0.0, 0.0), climb, "climb", lambda now: max(-28.0, min(28.0, now.speed[0] * 0.045)))
-        plan.to(to, (0.0, 0.0), RAISE_S, "raise", upright).to(to, (0.0, 0.0), RITE_S, "stand", upright)
-        plan.pieces[-1].jet = False
+        down = bitacts.FALLS_S
+        plan.to((to[0], to[1] - REARS), (0.0, 0.0), bitacts.RAISE_S - down, "raise", upright)
+        plan.to(to, (0.0, 1.7 * REARS / down), down, "strike", upright).speed = (0.0, 0.0)  # and there it stops at once
+        plan.to(to, (0.0, 0.0), STANDS, "stand", upright).pieces[-1].jet = False
+        plan.pieces[-2].jet = False
+        plan.to(to, (0.0, 0.0), RITE_S, "wait", upright)
         self.start("rite", RUN)
         self.on = None
         self.set_flying(plan, None, wide, high)
         self.rite_side, self.at_it = side, True
-        return climb + RAISE_S
+        return climb + bitacts.RAISE_S
 
     def at_rite(self) -> bool:
         """On its way there or standing there, its staff in its hand."""
         return self.action == "rite" and self.at_it
+
+    def struck(self) -> tuple[str, ...]:
+        """What of it is where the pose has it at once, with no spring between: a strike is over in a few frames."""
+        if self.action == "conjure":
+            since = self.beat / FPS - bitacts.CONJURE_S
+        elif self.action == "rite" and self.now is not None and self.now.act in ("raise", "strike", "stand"):
+            since = self.now.since if self.now.act == "stand" else -0.01 if self.now.act == "strike" else -1.0
+        else:
+            return ()
+        return STRUCK if -bitacts.FALLS_S <= since < 0.3 else ()
 
     def end_rite(self) -> None:
         """They are back: down onto the floor under it."""
@@ -996,13 +1011,13 @@ class Life:
         self.high_at = min(self.high_at, y)
         self.x, self.y = clamp(x, wide), clamp(y, high)
         self.vel_x, self.vel_y = (one * self.pace_of / PER_FRAME for one in now.speed)
-        if abs(self.vel_x) > 0.3 and now.act not in ("raise", "stand"):
+        if abs(self.vel_x) > 0.3 and now.act not in ("raise", "strike", "stand", "wait"):
             self.face(self.vel_x)
         elif now.act == "raise":
             self.direction = self.rite_side
         self.antenna = self.antenna_speed = 0.0
         self.carry(dt)
-        self.body.step(self.wanted().pose, 0.0, QUICK[self.action], dt=dt, wind=self.wind())
+        self.body.step(self.wanted().pose, 0.0, QUICK[self.action], self.struck(), dt=dt, wind=self.wind())
         if flight.over():
             self.flown(wide, high)
 
@@ -1824,6 +1839,7 @@ class Life:
         if (self.action == "spin" and self.beat > 4 or self.hover_spin > 0
                 or self.action == "hop" and self.jetpack and self.jet_style == "loop" and self.beat > self.hop_for * 0.3):
             hard += ("turn", "body")  # a whole turn as the move has it: its parts, a little behind, would take the short way
+        hard += self.struck()
         self.cursor = max(0, self.cursor - 1)
         self.carry(1 / FPS)
         self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard, wind=self.wind())
@@ -1835,7 +1851,7 @@ class Life:
     def carry(self, dt: float) -> None:
         """On trial (bitfine.FLIGHT): onto its staff or its wings and off them, and which way both point."""
         act = self.now.act if self.now is not None and self.action in FLYING else ""
-        up = self.action == "hover" or self.action == "hop" and self.jetpack or act not in ("", "startled", "crouch", "raise", "stand")
+        up = self.action == "hover" or self.action == "hop" and self.jetpack or act not in ("", "startled", "crouch", "raise", "strike", "stand", "wait")
         for name, how in (("riding", "staff"), ("winging", "cape")):
             to, at = float(up and not self.calm and bitfine.FLIGHT == how), getattr(self, name)
             setattr(self, name, at + max(-dt / 0.2, min(dt / 0.2, to - at)))
@@ -2437,6 +2453,7 @@ class Glow(QWidget):
         self.level = 0.0
         self.puffs: list[list[float]] = []  # world-space smoke/sparks: [x, y, r, alpha, vx, vy, kind]
         self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind, sooner]
+        self.blows: list[tuple[stafflight.Thrown, float, float, list[float]]] = []  # its staff's foot on a floor: what jumps, where, for how long now
         self.rings: list[list[float]] = []  # expanding shock-rings: [x, y, rad, max_rad, alpha, kind]
         self._puff_rect = QRect()
         self._lights_rect = QRect()
@@ -2487,7 +2504,7 @@ class Glow(QWidget):
         return QRect()
 
     def has_fx(self) -> bool:
-        return bool(self.puffs or self.trails or self.rings)
+        return bool(self.puffs or self.trails or self.rings or self.blows)
 
     def _fx_bounds(self) -> QRect:
         box = self._puffs_bounds()
@@ -2509,6 +2526,8 @@ class Glow(QWidget):
                          max(1, math.ceil(x1) - math.floor(x0) + 9),
                          max(1, math.ceil(y1) - math.floor(y0) + 9))
             box = rbox if box.isNull() else box.united(rbox)
+        for thrown, x, y, _ in self.blows:
+            box = box.united(thrown.area(x, y))
         return box
 
     def _ensure_canvas(self) -> None:
@@ -2562,6 +2581,15 @@ class Glow(QWidget):
             self.show()
         self.update(box)
 
+    def blow(self, x: float, y: float, size: float) -> None:
+        """Its staff's foot comes down there."""
+        self._ensure_canvas()
+        thrown = stafflight.Thrown(size)
+        self.blows = [*self.blows[-1:], (thrown, x, y, [0.0])]
+        self._puff_rect = self._puff_rect.united(thrown.area(x, y))
+        self.show()
+        self.update(thrown.area(x, y))
+
     def ring(self, x: float, y: float, max_rad: float = 24.0, *, plasma: bool = True, cushion: bool = False) -> None:
         """Spawn an expanding translucent shock-ring (or perspective hover-cushion ripple beneath Bit)."""
         self._ensure_canvas()
@@ -2614,6 +2642,9 @@ class Glow(QWidget):
             if rg[4] > 10.0 and rg[2] <= rg[3] + 2.0:
                 alive_rings.append(rg)
         self.rings = alive_rings
+        for *_, gone in self.blows:
+            gone[0] += 1 / FPS
+        self.blows = [one for one in self.blows if one[3][0] < stafflight.HIT]
 
         now_box = self._fx_bounds()
         dirty = now_box if self._puff_rect.isNull() else (self._puff_rect if now_box.isNull() else self._puff_rect.united(now_box))
@@ -2633,6 +2664,7 @@ class Glow(QWidget):
             self.puffs.clear()
             self.trails.clear()
             self.rings.clear()
+            self.blows.clear()
             dirty, self._puff_rect = self._puff_rect, QRect()
             if self.level <= 0.0 and not self.lights:
                 self.hide()
@@ -2785,6 +2817,11 @@ class Glow(QWidget):
                     soft.setColorAt(1.0, QColor(150, 162, 182, 0))
                     painter.setBrush(soft)
                     painter.drawEllipse(QPointF(px, py), rad * 1.15, rad * 1.15)
+        if self.blows:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            for thrown, x, y, gone in self.blows:
+                thrown.draw(painter, x, y, gone[0])
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if has_lights:
             painter.setOpacity(self.level)
             quiet = look.qcolor(look.TEXT)
@@ -3566,7 +3603,7 @@ class Pet(QWidget):
                     self.go()
                     return after
                 break
-        return CONJURE_S if self.conjure() else None
+        return bitacts.CONJURE_S if self.conjure() else None
 
     def conjure(self) -> bool:
         """Its staff up for a moment, where it stands; not while it has better to do."""
@@ -3581,12 +3618,16 @@ class Pet(QWidget):
         self.go()
         return True
 
-    def stands_at(self, space: QWidget) -> QPointF | None:
-        """Where its feet are while it brings them back, in the space; None: it is not at it any more."""
+    def staff_at(self, space: QWidget) -> tuple[QPointF, QPointF] | None:
+        """Its staff's flame and foot while it brings them back, in the space; None: it is not at it any more."""
         life = self.life
         if self.stage is None or self.at.isNull() or not (life.at_rite() or life.action == "conjure"):
             return None
-        return QPointF(space.mapFromGlobal(self.stage.window().mapToGlobal(QPoint(self.at.center().x(), self.at.bottom() + 1))))
+        if life.posed is None:
+            return None
+        corner = QPointF(space.mapFromGlobal(self.stage.window().mapToGlobal(self.at.topLeft())))
+        flame, foot = bitfine.staff_ends(life.posed)
+        return corner + flame, corner + foot
 
     def raised(self) -> None:
         """All of them are back, or will not come."""
@@ -4090,6 +4131,9 @@ class Pet(QWidget):
                     elif kind in ("burst", "spark"):
                         for ang in (0.0, 1.57, 3.14, 4.71):
                             glow.puff(px, py, math.cos(ang) * 1.4, math.sin(ang) * 1.4, plasma=True)
+            if self.life.land_cool and self.life.land_bounce == self.life.land_for - 2 and self.life.posed is not None:
+                foot, scale = bitfine.staff_ends(self.life.posed)[1], self.at.width() / SPRITE_W
+                glow.blow(self.at.left() + foot.x() * scale, self.at.bottom(), 0.3 + 0.2 * self.life.land_cool)
             jet = self.life.jetpack_state()
             if self.life.action in FLYING:
                 self.streak(prev_center, jet)
