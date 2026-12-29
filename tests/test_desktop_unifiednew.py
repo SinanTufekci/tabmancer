@@ -80,6 +80,7 @@ def world(tmp_path, monkeypatch):
         ),
         failing="",
         better="Add Stripe checkout with API endpoints, UI screens, and end-to-end tests.",
+        asks=(),
     )
 
     def wait():
@@ -93,10 +94,10 @@ def world(tmp_path, monkeypatch):
             raise OSError(kept.failing)
         return kept.plan
 
-    def improve_goal(text, folder):
-        kept.improves.append((text, folder, threading.current_thread()))
+    def better(text, folders, team=False):
+        kept.improves.append((text, list(folders), threading.current_thread(), team))
         wait()
-        return kept.better
+        return SimpleNamespace(text=kept.better or text, asks=kept.asks)
 
     def refresh_quota(timeout=25, now=None):
         kept.quotas.append(threading.current_thread())
@@ -106,7 +107,7 @@ def world(tmp_path, monkeypatch):
         return (model if model in agy.DEFAULT_CHAIN else NEON), ""
 
     monkeypatch.setattr(unirouter, "suggest_plan", suggest_plan)
-    monkeypatch.setattr(improve, "improve_goal", improve_goal)
+    monkeypatch.setattr(improve, "better", better, raising=False)
     monkeypatch.setattr(agy, "refresh_quota", refresh_quota)
     monkeypatch.setattr(agy, "resolve", resolve)
     return kept
@@ -407,7 +408,7 @@ def test_stale_route_discarded_when_prompt_changes_and_fallback_banner_shown(qap
     assert dialog.rows["model"].value == "haiku"
     assert dialog.rows["effort"].value == picks.DEFAULT  # reset, not stuck at 'max'
     assert "A guess, no answer came: One session" in dialog.goal.told.text()
-    assert dialog.goal.told.head[1] == look.AMBER
+    assert dialog.goal.told.things[0][1] == look.AMBER
 
 
 def shown_parts(dialog) -> list:
@@ -1180,3 +1181,183 @@ def test_the_usual_folder_given_a_name_in_other_letters(qapp, world, opened, two
         assert dialog.account.value in dialog.accounts and len(dialog.account.words_) == 2
     key(dialog.prompt, Qt.Key.Key_S, CTRL)
     assert [one.env for one in unifiednew.build_launches(opened.sessions[0])] == [()]
+
+
+# --- Improve asks, and stands beside Route --------------------------------------------------------------
+
+FIRST = "make the slow screen faster please"
+ASKS = ("Which screen is slow, and when?", "Must it look the same?")
+
+
+def told(dialog) -> list[str]:
+    return dialog.goal.told.text().splitlines()
+
+
+def asked(dialog) -> list[str]:
+    return [line for line in told(dialog) if line.startswith(("Bit asks: ", "And: "))]
+
+
+def improve_it(qapp, world, dialog, words=FIRST) -> None:
+    n = len(world.improves)
+    dialog.prompt.setPlainText(words)
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    until(qapp, lambda: len(world.improves) > n and dialog.improving is None)
+
+
+def test_what_improve_asks_stays_while_the_answer_is_written(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, ticked={folder_key(world.shop)})
+    world.asks = ASKS
+    improve_it(qapp, world, dialog)
+    assert world.improves[0][1] == [world.shop] and world.improves[0][3] is True  # its projects, and for a team
+    assert told(dialog) == [f"✓ improved (6 → {len(world.better.split())} words) · Ctrl+Z puts yours back",
+                            f"Bit asks: {ASKS[0]}", f"And: {ASKS[1]}"]
+    dialog.prompt.insertPlainText("The list, on opening. ")
+    assert told(dialog) == [f"Bit asks: {ASKS[0]}", f"And: {ASKS[1]}"]
+    dialog.prompt.undo()
+    dialog.prompt.undo()
+    assert dialog.prompt.toPlainText() == FIRST and len(asked(dialog)) == 2
+    dialog.prompt.clear()
+    assert not told(dialog)
+    world.asks = ()
+    improve_it(qapp, world, dialog)
+    assert not asked(dialog) and not opened.make().goal.told.isVisible()
+
+
+def test_the_next_improve_or_route_takes_the_questions_away(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    world.asks = ASKS[:1]
+    improve_it(qapp, world, dialog)
+    assert world.improves[0][3] is False
+    world.gate = threading.Event()
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    assert not asked(dialog) and dialog.improving is not None
+    world.gate.set()
+    until(qapp, lambda: dialog.improving is None)
+    assert asked(dialog)
+    world.gate = threading.Event()
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    assert not asked(dialog) and dialog.routing
+    world.gate.set()
+    until(qapp, lambda: not dialog.routing)
+
+
+def test_words_left_as_they_were_with_a_question_show_the_question_alone(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    world.better, world.asks = "", ASKS[:1]
+    improve_it(qapp, world, dialog)
+    assert told(dialog) == [f"Bit asks: {ASKS[0]}"] and not noted(dialog)
+    world.asks = ()
+    improve_it(qapp, world, dialog)
+    assert told(dialog) == ["= clear as it was: nothing changed"]
+
+
+def test_a_plan_stays_when_improve_says_the_same_better(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText(FIRST)
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: dialog.last_plan is not None)
+    plan = "A lead and 3 members. API, UI and review can run in parallel."
+    assert told(dialog) == [plan]
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    until(qapp, lambda: dialog.improving is None)
+    assert dialog.prompt.toPlainText() == world.better
+    assert [line[:10] for line in told(dialog)] == ["✓ improved", plan[:10]]
+    dialog.prompt.insertPlainText("Another task. ")
+    assert not told(dialog)  # other words of his own: another task, as ever
+
+
+def test_a_plan_for_another_project_is_not_used_and_one_laid_out_is_not_shown(qapp, world, opened):
+    dialog = opened.make(mode=unifiednew.TEAM_MODE, ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText(FIRST)
+    before = dialog.members.toPlainText()
+    world.gate = threading.Event()
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: world.routed)
+    dialog.toggle_folder(folder_key(world.api))
+    world.gate.set()
+    until(qapp, lambda: not dialog.routing)
+    assert dialog.last_plan is None and dialog.members.toPlainText() == before and not told(dialog)
+    assert "another project" in noted(dialog) and dialog.route_btn.isEnabled()
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: dialog.last_plan is not None)
+    laid_out = dialog.members.toPlainText()
+    assert told(dialog) and laid_out != before
+    dialog.toggle_folder(folder_key(world.shop))
+    assert not told(dialog) and dialog.members.toPlainText() == laid_out  # the members are his now
+
+
+def test_a_plan_of_one_team_for_two_ticked_projects_is_shown(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop), folder_key(world.api)})
+    dialog.prompt.setPlainText(FIRST)
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: dialog.last_plan is not None)
+    assert dialog.mode == unifiednew.TEAM_MODE and told(dialog)  # it went over to one project itself
+
+
+def test_route_pressed_while_improving_waits_and_reads_the_new_words(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText(FIRST)
+    world.gate, world.asks = threading.Event(), ASKS[:1]
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    assert not dialog.routing and "Route is next" in told(dialog)[0] and not dialog.route_btn.isEnabled()
+    world.gate.set()
+    until(qapp, lambda: dialog.last_plan is not None)
+    assert [one[0] for one in world.routed] == [world.better]
+    assert asked(dialog)  # he has not seen it before: this Route was asked for earlier
+    assert dialog.route_btn.isEnabled() and dialog.improve_btn.isEnabled() and not dialog.after
+
+
+def test_improve_pressed_while_routing_waits_and_both_answers_count(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText(FIRST)
+    world.gate = threading.Event()
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    assert dialog.improving is None and "Improve is next" in told(dialog)[0] and not dialog.improve_btn.isEnabled()
+    world.gate.set()
+    until(qapp, lambda: dialog.prompt.toPlainText() == world.better)
+    assert dialog.last_plan is not None and len(told(dialog)) == 2
+    assert dialog.route_btn.isEnabled() and dialog.improve_btn.isEnabled()
+
+
+def test_improve_waiting_does_not_take_the_box_from_who_writes(qapp, world, opened):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText(FIRST)
+    world.gate = threading.Event()
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    dialog.prompt.insertPlainText("and ")
+    assert "Improve did not start" in noted(dialog) and dialog.improve_btn.isEnabled() and dialog.route_btn.isEnabled()
+    world.gate.set()
+    opened.asker.settle()
+    qapp.processEvents()
+    assert not world.improves and dialog.improving is None and not dialog.prompt.isReadOnly()
+
+
+@pytest.mark.parametrize(("why", "shown"), [("It is one small task", "It is one small task."), ("Cut short here…", "Cut short here…"),
+                                            ("Done. ", "Done."), ("", "")])
+def test_the_why_of_a_plan_ends_once(qapp, world, opened, why, shown):
+    dialog = opened.make(ticked={folder_key(world.shop)})
+    assert dialog.plan_words(replace(world.plan, why=why))[2] == shown
+
+
+@pytest.mark.parametrize("mode", [unifiednew.SESSION_MODE, unifiednew.TEAM_MODE])
+def test_two_long_questions_and_a_plan_have_room_in_the_smallest_window(qapp, world, opened, mode):
+    dialog = opened.make(mode=mode, ticked={folder_key(world.shop)})
+    dialog.prompt.setPlainText(FIRST)
+    dialog.last_plan, dialog._routed_prompt = replace(world.plan, why="They can run in parallel. " * 9), FIRST
+    dialog.resize(1060, 600)
+    qapp.processEvents()
+    under = dialog.stage if mode == unifiednew.TEAM_MODE else dialog.card
+    dialog.improved(FIRST, world.better, "", tuple("Which of the screens is the slow one, and when? " * 6 for _ in range(2)))
+    qapp.processEvents()
+    goal, strip = dialog.goal, dialog.goal.told
+    assert strip.height() == 7 * strip.LINE and goal.rect().contains(strip.geometry())
+    assert goal.prompt.geometry().bottom() < strip.geometry().top() and goal.prompt.height() >= 60
+    assert goal.geometry().bottom() < under.geometry().top() and under.height() >= 251  # what it has with two lines told
+    assert dialog.scroll.verticalScrollBar().maximum() >= dialog.ground.height() - dialog.scroll.viewport().height()
+    assert dialog.scroll.horizontalScrollBar().maximum() == 0
+    dialog.prompt.clear()
+    qapp.processEvents()
+    assert dialog.scroll.verticalScrollBar().maximum() == 0

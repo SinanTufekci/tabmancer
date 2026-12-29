@@ -64,40 +64,48 @@ TOP, UNDER = 81, 45  # the stage over its cards (the name, the line-ups) and und
 
 
 class Told(Painted):
-    """One thing said, on two lines at the most: its start in colour, the rest after it. All of it is in its tip."""
+    """What is said, each thing on two lines at the most: its start in colour, the rest after it. All of it is in its
+    tip. Mostly one thing; more stand under each other (tell_all)."""
 
     LINE = 18
 
     def __init__(self, size: float = 9.4, most: int = 2, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.size_, self.most = size, most
-        self.head: tuple[str, str] = ("", look.TEXT)
-        self.rest: tuple[str, str] = ("", look.QUIET)
+        self.things: list[tuple[str, str, str, str]] = []  # head, its ink, the rest, its ink
+
+    @staticmethod
+    def words(thing: tuple[str, str, str, str]) -> str:
+        return " ".join(part for part in (thing[0], thing[2]) if part)
 
     def text(self) -> str:
-        return " ".join(part for part in (self.head[0], self.rest[0]) if part)
+        return "\n".join(self.words(thing) for thing in self.things)
 
     def tell(self, head: str = "", ink: str = look.TEXT, rest: str = "", rest_ink: str = look.QUIET) -> None:
-        self.head, self.rest = (head, ink), (" ".join(rest.split()), rest_ink)
+        self.tell_all([(head, ink, rest, rest_ink)])
+
+    def tell_all(self, things: Iterable[tuple[str, str, str, str]]) -> None:
+        self.things = [(head, ink, " ".join(rest.split()), rest_ink) for head, ink, rest, rest_ink in things if head or rest]
         self.setToolTip(self.text())
         self.setAccessibleName(self.text())
         self.update()
 
-    def broken(self, room: float) -> list[str]:
-        """Its lines; the first begins with the head, which is bold, so a little wider."""
-        spare = width(self.head[0], self.size_, True) - width(self.head[0], self.size_)
-        return wrap(self.text(), self.size_, room - spare - 2, self.most)
+    def broken(self, thing: tuple[str, str, str, str], room: float) -> list[str]:
+        """One thing's lines; the first begins with the head, which is bold, so a little wider."""
+        spare = width(thing[0], self.size_, True) - width(thing[0], self.size_)
+        return wrap(self.words(thing), self.size_, room - spare - 2, self.most)
 
     def high(self, room: float) -> int:
-        return self.LINE * len(self.broken(room)) if self.text() else 0
+        return self.LINE * sum(len(self.broken(thing, room)) for thing in self.things)
 
     def draw(self, p: QPainter) -> None:
         y = self.LINE / 2
-        for i, line in enumerate(self.broken(self.width())):
-            head = self.head[0] if not i and line.startswith(self.head[0]) else ""
-            x = say(p, 0, y, head, self.head[1], self.size_, True) if head else 0
-            say(p, x, y, line[len(head):], self.rest[1], self.size_)
-            y += self.LINE
+        for thing in self.things:
+            for i, line in enumerate(self.broken(thing, self.width())):
+                head = thing[0] if not i and line.startswith(thing[0]) else ""
+                x = say(p, 0, y, head, thing[1], self.size_, True) if head else 0
+                say(p, x, y, line[len(head):], thing[3], self.size_)
+                y += self.LINE
 
 
 class Check(Painted):
@@ -504,6 +512,7 @@ class GoalCard(Painted):
     found (told)."""
 
     SIDE = 168  # Bit's and the buttons' room
+    TWO = 2 * Told.LINE + 9  # the strip with two lines told
 
     def __init__(self, prompt: QPlainTextEdit, improve: house.Act, route: house.Act) -> None:
         super().__init__()
