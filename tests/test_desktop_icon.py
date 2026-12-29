@@ -81,15 +81,16 @@ def test_the_white_helmet_never_meets_the_clear_round_it(qapp):
                     assert paint.get((x + dx, y + dy), "") != "", (size, x, y)
 
 
-def test_the_beacon_is_on_top_in_the_middle_over_the_visor(qapp):
+def test_the_star_is_on_top_over_the_open_tab_and_clear_of_the_visor(qapp):
     for size in SMALL:
         paint = named(size)
         beacon = [at for at, name in paint.items() if name in ("beacon", "beacon_hi")]
         columns = [x for x, _ in beacon]
-        assert abs((min(columns) + max(columns) + 1) / 2 - size / 2) <= 1, size
+        first, _over, last = bithead.PLANS[size].tab
+        assert first <= (min(columns) + max(columns)) / 2 <= last < size * 0.6, size
         assert min(y for _, y in beacon) <= 1 and max(y for _, y in beacon) < min(
             y for (_, y), name in paint.items() if name == "visor"), size
-        assert "antenna" in paint.values() or size < 24, size
+        assert {"cape", "hem"} <= set(paint.values()), size
 
 
 def test_two_eyes_alike_either_side_of_the_middle_in_the_visor(qapp):
@@ -109,7 +110,8 @@ def test_two_eyes_alike_either_side_of_the_middle_in_the_visor(qapp):
 def test_the_helmet_is_lit_above_and_shaded_at_its_foot(qapp):
     for size in SMALL:
         paint = named(size)
-        column = [paint[size // 2 + 3, y] for y in range(size)]
+        across = bithead.PLANS[size].tab[2] - 2
+        column = [paint[across, y] for y in range(size)]
         inside = [name for name in column if name in ("crown", "helmet", "mid", "shade")]
         assert inside[0] == "crown" and inside[-1] == "shade", size
         assert column[max(y for y, name in enumerate(column) if name)] == "rim", size

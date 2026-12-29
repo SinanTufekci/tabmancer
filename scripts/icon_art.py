@@ -6,28 +6,19 @@ with a path, a sheet of every size beside it to look at. Run it again when Bit's
 
 import os
 import sys
+from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPen, QTransform
+from PySide6.QtCore import QPointF, QRectF
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPainterPath, QTransform
 
 from tabmancer import bitart, bithead
 from tabmancer.desktop import bitfine, icon
 
-TALL, WIDE = 1.36, 252 / 82  # its head is higher here than on its body; how large a pixel of bitart is, on 256
+TALL, WIDE = 1.42, 252 / 94  # its head is higher here than on its body; how large a pixel of bitart is, on 256
+FOOT = 62.4  # the picture ends at its head's foot, the cape going on out of it
 RIM = QColor(*bithead.PAINTS["rim"])
-LAMPS = {False: ("#a9502f", "#e07a56", "#f59a72", "#ffeadc"), True: ("#a3282a", "#f0524f", "#ff8f86", "#ffe1dc")}
-
-
-def antenna(p: QPainter, alert: bool) -> None:
-    p.setPen(Qt.PenStyle.NoPen)
-    for x, wide, colour in ((0, 6.0, RIM), (0, 3.2, QColor("#8f99a6")), (-0.7, 1.1, QColor("#cfd6de"))):
-        bitfine._line(p, bitfine._path((x, 1), (x, -9)), wide, colour)
-    deep, base, light, spark = LAMPS[alert]
-    for r, colour, x, y in ((8.6, RIM, 0, 0), (7.3, deep, 0, 0), (6.5, base, -0.35, -0.55), (4.4, light, -1.1, -1.5),
-                            (1.5, spark, -2.3, -2.7)):
-        bitfine._disc(p, x, -15 + y, r, QColor(colour))
 
 
 def head(size: int, alert: bool) -> QImage:
@@ -36,24 +27,26 @@ def head(size: int, alert: bool) -> QImage:
     p = QPainter(image)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.scale(size / 256, size / 256)
-    p.translate(128, 162)
-    p.scale(WIDE, WIDE)
-    p.save()
-    p.translate(0, -20 * TALL)
-    antenna(p, alert)
-    p.restore()
-    lamp = (240, 82, 79) if alert else bitart.ACCENT
-    drawing = bitfine.Drawing(bitfine.fine(bitart.Pose(beacon=1.0, beacon_colour=lamp, eyes="wide" if alert else "open")))
-    drawing.head = QTransform()
-    drawing.antenna = lambda _p: None  # it is there already, larger
-    p.scale(1, TALL)
-    p.translate(-55, -40)
+    p.translate(128, 255)
+    p.scale(WIDE, WIDE * TALL)
+    p.translate(-55, -FOOT)
+    drawing = bitfine.Drawing(replace(bitfine.fine(bitart.Pose(beacon=1.0, beacon_colour=bitart.RED if alert else bitart.ACCENT,
+                                                               eyes="wide" if alert else "open")), staff=0.0))
+    drawing.head = drawing.body = QTransform()
     drawing.top = p.transform()
-    bitfine._line(p, bitfine._helmet(35.0)[0], 3.6, RIM)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(RIM, 3.4))
-    for x in (19.5, 90.5):
-        p.drawEllipse(QPointF(x, 41), 4.7, 4.7)
+    p.setClipRect(QRectF(0, -20, 110, 20 + FOOT))
+    collar = bitfine._collar(1.0, 0.0)[0].translated(55, 0)
+    tab = bitfine._tab(bitfine.NEXT_HALF, 55 + bitfine.NEXT)[0]
+    star = bitfine._star(7.4, 3.5).translated(*drawing.tip())
+    ears = QPainterPath()
+    for x in (17, 93):
+        ears.addEllipse(QPointF(x, 41), 4.2, 5.0)
+    for shape in (collar, ears, bitfine._helmet(35.0)[0], tab, star):
+        bitfine._line(p, shape, 4.4, RIM)
+    p.save()
+    drawing.cape(p)
+    p.restore()
+    drawing.antenna(p)
     drawing.head_and_face(p)
     p.end()
     return image

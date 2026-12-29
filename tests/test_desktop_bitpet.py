@@ -1383,7 +1383,8 @@ def test_the_slim_moves_are_the_ones_that_stay_in_their_columns(qapp):
             context = bitmoves.Context(beat=beat, frame=beat * 2, direction=direction, distance=beat * 1.2,
                                        gait=beat / 7, eyes=eyes, call=call, working=True)
             made = bitmoves.frame(action, context)
-            first, last = drawn(bitart.Frame(bitart.themed(made.pose, (217, 119, 87)), made.effects))
+            put_away = dataclasses.replace(bitfine.fine(bitart.themed(made.pose, (217, 119, 87))), staff=0.0, snug=True)  # as Life has it there
+            first, last = drawn(bitart.Frame(put_away, made.effects))
             (inside if bitpet.SLIM_FROM <= first and last < bitpet.SLIM_TO else outside).add(action)
     assert not (bitpet.SLIM & outside), bitpet.SLIM & outside  # none of the slim moves reaches out
     assert outside - bitpet.SLIM >= {"call", "alarm", "cheer", "dance", "yawn", "wake", "jump"}
