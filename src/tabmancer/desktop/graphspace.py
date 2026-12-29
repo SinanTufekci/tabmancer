@@ -123,7 +123,7 @@ from .spacetalk import (
 )
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
-from .spacewhole import room_between
+from .spacewhole import KEPT, room_between, whole
 from .teamgraph import (
     ASK,
     ASK_INK,
@@ -1151,8 +1151,18 @@ class GraphSpace(Flights, Arranged, QWidget):
             del self.space.homes[key]
         if self.space.alive():
             self.arrange(force=True)
+            if new := self.apart():
+                self.space.put(new)
+                self.laid = self.standing()
+                self.clear_ways()
+                self.tell_homes()
             self.fitting = True
             self.changed()
+
+    def apart(self) -> dict[str, tuple[float, float]]:
+        """Everyone as they stand to each other, the teams with the room between them that is set (spacewhole.ROOMS)."""
+        told = self.told()
+        return whole("middle", KEPT, told.at, told.dots, told.talks, told.size, told.ranks, names=told.names, room=self.room, still=True)
 
     # --- a team into a shape
 
@@ -2036,7 +2046,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     def name_over(self, team: str, alive: list[Node], half: float = TITLE_HALF) -> QPointF:
         """Where a team's name goes, its top's middle: over its heads, where it covers no head, no words and no other
         name, as near its middle as that leaves; under them where there is no such place. Chosen for where everyone
-        stands and is seen from: again after a zoom only when it covers something there. half: half as wide as it is."""
+        stands and is seen from: again after a zoom only when it covers something there or is under them. half: half as wide as it is."""
         s = max(0.2, self.cam.s)
         settled = abs(self.aim.s / self.cam.s - 1.0) < 0.01 if self.cam.s else True
 
@@ -2073,7 +2083,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             seen = max(0.2, self.aim.s) if kept is None else s
             every = [(*(self.space.place_of(n.key) or (n.x, n.y)), n) for n in self.space.alive()]
             own = [one for one in every if one[2].team == team]
-            if kept is not None and not covers(*spot(own, kept[0], kept[1], seen), every, seen):
+            if kept is not None and not kept[1] and not covers(*spot(own, kept[0], kept[1], seen), every, seen):
                 self.name_at[team] = kept[0], kept[1], seen
             else:
                 middle, highest = sum(x for x, _, _ in own) / len(own), min(y - n.over for _, y, n in own) - TEAM_ABOVE / seen

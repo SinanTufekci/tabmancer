@@ -725,3 +725,32 @@ def test_every_arrangement_has_its_name_tip_and_picture(qapp):
     assert set(A.NAMES) == set(A.TIPS) == set(P.CELLS) == set(W.LAID) == set(W.WHOLE)
     pictures = [P.whole_icon(kind).pixmap(P.PICTURE).toImage() for kind in W.WHOLE]
     assert all(a != b for a, b in combinations(pictures, 2))
+
+
+def test_tidied_up_the_teams_stand_apart_too():
+    space, clock = made()
+    steps = []
+    space.moved_by_hand.connect(lambda *told: steps.append(told))
+    space.arrange_again()
+    run(space, clock)
+    at, dots = dict(space.space.spots), {n.key: n.dot() for n in space.space.alive()}
+    assert min(teams_apart(at, dots).values()) > 1.12 and len(steps) == 1
+    space.put_back(steps[0][1], steps[0][2])
+
+
+def test_a_name_that_would_run_into_another_is_shorter(monkeypatch):
+    space, _ = made()
+    space.arrange_whole(places(space, "grid"))
+    space.grab()
+    team, other = list(space.labels)[:2]
+    said = []
+    real = space.team_runs
+    monkeypatch.setattr(space, "team_runs", lambda team, alive, s=None: said.append((team, s)) or real(team, alive, s))
+    monkeypatch.setattr(space, "on_a_name", lambda name, box: name == team)
+    space.cam.s = space.aim.s = 1.0
+    space.changed()
+    space.grab()
+    assert (team, G.LABEL_FROM / 2) in said and (other, G.LABEL_FROM / 2) not in said
+    monkeypatch.undo()
+    space.labels = {"one": QRectF(0, 0, 100, 20), "two": QRectF(200, 0, 100, 20)}
+    assert space.on_a_name("one", QRectF(0, 0, 220, 20)) and not space.on_a_name("one", QRectF(0, 0, 190, 20))
