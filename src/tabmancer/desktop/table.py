@@ -23,7 +23,7 @@ import time
 import zlib
 from bisect import bisect_right
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from itertools import accumulate
 
@@ -43,6 +43,7 @@ from PySide6.QtWidgets import QAbstractItemView, QHeaderView, QStyledItemDelegat
 from .. import picks, rowwords
 from .. import viewmodel as VM
 from ..asking import Asking, Permit
+from ..inbox import Note
 from ..launch import Mode
 from ..sessions import Exit, Session
 from ..store import DashSnapshot
@@ -110,6 +111,13 @@ def project_tint(session: Session | None) -> str:
     return LONE_TINTS[zlib.crc32(session.project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)]
 
 
+@dataclass(frozen=True)
+class TurnAsk:
+    """What Answer in a row is about: the note of what a turn ended by asking."""
+
+    token: str
+
+
 class Table(FaceMotion, QTreeView):
     """The list: rowwords' rows over the sessions shown (the window's filters), picker's columns or
     the live view's. picked: the row picked now, in the drawer's words ('' for none); ticking: a click on a
@@ -140,6 +148,7 @@ class Table(FaceMotion, QTreeView):
         self.given: Callable[[str], int] = lambda _session: -1  # ...and which option one was given, on its way
         self.asked: dict[str, Asking] = {}  # as the rows were last made
         self.wants: Callable[[], Mapping[str, Permit]] = dict  # what your OK can be given for here
+        self.turns: Callable[[], Mapping[str, Note]] = dict  # what turns ended by asking, by session
         self.over: tuple[str, int] | None = None  # the button under the pointer: whose, which
         self.down: tuple[str, int] | None = None  # the one pressed...
         self.down_for: Asking | Permit | None = None  # ...what it was about then...
@@ -284,6 +293,7 @@ class Table(FaceMotion, QTreeView):
         self.asked = asked
         with picks.read_once():  # not once a row
             before, self.drawn = self.drawn, listrows.rows(listing, words, asked, wants=self.wants())
+            self.drawn = listrows.with_questions(self.drawn, self.turns())
         if {wants.token for wants in map(wanted, self.drawn) if wants} - {wants.token for wants in map(wanted, before) if wants}:
             self.moved()
         keys = [key for key, _ in listed]
@@ -643,7 +653,7 @@ class Table(FaceMotion, QTreeView):
         if self.glide is not None or not index.isValid() or index.row() >= len(self.drawn):
             return None
         row = self.drawn[index.row()]
-        if row.second is None or (row.second.wants is None and row.second.session not in self.asked):
+        if row.second is None or (row.second.wants is None and not row.second.turn and row.second.session not in self.asked):
             return None
         for n, (_words, box) in enumerate(listdraw.answers(row, self.box(index.row()), self.places)):
             if box.contains(QPointF(spot)):
@@ -657,6 +667,8 @@ class Table(FaceMotion, QTreeView):
             return None, "", QRectF()
         row = self.drawn[at]
         words, box = listdraw.answers(row, self.box(at), self.places)[there[1]]
+        if row.second.turn:
+            return TurnAsk(row.second.turn), words, box
         return row.second.wants or self.asked[there[0]], words, box
 
     def redraw_question(self, session: str) -> None:
@@ -697,7 +709,7 @@ class Table(FaceMotion, QTreeView):
                 and says == self.down_says:  # not another one by now
             if isinstance(asked, Asking):
                 self.answer.emit(asked, option)
-            elif says == listdraw.LOOK:
+            elif isinstance(asked, TurnAsk) or says == listdraw.LOOK:
                 port = self.viewport()
                 self.look_asked.emit(session, QRect(port.mapToGlobal(box.topLeft().toPoint()), box.size().toSize()))
             else:

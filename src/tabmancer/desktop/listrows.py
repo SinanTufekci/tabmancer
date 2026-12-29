@@ -58,6 +58,7 @@ class Second:
     short: str = ""  # a question's own short name, for little room
     options: tuple[str, ...] = ()  # its answers, where a click on one can give it
     session: str = ""  # whose question it is
+    turn: str = ""  # a question its turn ended with: its note's id, for the Answer button
     wants: Permit | None = None  # what your OK can be given for from here, its own request (words, what: as it has them)...
     runs: Runs = ()  # ...what it shows of it, with marks for what does not show by itself...
     whole: bool = False  # ...and whether that is all of it
@@ -261,6 +262,21 @@ def team_row(listing: rowwords.Listing, key: str, cells: tuple[rowwords.Cell, ..
     height = GAP + (TEAM_H + (LINE_H if second is not None else 0) + GAP if folded else HEAD_H)
     return Row(key, "team" if folded else "open_team", cells, height, state, opened=bool(counts), team=name,
                second=second, heads=heads, counts=counts, since=since)
+
+
+ANSWER = "Answer"
+
+
+def with_questions(made: list[Row], asked: Mapping[str, object]) -> list[Row]:
+    """The rows with what a session's turn ended by asking (inbox.Note, by session): its words, and Answer."""
+    out = []
+    for row in made:
+        second = row.second
+        if second is not None and second.kind == "said" and (note := asked.get(row.key)) is not None:
+            row = replace(row, second=replace(second, words=" ".join(note.words.split()), options=(ANSWER,), session=row.key,
+                                              turn=note.id))
+        out.append(row)
+    return out
 
 
 def rows(listing: rowwords.Listing, words: Callable[[str, Session | None], rowwords.RowWords] | None = None,

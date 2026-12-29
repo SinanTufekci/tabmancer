@@ -30,7 +30,6 @@ from . import look
 from .panelparts import Act, Face, Painted, draw_face, lines_of, write
 
 SAYS = {NEEDS: "needs something", inbox.TELLS: "tells you"}
-SAYS_SHORT = {NEEDS: "needs", inbox.TELLS: "tells"}  # where the panel is too narrow for that
 INK = {NEEDS: look.RED, inbox.TELLS: look.BLUE}
 DEALT_WITH = "Dealt with meanwhile, in its tab or in another window."
 NAME, WORDS, SMALL = 9.4, 9.0, 8.5  # points
@@ -161,6 +160,7 @@ class NoteRow(Painted):
     two lines of it. low: all of that in one line. A square at the end: not read yet."""
 
     opened = Signal(str)
+    seen = Signal(str)  # the pointer has been over one that only tells: that is reading it
     LOW, TOP, LINES = 25, 7, 2
 
     def __init__(self) -> None:
@@ -219,13 +219,7 @@ class NoteRow(Painted):
             write(p, " ".join(note.words.split()), look.ui_font(WORDS), ink if note.read else look.TEXT, x + 8, 4, room - x - 8)
             return
         draw_face(p, self.slip.face, QPointF(20, 21), FACE, ring=False, badge=False)
-        says = look.ui_font(SMALL)
-        said, metrics = SAYS[note.kind], QFontMetricsF(says)
-        if QFontMetricsF(look.ui_font(NAME, True)).horizontalAdvance(self.slip.who) + 7 + metrics.horizontalAdvance(said) > room - INDENT:
-            said = SAYS_SHORT[note.kind]
-        kind = metrics.horizontalAdvance(said)
-        x = write(p, self.slip.who, look.ui_font(NAME, True), name_ink, INDENT, self.TOP, max(60.0, room - INDENT - kind - 7))
-        write(p, said, says, look.MUTED if note.read else INK[note.kind], x + 7, self.TOP + 1, room - x - 7)
+        write(p, self.slip.who, look.ui_font(NAME, True), name_ink, INDENT, self.TOP, max(60.0, room - INDENT))
         font = look.ui_font(WORDS)
         for k, words in enumerate(self.lines_at(width)):
             write(p, words, font, ink, INDENT, self.TOP + 18 + k * QFontMetricsF(font).lineSpacing(), width - INDENT - 8)
@@ -238,6 +232,8 @@ class NoteRow(Painted):
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
         self._hover(True)
+        if self.slip is not None and self.slip.note.kind != NEEDS and not self.slip.note.read:
+            self.seen.emit(self.slip.note.id)
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
@@ -689,6 +685,7 @@ class Notes(QWidget):
             if row is None:
                 row = self.rows[one] = NoteRow()
                 row.opened.connect(self.open)
+                row.seen.connect(self.opened)
             tells = by_id[one].note.kind != NEEDS
             row.set(by_id[one], self.low or tells, now)  # what is only to know: one line
             stand += [row, self.whole] if one == self.open_id else [row]

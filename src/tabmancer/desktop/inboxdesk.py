@@ -74,6 +74,7 @@ class InboxDesk(QObject):
     refused = Signal(str)  # a note's id: its answer did not go out, said tells why
     tab_wanted = Signal(object)  # the open session whose tab is asked for
     open_wanted = Signal(object)  # the closed one that is to open
+    face_wanted = Signal(str)  # the open session whose question is asked for: it stands on it, not in the list
     typed = Signal(str, str, object, str, str)  # from the thread that types: note, who, session, words, why not
 
     def __init__(self, panel: InboxHud, space: GraphSpace, *, demo: bool = False) -> None:
@@ -83,7 +84,7 @@ class InboxDesk(QObject):
         self.snap: DashSnapshot | None = None
         self.seen = True  # the window has a place for it: the classic panels have none, and it calls nobody there
         self.accounts = 0  # how many of Claude Code's there are on this computer
-        self.questions_too = False  # a turn's last question stands on its session, not in the inbox
+        self.questions_too = inbox.questions_listed()  # else what a turn ended by asking stands on its session
         self.undo: list[str] = []  # put away a moment ago
         self.undo_timer = QTimer(self)
         self.undo_timer.setSingleShot(True)
@@ -110,17 +111,29 @@ class InboxDesk(QObject):
     def show_notes(self) -> None:
         if self.snap is not None:
             self.accounts = len(accounts.claude_folders())
-            self.panel.set_slips([self.slip(note) for note in self.box.notes if note.left or self.questions_too])
+            self.panel.set_slips([self.slip(note) for note in self.listed()])
             self.changed.emit()
 
     def turn_questions(self) -> dict[str, inbox.Note]:
         """By session of today: what its turn ended by asking you, till you write to it or put it away."""
         out: dict[str, inbox.Note] = {}
         for note in self.box.notes if self.snap is not None and self.seen else ():
-            if not (note.left or note.away) and (session := whose(note, self.snap).session) is not None:
-                if session.exit is Exit.RUNNING:
-                    out.setdefault(session.session_id, note)
+            if not (note.left or note.away) and (session := whose(note, self.snap).session) is not None \
+                    and session.exit is Exit.RUNNING and session.session_id not in self.snap.hidden:
+                out.setdefault(session.session_id, note)
         return out
+
+    def listed(self) -> list[inbox.Note]:
+        """What the inbox lists: all but the questions that stand on their sessions. A closed one's question is listed:
+        there is no face to carry it."""
+        on_faces = set() if self.questions_too else {note.id for note in self.turn_questions().values()}
+        return [note for note in self.box.notes if note.id not in on_faces]
+
+    def list_questions(self, wanted: bool) -> bool:
+        saved = inbox.list_questions(wanted)
+        self.questions_too = inbox.questions_listed()
+        self.show_notes()
+        return saved
 
     def slip(self, note: inbox.Note) -> Slip:
         who = whose(note, self.snap)
@@ -180,10 +193,14 @@ class InboxDesk(QObject):
         return next((note for note in self.box.notes if note.id == one), None)
 
     def show(self, session_id: str) -> bool:
-        """The inbox open, at the newest unread note of this one ("": the newest there is)."""
-        self.panel.unfold()
+        """The inbox open, at the newest unread note of this one ("": the newest there is); a question that stands on its
+        session is opened there instead."""
         found = next((note for note in self.box.notes if not (note.read or note.away) and self.snap is not None and (
             not session_id or session_id in (note.session_id, getattr(whose(note, self.snap).session, "session_id", "")))), None)
+        if found is not None and found not in self.listed():
+            self.face_wanted.emit(whose(found, self.snap).session.session_id)
+            return True
+        self.panel.unfold()
         if found is not None and self.panel.notes.open_id != found.id:
             self.panel.notes.open(found.id)
         return found is not None

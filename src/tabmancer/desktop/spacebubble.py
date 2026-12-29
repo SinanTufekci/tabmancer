@@ -12,6 +12,7 @@ drops into the bubble (answered)."""
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass, field
 
@@ -49,6 +50,8 @@ from .listrows import RECOMMENDED
 from .spacecanvas import GlassCard, keeps_key
 from .teamgraph import ASK
 
+NOTE_WIDE = 300  # a note's card: narrow, to fit between the heads
+SHORT_TAIL, FAR = 50, 30  # pixels from its head that cost nothing; each one more, as so many covered ones
 WIDE, WIDE_PLAN = 360, 620  # pixels; with previews or a plan
 TALL_PLAN = 440  # a plan's text at the most: it scrolls
 LOOKS = 300  # milliseconds between two looks at the question
@@ -298,23 +301,56 @@ class BesideCard(GlassCard):
 class NoteCard(BesideCard):
     """What a session's turn ended by asking, beside its head: the note whole, with its answer line (inboxnotes)."""
 
+    gone = Signal()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if not event.spontaneous():
+            self.gone.emit()
+
     def __init__(self, accent: str, parent: QWidget | None = None) -> None:
         super().__init__("note-card", accent, parent)
         self.note = NoteOpen(accent, faced=False)
         self.note.head.folded.connect(self.hide)
         self.col: QVBoxLayout | None = None
+        self.taken: list[QRect] = []  # the other heads: better not on them
 
-    def show_for(self, slip, anchor: QRect, bounds: QRect, lively: bool) -> None:
+    def place(self, _share: object = None) -> None:
+        """Where it covers the fewest of the others, near its own head; there at once."""
+        if self.body is None:
+            return
+        size, a, b = self.body.sizeHint(), self.anchor, self.bounds
+        self.body.setFixedHeight(size.height())
+        wide, tall = self.body.width(), size.height()
+
+        own = a.adjusted(-60, -8, 60, 32)  # its head and name
+
+        def cost(spot: QRect) -> int:
+            """What it covers of the others, and how long the tail to it is beyond a short one."""
+            covered = sum(hit.width() * hit.height() for other in (*self.taken, own) if not (hit := spot & other).isEmpty())
+            dx = max(spot.left() - a.right(), a.left() - spot.right(), 0)
+            dy = max(spot.top() - a.bottom(), a.top() - spot.bottom(), 0)
+            return covered + FAR * max(0, round(math.hypot(dx, dy)) - SHORT_TAIL)
+
+        spots = [QRect(x, y, wide, tall) for x in range(b.left(), max(b.left(), b.right() - wide) + 1, 24)
+                 for y in range(b.top(), max(b.top(), b.bottom() - tall) + 1, 24)]
+        self.setGeometry(min(spots, key=cost))
+        self.body.move(0, 0)
+
+    def show_for(self, slip, anchor: QRect, bounds: QRect, lively: bool, taken: list[QRect] | None = None) -> None:
+        self.taken = taken or []
         if self.col is None:
             self.col = self.new_body()
             self.col.setContentsMargins(0, 0, 0, 0)
             self.col.addWidget(self.note)
-        self.body.setFixedWidth(WIDE)
+        self.body.setFixedWidth(NOTE_WIDE)
         self.anchor, self.bounds = anchor, bounds
         self.note.set(slip, time.time())
         self.body.show()
         self.note.said.fit()
         self.come(lively)
+        self.opening.stop()  # there at once: its tail is drawn to where it stands
+        self.place()
 
 
 class AnswerCard(BesideCard):
