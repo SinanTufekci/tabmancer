@@ -280,6 +280,9 @@ them, `×` unticks them. Beside it are the zoom, Fit and Physics.
 - To tidy one team quickly, hover one of its faces, click `Arrange` and pick a shape: ring, fan, tree, row, column, grid
   or a loose cloud. It takes that shape at once and is not held in it: drag anyone on from there. `As it was`, or
   `Ctrl+Z`, puts it back.
+- To put all of them in order, click `Arrange the space` in the bar at the bottom right: eight small maps of your own space,
+  and the big one shows the map under the pointer. *Room between teams* over them draws the teams closer or further apart, each
+  in its place (`-` and `+` do it too), and is remembered; closer, more of the words beside the names stay readable.
 - **You** have a spot of your own, tied to the sessions you wrote to. Sessions of their own stand
   outside the teams, those of one project together.
 - **A link** joins each member to its lead, wider the more the two said to each other, with small arrows the way

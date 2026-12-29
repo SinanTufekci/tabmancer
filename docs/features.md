@@ -16,7 +16,10 @@
   a question, an answer, work that is done. What it lays on its way crumbles within seconds. Who talked with whom, how much and
   when shows while you point at a session or a team's name; a line tells the last message, and a click on it opens them all.
 - **Everything in order at once.** `Arrange the space` shows eight small maps of your own space to pick from; nobody is pinned
-  by it, and Ctrl+Z brings back what was.
+  by it, and Ctrl+Z brings back what was. A slider sets how much room the teams have between them.
+- **What happened while you were away.** Back after four hours or more, a summary opens once: who waits for you, answered right
+  there, what was finished, with its commits, and what is stuck, over a strip of the hours. After one hour Bit says it in a line.
+  No model is asked for it ([how](using.md#while-you-were-away)).
 - **Your OK without going to the tab.** A command that waits for it can be allowed or refused from the List and from Space. Off
   until you switch it on, with its risk told first; one request at a time ([how](using.md#allowing-or-refusing-from-the-list-and-space)).
 - **An inbox for what they need of you.** A session that lacks a key, a choice or a file leaves you a short note and works on; one
