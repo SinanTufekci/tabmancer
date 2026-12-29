@@ -112,6 +112,10 @@ FRAME_MS = 1000 // FPS
 CELL = bitfine.CELL  # the window's Bit: its own box is 66x48 (bitart.size), its picture larger (bitfine.OVER)
 RENDER_SCALE = 2.0  # a picture for no one screen: twice as sharp as it is large
 SPRITE_W, SPRITE_H = bitart.size(CELL)
+KNEEL = {0.5: 13, 1.0: 24}  # and of a landing on its knee: from some way up, and from high
+KNEEL_FROM, KNEEL_FULL = 18.0, 55.0  # octant pixels it came down at least
+KNEELS = True
+FLUNG = -0.35  # its cape is blown up past its head only as it falls: otherwise so far at the most
 LAND_FRAMES = 7  # frames of landing squash & rebound after a hop or drop (not in calm / motion off)
 OCTANT = CELL[0] / 2  # screen pixels a terminal octant pixel, which bitmoves' speeds go in
 HELD_MS, HOLD_MS = 1500, 60_000  # what it says stays after the pointer left it, at the least; and with it on, at the most
@@ -479,6 +483,11 @@ class Life:
         self.fall_to: str | None = None  # the floor a drop falls onto
         self.fall_speed = 0.0
         self.land_bounce = 0  # frames left of landing squash & dust after a drop or hop
+        self.land_for, self.land_cool = LAND_FRAMES, 0.0  # how long this landing is, and how much of a show
+        self.high_at = 0.0  # the highest it was in this flight or fall
+        self.riding = self.winging = 0.0  # how far it is on its staff, or on its wings
+        self.siding, self.facing_to, self.heading = 1.0, 1, 0.0  # which way its staff points under it, and how far over it is
+        self.aiming = 0.0
         self.land_impact = 1.0  # scales landing squash & dust intensity (drops, throws, landings)
         self.drag_swing = 0.0  # spring-damper horizontal pendulum angle while dragged
         self.drag_swing_vel = 0.0  # angular velocity for natural overshoot & settle
@@ -897,6 +906,7 @@ class Life:
             return
         self.start("fling", RUN)
         self.on = None
+        self.high_at = self.y
         self.thrown = (vx, vy)  # planned with the first frame, which knows the room
         self.face(vx)
 
@@ -983,6 +993,7 @@ class Life:
         self.eyes_left = max(0, self.eyes_left - gone)
         now = self.now = flight.by(dt * self.pace_of)
         x, y = self.off_middle(now.at)
+        self.high_at = min(self.high_at, y)
         self.x, self.y = clamp(x, wide), clamp(y, high)
         self.vel_x, self.vel_y = (one * self.pace_of / PER_FRAME for one in now.speed)
         if abs(self.vel_x) > 0.3 and now.act not in ("raise", "stand"):
@@ -990,6 +1001,7 @@ class Life:
         elif now.act == "raise":
             self.direction = self.rite_side
         self.antenna = self.antenna_speed = 0.0
+        self.carry(dt)
         self.body.step(self.wanted().pose, 0.0, QUICK[self.action], dt=dt, wind=self.wind())
         if flight.over():
             self.flown(wide, high)
@@ -1016,7 +1028,7 @@ class Life:
         if thrown and floor.name:
             self.landed_place = (floor.name, floor.along(self.x))
         self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
-        self.land(impact=0.85)
+        self.land(impact=0.85, cool=self.cool_from(self.y - self.high_at) if thrown else 0.0)
         self.look("happy", 26)
         if then:
             {"call": self.call, "ask": self.ask, "worried": self.worry}.get(then, self.cheer)()
@@ -1447,15 +1459,24 @@ class Life:
                     self.drag_shake = min(3.5, self.drag_shake + 1.0)
                 self._last_pull_dir = sign
 
-    def land(self, impact: float = 1.0) -> None:
-        """Down on its floor: standing, landing squash & antenna wobble, eyes open."""
+    @staticmethod
+    def cool_from(high: float) -> float:
+        """How much of a show a landing is, down from so high."""
+        return 0.0 if high < KNEEL_FROM else 0.5 if high < KNEEL_FULL else 1.0
+
+    def land(self, impact: float = 1.0, cool: float = 0.0) -> None:
+        """Down on its floor: standing, landing squash & antenna wobble, eyes open; from high up (cool) on its knee."""
         self.rest()
         self.eyes, self.eyes_left = "normal", 0
         self.drag_swing = self.drag_swing_vel = 0.0
         self.drag_lift = self.drag_lift_vel = 0.0
         self.drag_shake = 0.0
         self.land_impact = max(0.6, min(1.6, impact))
-        self.land_bounce = 0 if self.calm else LAND_FRAMES
+        self.land_for, self.land_cool = LAND_FRAMES, 0.0
+        if cool > 0 and KNEELS and not self.calm and not self.slim():
+            self.land_cool = 0.5 if self.waiting else cool
+            self.land_for = KNEEL[self.land_cool]
+        self.land_bounce = 0 if self.calm else self.land_for
         self.antenna_speed += round(6 * self.land_impact) * self.rng.choice((-1, 1))
 
     def doze(self) -> None:
@@ -1797,29 +1818,87 @@ class Life:
         pose = self.wanted().pose
         if self.eyes == "blink" and not self.body.settled and self.eyes_left == 2:
             self.body.blink()
-        hard = (("squash",) if self.land_bounce >= LAND_FRAMES - 2
+        hard = (("squash", "hip", "lift", "lean", "head_y", "right") if self.land_cool and self.land_bounce >= self.land_for - 2
+                else ("squash",) if self.land_bounce >= self.land_for - 2
                 else ("lift",) if self.height > 0 else ())
         if (self.action == "spin" and self.beat > 4 or self.hover_spin > 0
                 or self.action == "hop" and self.jetpack and self.jet_style == "loop" and self.beat > self.hop_for * 0.3):
             hard += ("turn", "body")  # a whole turn as the move has it: its parts, a little behind, would take the short way
         self.cursor = max(0, self.cursor - 1)
+        self.carry(1 / FPS)
         self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard, wind=self.wind())
+
+    def roll(self) -> float:
+        """How far over it is drawn in its flight: as the flight has it, or lying along its staff."""
+        return self.heading if bitfine.FLIGHT == "staff" and self.riding > 0 else self.flight.roll if self.flight is not None else 0.0
+
+    def carry(self, dt: float) -> None:
+        """On trial (bitfine.FLIGHT): onto its staff or its wings and off them, and which way both point."""
+        act = self.now.act if self.now is not None and self.action in FLYING else ""
+        up = self.action == "hover" or self.action == "hop" and self.jetpack or act not in ("", "startled", "crouch", "raise", "stand")
+        for name, how in (("riding", "staff"), ("winging", "cape")):
+            to, at = float(up and not self.calm and bitfine.FLIGHT == how), getattr(self, name)
+            setattr(self, name, at + max(-dt / 0.2, min(dt / 0.2, to - at)))
+        speed = math.hypot(self.vel_x, self.vel_y)
+        round_ = act in ("loop", "eight", "pull", "climb", "cork", "barrel", "dive")
+        if self.riding < 0.1 or not round_:
+            if abs(self.vel_x) > 0.25:
+                self.facing_to = 1 if self.vel_x > 0 else -1
+            elif self.flight is None:
+                self.facing_to = self.direction
+        self.siding += max(-dt / 0.16, min(dt / 0.16, self.facing_to - self.siding))
+        self.siding = self.siding or 0.01
+        to = 0.0
+        if self.flight is not None and speed > 0.3:
+            along = math.degrees(math.atan2(self.vel_y, self.vel_x)) - (0 if self.facing_to > 0 else 180)
+            along = (along + 180) % 360 - 180
+            to = along if round_ or act in ("glide", "boost", "slow", "turn", "brake") and speed > 0.8 else max(-24.0, min(24.0, along)) if abs(along) < 90 else 0.0
+        if act in ("cut", "relight", "cork", "barrel", "peek") and self.flight is not None:
+            to = self.flight.roll
+        off = (to - self.heading + 180) % 360 - 180
+        self.heading = (self.heading + off * min(1.0, dt * (13 if round_ else 9)) + 180) % 360 - 180
+        aim = 0.0
+        if self.winging > 0 and speed > 0.3:  # its staff towards where it goes, as far as its head leaves room
+            over = math.degrees(math.atan2(self.vel_x, -self.vel_y)) - (self.flight.roll if self.flight is not None else 0.0)
+            aim = max(-42.0, min(62.0, (over + 180) % 360 - 180)) * min(1.0, speed)
+        self.aiming += (aim * self.winging - self.aiming) * min(1.0, dt * 8)
+
+    def magical(self, pose: bitart.Pose) -> bitart.Pose:
+        """On trial: its arms and legs as it rides its staff, or flies with it ahead."""
+        f = bitfine.fine(pose)
+        if self.riding > 0.4 and f.prop is None:
+            d = self.facing_to
+            grip = [bitart.Arm("reach", to=(55 + d * far, 73.0), front=True) for far in (13, 23)]
+            free = f.right.kind == "raise" or f.left.kind == "raise"
+            return dataclasses.replace(
+                f, staff=0.0, left=f.left if free and f.left.kind == "raise" else grip[d < 0], right=f.right if free and f.right.kind == "raise" else grip[d > 0],
+                turn=26.0 * d if abs(f.turn) < 60 else f.turn, body=24.0 * d if abs(f.turn) < 60 else f.body, lean=f.lean * 0.35, tilt=f.tilt * 0.6,
+                knees=0.55, steps=(-5.0 * d, -3.0 * d), left_foot=0.6, right_foot=1.4, pitch=(-14.0 * d, -14.0 * d))
+        if self.winging > 0.4 and f.prop is None and f.right.kind == "hang":
+            k = min(1.0, math.hypot(self.vel_x, self.vel_y) / 1.1)
+            low, high = bitfine.HELD, bitart.Arm("bent", to=(97.0, 34.0), elbow=(99.0, 55.0))
+            return dataclasses.replace(f, staff=1.0, right=bitart.Arm("bent", to=tuple(a + (b - a) * k for a, b in zip(low.to, high.to, strict=True)),
+                                                                      elbow=tuple(a + (b - a) * k for a, b in zip(low.elbow, high.elbow, strict=True))))
+        return f
 
     def wind(self) -> tuple[float, float]:
         """What blows its cape as it goes through the air, as its body has it: across and down, each -1 to 1."""
         if self.calm:
             return 0.0, 0.0
         if self.action == "held":  # it swings from the hand that has it
-            return -self.drag_swing / 22, -self.drag_lift / 26
+            return -self.drag_swing / 22, max(FLUNG, -self.drag_lift / 26)
+        if self.land_cool and self.land_bounce:  # it comes down after it
+            return 0.0, -1.0 * max(0.0, 1 - (self.land_for - self.land_bounce) / (0.3 * FPS))
         if self.action not in AIR:
             return 0.0, self.velocity * 0.5
         x, y = -self.vel_x, -self.vel_y
         speed = math.hypot(x, y)
         if speed < 0.05:
             return 0.0, 0.0
-        over = math.radians((self.flight.roll if self.flight is not None else 0.0) + (self.posed.lean if self.posed is not None else 0.0))
+        over = math.radians(self.roll() + (self.posed.lean if self.posed is not None else 0.0))
         share = 1 / (speed + 0.9)  # the faster the further out, and never past the end of the cloth
-        return ((x * math.cos(over) + y * math.sin(over)) * share, (y * math.cos(over) - x * math.sin(over)) * share)
+        falls = KNEELS and (self.action == "fall" or self.now is not None and self.action == "fling" and self.now.act == "down")
+        return ((x * math.cos(over) + y * math.sin(over)) * share, max(-1.0 if falls else FLUNG, (y * math.cos(over) - x * math.sin(over)) * share))
 
     def seen(self) -> float:
         """Where along it is seen: a little behind where it is as it walks."""
@@ -1855,9 +1934,9 @@ class Life:
             self.fall_to, self.fall_speed, self.fall_flare = None, 0.0, False
             if not self.calm:
                 self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
-                if impact >= 1.15:
+                if impact >= 1.15 and not (KNEELS and total_drop >= KNEEL_FROM):
                     self.fx_events.append(("ring", self.x, self.y, 0.0, 0.0))
-            self.land(impact=impact)
+            self.land(impact=impact, cool=self.cool_from(total_drop))
             if not self.calm and total_drop >= 24.0:
                 self.look("happy", 14)
 
@@ -1906,6 +1985,10 @@ class Life:
         flicker = 0 if self.calm else bitfine.FLICKER[(self.flame + self.beat // 4 * (not self.resting())) % len(bitfine.FLICKER)]
         self.posed = dataclasses.replace(shown, flicker=flicker, bob=0.0 if self.calm or not getattr(shown, "ghost", 0.0) else self.flame * 0.5 % math.tau,
                                          off=self.cursor > 0 and CURSOR[-self.cursor])
+        if self.riding or self.winging:
+            flap = self.air * 9.0 if self.action in FLYING else self.beat * 0.36
+            self.posed = dataclasses.replace(bitfine.fine(self.posed), ride=self.riding, side=self.siding, wings=self.winging, aim=self.aiming,
+                                             **({"wave": flap} if self.winging else {}))
         return bitart.Frame(self.posed, made.effects)
 
     def walking(self, pose: bitart.Pose) -> bitart.Pose:
@@ -2007,13 +2090,15 @@ class Life:
             made = bitacts.frame(action, now, context)
         elif not self.calm and (made_ := self.airborne()) is not None:
             made = made_
+            if bitfine.FLIGHT in ("cape", "staff"):
+                made = dataclasses.replace(made, pose=self.magical(made.pose))
         else:
             made = bitmoves.frame("idle" if still else DRAWN.get(self.action, self.action), context)
         pose, effects = bitart.themed(made.pose, accent), list(made.effects)
         if still and self.action == REST and not self.calm:
             pose = self.standing(pose)
         if still and self.land_bounce > 0:
-            parts, puffs = bitair.landed(self, LAND_FRAMES)
+            parts, puffs = bitair.knelt(self) if self.land_cool else bitair.landed(self, LAND_FRAMES)
             pose = dataclasses.replace(bitfine.fine(pose), **parts)
             effects.extend(() if self.slim() else puffs)
         elif self.action in ("walk", "hurry", "skip", "carry", "alarm"):
@@ -2432,15 +2517,17 @@ class Glow(QWidget):
             self.setGeometry(window.rect())
 
     def puff(self, x: float, y: float, vx: float, vy: float, spark: bool = False, *,
-             plasma: bool = False, rose: bool = False) -> None:
-        """Spawn a world-space smoke puff, orange spark, cyan plasma sparkle, or pink heart sparkle."""
+             plasma: bool = False, rose: bool = False, spirit: bool = False) -> None:
+        """Spawn a world-space smoke puff, spirit square, orange spark, cyan plasma sparkle, or pink heart sparkle."""
         self._ensure_canvas()
         if len(self.puffs) >= 48:
             del self.puffs[0]
-        kind = 3.0 if rose else (2.0 if plasma else (1.0 if spark else 0.0))
-        bright = spark or plasma or rose
-        rad = 2.3 if rose else (2.1 if bright else 3.2)
+        kind = 4.0 if spirit else 3.0 if rose else (2.0 if plasma else (1.0 if spark else 0.0))
+        bright = spark or plasma or rose or spirit
+        rad = 2.4 if spirit else 2.3 if rose else (2.1 if bright else 3.2)
         alpha = 225.0 if bright else 118.0
+        if spirit:
+            alpha = 225.0 + len(self.puffs) % 3
         self.puffs.append([x, y, rad, alpha, vx, vy, kind])
         box = self._puff_box(x, y, rad)
         self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
@@ -2499,8 +2586,11 @@ class Glow(QWidget):
             puff[0] += puff[4]
             puff[1] += puff[5]
             bright = puff[6] > 0.5
-            puff[2] += -0.05 if bright else 0.16
-            puff[3] -= 13.0 if bright else 5.2
+            if puff[6] > 3.5:  # a square goes by getting smaller
+                puff[2] -= 0.075
+            else:
+                puff[2] += -0.05 if bright else 0.16
+                puff[3] -= 13.0 if bright else 5.2
             if puff[3] > 6.0 and puff[2] > 0.5:
                 alive_puffs.append(puff)
         self.puffs = alive_puffs
@@ -2624,8 +2714,10 @@ class Glow(QWidget):
                 a = max(0, min(255, round(alpha)))
                 if kind > 2.5:  # from the flame's yellow to its orange as it cools
                     warm = alpha / HOT
-                    col = QColor(255, round(118 + 104 * warm), round(58 + 76 * warm * warm), a)
-                    pen = QPen(QColor(255, 128, 58, round(a * 0.2)), width * 2.6)
+                    green = bitfine.FLIGHT == "spirit"
+                    col = QColor(round(50 + 100 * warm), round(180 + 70 * warm), round(140 + 65 * warm), a) if green else QColor(
+                        255, round(118 + 104 * warm), round(58 + 76 * warm * warm), a)
+                    pen = QPen(QColor(90, 226, 172, round(a * 0.2)) if green else QColor(255, 128, 58, round(a * 0.2)), width * 2.6)
                     pen.setCapStyle(Qt.PenCapStyle.FlatCap)
                     painter.setPen(pen)
                     painter.drawLine(QPointF(x0, y0), QPointF(x1, y1))
@@ -2672,7 +2764,10 @@ class Glow(QWidget):
                 if px + rad + 2 < c_left or px - rad - 2 > c_right or py + rad + 2 < c_top or py - rad - 2 > c_bottom:
                     continue
                 a = max(0, min(255, round(alpha)))
-                if kind > 2.5:
+                if kind > 3.5:
+                    side = max(1, round(rad * 1.6))
+                    painter.fillRect(QRect(round(px - side / 2), round(py - side / 2), side, side), QColor(*(bitfine.LIT if int(alpha) % 3 == 0 else bitfine.SPIRIT)))
+                elif kind > 2.5:
                     painter.setBrush(QColor(246, 118, 156, a))
                     painter.drawEllipse(QPointF(px, py), rad, rad)
                 elif kind > 0.5:  # a spark: a short line the way it flies
@@ -4016,15 +4111,28 @@ class Pet(QWidget):
         if was is None or posed is None or self.at.isNull():
             return
         speed, at = math.hypot(life.vel_x, life.vel_y), QPointF(self.at.center())
+        if bitfine.FLIGHT in ("cape", "staff") and jet is not None:
+            self.shed(jet[0], at)
         if life.action == "fling" and speed >= 2.4 and life.now is not None and life.now.act != "down":
             quick = speed * OCTANT * FLY_MS / FRAME_MS  # pixels a frame, by its speed: a late frame's piece is longer, no quicker
             glow.trail(was.x(), was.y(), at.x(), at.y(), sooner=max(1.0, quick / TRAIL))
-        if jet is not None and jet[0] > 0.9 and life.flight is not None and life.beat % 4 == 1 and life.beat != self.sparked:
+        if bitfine.FLIGHT in ("jet", "spirit") and jet is not None and jet[0] > 0.9 and life.flight is not None and life.beat % 4 == 1 and life.beat != self.sparked:
             self.sparked = life.beat
             roll = math.radians(life.flight.roll)
             down = QPointF(-math.sin(roll), math.cos(roll))
             one = at + down * 30 + QPointF(down.y(), -down.x()) * life.rng.choice((-10, 10))
-            glow.puff(one.x(), one.y(), down.x() * 1.7 + life.rng.uniform(-0.6, 0.6), down.y() * 1.5, spark=True)
+            glow.puff(one.x(), one.y(), down.x() * 1.7 + life.rng.uniform(-0.6, 0.6), down.y() * 1.5, spark=bitfine.FLIGHT == "jet", spirit=bitfine.FLIGHT == "spirit")
+
+    def shed(self, thrust: float, at: QPointF) -> None:
+        """Squares that stay behind in the air: under its feet, or from its staff's end."""
+        life = self.life
+        beat, over = life.beat, math.radians(life.roll() + (life.posed.lean if life.posed is not None and life.flight is None else 0.0))
+        if beat == self.sparked or beat % (2 if thrust > 0.82 else 4):
+            return
+        self.sparked = beat
+        across, down = (-life.siding * 31, 11.0) if bitfine.FLIGHT == "staff" else (life.rng.uniform(-9, 9), 27.0)
+        x, y = across * math.cos(over) - down * math.sin(over), across * math.sin(over) + down * math.cos(over)
+        self.stage.glow.puff(at.x() + x, at.y() + y, life.rng.uniform(-0.35, 0.35), 0.25 + life.rng.uniform(0, 0.4), spirit=True)
 
     def burn(self, thrust: float, burnt: list[QPointF]) -> None:
         """What its two flames leave in the air this frame. Under way: a line behind each, which cools as it thins out
@@ -4032,6 +4140,9 @@ class Pet(QWidget):
         down, a blue spark, and a ripple under it."""
         life, glow, posed = self.life, self.stage.glow, self.life.posed
         if posed is None:
+            return
+        if bitfine.FLIGHT in ("cape", "staff"):
+            self.shed(thrust, QPointF(self.at.center()))
             return
         lean = math.radians(posed.lean)
         down_x, down_y = -math.sin(lean), math.cos(lean)
@@ -4046,7 +4157,7 @@ class Pet(QWidget):
             if beat % 3 == 0:
                 glow.puff(one.x(), one.y() + 3.0, rng.uniform(-0.25, 0.25) + down_x * 0.5, 0.75)
             if beat % 5 == 1:
-                glow.puff(one.x() + rng.uniform(-2.0, 2.0), one.y(), rng.uniform(-0.5, 0.5), 1.2, plasma=True)
+                glow.puff(one.x() + rng.uniform(-2.0, 2.0), one.y(), rng.uniform(-0.5, 0.5), 1.2, plasma=bitfine.FLIGHT == "jet", spirit=bitfine.FLIGHT == "spirit")
             if life.action == "hover" and beat % 22 == 0:
                 middle = (ends[0] + ends[1]) / 2
                 glow.ring(middle.x(), middle.y() + 9.0, max_rad=max(18.0, self.at.width() * 0.34), cushion=True)
@@ -4055,7 +4166,7 @@ class Pet(QWidget):
             glow.puff(one.x() + down_x * 6, one.y() + down_y * 6, down_x * 0.7 + rng.uniform(-0.2, 0.2), down_y * 0.6)
         if beat % 4 == 1:
             glow.puff(one.x() + rng.uniform(-1.5, 1.5), one.y(), down_x * 1.7 + rng.uniform(-0.6, 0.6),
-                      down_y * 1.5, spark=True)
+                      down_y * 1.5, spark=bitfine.FLIGHT == "jet", spirit=bitfine.FLIGHT == "spirit")
         if len(burnt) == len(ends) and math.hypot(life.vel_x, life.vel_y) >= 0.55:
             for was, now in zip(burnt, ends, strict=True):
                 if (now - was).manhattanLength() < 60:
@@ -4269,7 +4380,7 @@ class Pet(QWidget):
                 jetpack=None if jet is None else (jet[0], self.life.beat, jet[2]),  # flames flicker by the frame
                 airborne=self.life.action in AIR,
                 ratio=stage.window().devicePixelRatioF(),
-                roll=round(self.life.flight.roll, 1) if self.life.flight is not None else None,
+                roll=round(self.life.roll(), 1) if self.life.flight is not None else None,
             )
             area = stage.area()
             base_x = area.x() + round(self.life.seen() * OCTANT)
