@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import itertools
 import sys
 import textwrap
 import time
@@ -705,6 +706,9 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         self.model_shown = True  # the Model column has room; on a narrow screen the title has it
         self.frame = 0  # spinner frame
         self.polls = 0
+        self.looks = itertools.count(1)  # the live readings, numbered as each begins to look
+        self.look_applied = 0  # the newest look the list has: an older one that ends later is dropped (take_look)
+        self.full_asked = 0  # full live polls asked for so far: the last one always comes back
         self.token_report: tokens.Report | None = None
         self.kept_back = False  # the days a 45-day count keeps in the history: counted once (refresh_tokens)
         self.last_row = 0  # where the cursor was, so it steps over a heading the same way
@@ -2889,12 +2893,14 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         """
         if full:
             self.full_poll_due = True
+            self.full_asked += 1
         elif self.full_poll_due:
             return
-        self.read_live(full)
+        self.read_live(full, self.full_asked)
 
     @work(thread=True, exclusive=True, group="live")
-    def read_live(self, full: bool) -> None:
+    def read_live(self, full: bool, asked: int) -> None:
+        look = next(self.looks)  # before it looks at anything
         known = dict(self.sessions)
         live, kept = store.live_entries(full, self.background_live)
         if full:
@@ -2904,7 +2910,21 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
                 self.call_from_thread(self.engine.idle, idle)
         updates = store.fresh_sessions(known, live, full)
         elsewhere = actions.read_queued(others=True)  # the other windows' queued handovers, for the rows
-        self.call_from_thread(self.apply_live_updates, updates, full, kept, elsewhere)  # kept: on the UI thread
+        self.call_from_thread(self.take_look, look, asked, updates, full, kept, elsewhere)  # kept: on the UI thread
+
+    def take_look(self, look: int, asked: int, updates: dict[str, Session], full: bool, kept: dict[str, dict],
+                  elsewhere: dict[str, str]) -> None:
+        """A reading came back. A newer one stops the one under way, but not its thread: that one still comes, and may come
+        last. What it saw is older than what the list has, so it is dropped: applied, a session that had finished was at
+        work again, and at the next reading it finished once more, told a second time.
+
+        Quick ones wait till the full poll asked for last is back, not just any full one: what only a full one sees (the
+        background sessions) is dropped for a newer full one, never for a quick one."""
+        if look > self.look_applied:
+            self.look_applied = look
+            self.apply_live_updates(updates, full, kept, elsewhere)
+        if full:
+            self.full_poll_due = asked != self.full_asked
 
     def apply_live_updates(self, updates: dict[str, Session], full: bool = False,
                            kept: dict[str, dict] | None = None, elsewhere: dict[str, str] | None = None) -> None:
