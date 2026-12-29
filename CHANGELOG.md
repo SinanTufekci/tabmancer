@@ -12,6 +12,8 @@
   and `Answer` in its row, Up next), not in the inbox. The inbox lists what sessions leave on purpose, **Needs you** apart from
   **To know**. A closed session's question is listed, and **Settings ▸ Questions in the inbox too** lists them all. Sessions
   opened from now on are told to leave fewer notes.
+- **The robot's new look has terms of its own** ([LICENSE-ROBOT](LICENSE-ROBOT)): all rights reserved, and it says what you may
+  do without asking. The code stays under Apache 2.0, the first look (Bit) under CC BY 4.0.
 
 ## 0.8.0
 
