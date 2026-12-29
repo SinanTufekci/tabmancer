@@ -632,9 +632,14 @@ def as_found(home: Path, live: list[dict], there: list[tuple[object, str, object
     up: dict[str, dict[str, dict]] = {}  # the members of other CLIs that came up, by team: their runner says they are there
 
     def comes_up(launches: list, *window) -> list[str]:
-        """A team's fresh members show open and idle at the next reading: else they stood at "opening" for good."""
+        """A team's fresh members show open and idle at the next reading: else they stood at "opening" for good. So does a
+        closed session taken up again, and is brought back in Space (desktop.raisedesk)."""
         left, saved = said_to_open(launches, *window), teams.load()
         for one in launches:
+            if actions.resumes(one) and one.cli == "claude" and all(entry["sessionId"] != one.session_id for entry in live):
+                live.append({"sessionId": one.session_id, "kind": "interactive", "status": "idle",
+                             "statusUpdatedAt": int(time.time() * 1000)})  # one taken up again is there too
+                continue
             of, _, name = one.title.partition(": ")
             team = saved.get(of) if one.mode is launch.Mode.NEW else None
             member = next((m for m in team.members if m.name == name), None) if team is not None else None

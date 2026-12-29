@@ -138,6 +138,9 @@ def continue_handed(names: list[str]) -> actions.Note:
                         f"Enter).{then}", "warning", 14)
 
 
+IN_BACKGROUND_S = 4.0  # a member started in the background takes about so long, one after the other
+
+
 class WindowFront(QObject):
     """engine.Front for a main window (its parent): what a live reading turns up, said on Bit's line and
     drawn in the list; h's dialog, its thread, and the fresh session's tab. update: today's claude update
@@ -162,6 +165,7 @@ class WindowFront(QObject):
         self.update = update
         self.members: dict[str, tuple[str, str]] = {}  # session id -> (team, member), as the last reading had them
         self.workers: list[threading.Thread] = []
+        self.resumed: set[str] = set()  # of the tabs opened last, the sessions taken up as they were
         self.reading_week: threading.Thread | None = None
         self.stories: list[Story] = []  # what it read
         self.week_read.connect(self.week_ready)
@@ -330,7 +334,9 @@ class WindowFront(QObject):
 
     def opened_rows(self, ids: set[str]) -> None:
         """Just opened: unticked already (untick); the next reading shows them open (poll_live, later)."""
-        self.window().show_ticked()
+        window = self.window()
+        window.show_ticked()
+        window.raisedesk.begin(ids & self.resumed, window.snap)
 
     def poll_live(self, full: bool = True) -> None:
         """Read again now (the store decides how fully)."""
@@ -713,6 +719,8 @@ class WindowFront(QObject):
         """claude --bg for each on a thread of its own (a few seconds each), then the tabs: the lead
         finds its members up."""
         self.start(self.run_in_background, team, launches, then)
+        window = self.window()
+        window.raisedesk.begin({one.session_id for one in launches}, window.snap, IN_BACKGROUND_S * len(launches))
 
     def run_in_background(self, team: teams.Team, launches: list[Launch], then: list[Launch]) -> None:
         for note in actions.start_in_background(team, launches, launch.run_in_background):
@@ -729,6 +737,7 @@ class WindowFront(QObject):
 
     def open_tabs(self, launches: list[Launch], window: str | None) -> list[str]:
         """New tabs (opening.open_tabs: the demo stands in for it), in that terminal window when given."""
+        self.resumed = {one.session_id for one in launches if actions.resumes(one)}  # not a fork: that opens another
         return opening.open_tabs(launches) if window is None else launch.open_tabs(launches, window)
 
     def exit_with(self, leftover: list[str]) -> None:

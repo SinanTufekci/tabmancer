@@ -101,7 +101,7 @@ from ..sessions import Exit, Session, Status
 from ..viewmodel import asks_words, at_limit, in_turn, needs_attention
 from . import bitacts, bitair, bitfine, bitoften, bitsays, bitstunts, look
 from .bitbody import Body, Glide
-from .bitflight import Flight, Now, Plan
+from .bitflight import Flight, Now, Plan, upright
 from .bitspeech import BUBBLE_EDGE, UPDATE_CARD, Speech, Spoken
 
 if TYPE_CHECKING:
@@ -142,6 +142,7 @@ DRAWN = {
     "hover": "jump",
     "fall": "jump",
     "fling": "jump",
+    "rite": "jump",
 }  # the window's own, drawn calm (lively: bitair)
 HELD = (40, 22)  # the most a carried card's picture is across and down
 SAME = 4.0  # octant pixels: a card's place this near where it was is the same place (no carry)
@@ -223,20 +224,23 @@ GUEST_MS = 500  # the heads move, and the view: its place there asked for again 
 OVER_BIT = (UPDATE_CARD, "quick-tour-card")  # drawn over Bit (Stage.raise_all)
 # Open for you to read or answer, wherever in the window it is: no trick by itself then.
 READING = (*OVER_BIT, "canvas-answer-card", "canvas-permit-card", "away-cover", "loading")
-AIR = ("held", "hop", "hover", "fall", "fling", "stunt")  # off its floor
-FLYING = ("fling", "stunt")  # thrown, and in a trick: on a way planned to its end (bitflight), drawn twice as often
+AIR = ("held", "hop", "hover", "fall", "fling", "stunt", "rite")  # off its floor
+FLYING = ("fling", "stunt", "rite")  # thrown, in a trick, and up to closed sessions with its staff: on a way planned to its end (bitflight), drawn twice as often
 FLY_MS = 16  # a frame then
 FLYING_YET_MS = 60  # news while it flies: this often it is seen whether it is down
 PER_FRAME = OCTANT * FPS  # pixels a second in an octant pixel a frame
 AGAIN = 0.35  # of its landings after a throw, how often it asks for more
 SHOWS = 0.12  # of the tricks you ask for, how often it makes a show of it
 TRAIL = 24.0  # pixels a frame (1,500 a second) from which the line behind a throw thins out sooner
+CONJURE_S = 0.45  # its staff is up where it stands
+ERRANDS = ("carry", "catch", "drop")  # its hands are full
+RAISE_S, RITE_S = 0.40, 14.0  # its staff goes up in so many seconds; it stands there at the longest
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
-QUICK = {"held": 1.5, "fall": 1.7, "fling": 3.2, "stunt": 3.2, "hop": 1.25, "hover": 1.15}  # how much quicker its parts follow (bitbody)
+QUICK = {"held": 1.5, "fall": 1.7, "fling": 3.2, "stunt": 3.2, "rite": 2.6, "hop": 1.25, "hover": 1.15}  # how much quicker its parts follow (bitbody)
 LEAP = 20.0  # pixels in a frame: no step along a floor is as long
 DROWSY = ("yawn", "nod", "sleep")
-SLIM_OK = SLIM | {REST, "catch", "drop"}  # what a slim floor lets it do (a carry's catch and drop draw as a carry)
+SLIM_OK = SLIM | {REST, "catch", "drop", "conjure"}  # what a slim floor lets it do (a carry's catch and drop draw as a carry)
 WAYS = ("pixels", "calm", "away")  # b, in turn: lively, calm, away
 SAID = {"pixels": "Bit, lively.", "calm": "Bit, calm: fewer moves, no hops.", "away": "Bit is away: b brings it back."}
 
@@ -482,6 +486,8 @@ class Life:
         self.planned_in: tuple = ()  # ...and the room it was planned in
         self.pace_of = 1.0  # as fast as planned, or slower
         self.air = 0.0  # seconds in it
+        self.rite_side = 1  # to which side the sessions are that it brings back
+        self.at_it = False
         self.thrown: Spot | None = None  # let go so fast, not planned yet
         self.flown_for = self.glad = ""  # what it does once it is down, and once it has stood there a moment
         self.then_do = ""  # the news it came down for
@@ -888,6 +894,35 @@ class Life:
         self.thrown = (vx, vy)  # planned with the first frame, which knows the room
         self.face(vx)
 
+    def start_rite(self, wide: float, high: float, spot: Spot, side: int) -> float | None:
+        """Up to a place by closed sessions (spot; side: where they are from there), its staff raised and brought down; it
+        stands there till it is over (end_rite). In how many seconds the staff comes down; None: no such flight."""
+        if self.calm or high < 18.0 or (self.action in AIR and self.action != "hover") or self.action in ERRANDS or self.goal is not None:
+            return None
+        at = self.middle()
+        to = clamp(spot[0], wide) * OCTANT + SPRITE_W / 2, clamp(spot[1], high) * OCTANT + SPRITE_H / 2
+        speed = (self.vel_x * PER_FRAME, self.vel_y * PER_FRAME) if self.action == "hover" else (0.0, 0.0)
+        climb = max(0.5, min(0.95, 0.42 + math.dist(at, to) / 1300))
+        plan = Plan(at, speed).to(to, (0.0, 0.0), climb, "climb", lambda now: max(-28.0, min(28.0, now.speed[0] * 0.045)))
+        plan.to(to, (0.0, 0.0), RAISE_S, "raise", upright).to(to, (0.0, 0.0), RITE_S, "stand", upright)
+        plan.pieces[-1].jet = False
+        self.start("rite", RUN)
+        self.on = None
+        self.set_flying(plan, None, wide, high)
+        self.rite_side, self.at_it = side, True
+        return climb + RAISE_S
+
+    def at_rite(self) -> bool:
+        """On its way there or standing there, its staff in its hand."""
+        return self.action == "rite" and self.at_it
+
+    def end_rite(self) -> None:
+        """They are back: down onto the floor under it."""
+        if self.at_rite() and self.planned_in:
+            wide, high, _ = self.planned_in
+            speed = self.now.speed if self.now is not None else (0.0, 0.0)
+            self.set_flying(*bitstunts.settle(self.middle(), speed, self.sky(wide, high)), wide, high)
+
     # --- in a flight (bitflight) -----------------------------------------------------------------
 
     def middle(self) -> Spot:
@@ -909,7 +944,7 @@ class Life:
         roll, rolling = (self.flight.roll, self.flight.rolling) if self.flight is not None else (0.0, 0.0)
         self.flight, self.onto, self.pace_of = Flight(plan.pieces, roll), onto, pace
         self.flight.rolling = rolling
-        self.planned_in = (wide, high, self.floor_of(onto))
+        self.planned_in, self.at_it = (wide, high, self.floor_of(onto)), False
 
     def floor_of(self, name: str | None) -> Ledge | None:
         return next((one for one in self.ledges if one.name == name), None)
@@ -944,8 +979,10 @@ class Life:
         x, y = self.off_middle(now.at)
         self.x, self.y = clamp(x, wide), clamp(y, high)
         self.vel_x, self.vel_y = (one * self.pace_of / PER_FRAME for one in now.speed)
-        if abs(self.vel_x) > 0.3:
+        if abs(self.vel_x) > 0.3 and now.act not in ("raise", "stand"):
             self.face(self.vel_x)
+        elif now.act == "raise":
+            self.direction = self.rite_side
         self.antenna = self.antenna_speed = 0.0
         self.body.step(self.wanted().pose, 0.0, QUICK[self.action], dt=dt)
         if flight.over():
@@ -954,6 +991,9 @@ class Life:
     def flown(self, wide: float, high: float) -> None:
         """The end of a flight: on its feet, and glad of it; thrown up, it stays in the air for a while."""
         thrown, what, then, self.then_do = self.action == "fling", self.flown_for, self.then_do, ""
+        if self.action == "rite" and self.onto is None:  # nobody ended it
+            self.end_rite()
+            return
         if self.onto is None:
             self.fx_events.append(("burst", self.x, self.y, 0.0, 0.0))
             if not then and self.start_hover(wide, high, air_spot=(self.x, max(4.0, self.y)), from_air=True):
@@ -1909,7 +1949,7 @@ class Life:
         if self.action == "hop":
             return bitair.across(self) if self.jetpack else bitair.hop(self)
         if self.action in FLYING:
-            return bitair.flown(self)
+            return bitair.rite(self) if self.action == "rite" else bitair.flown(self)
         how = {"held": bitair.held, "fall": bitair.fall, "hover": bitair.hover}.get(self.action)
         return how(self) if how is not None else None
 
@@ -3365,6 +3405,59 @@ class Pet(QWidget):
         self.draw()
         self.go()
         return True
+
+    # --- closed sessions brought back (raisedesk) ---
+
+    def free_for_rite(self) -> bool:
+        """Nothing it does or says is in the way of a flight there."""
+        life = self.life
+        return not (life.waiting or life.asking or life.carrying or life.gift or life.planned or self.planned is not None
+                    or self.speech is not None or self.lent or self.at.isNull())
+
+    def raise_up(self, sessions: Collection[str]) -> float | None:
+        """Up to closed sessions in Space, to the first of them with room by it: in how many seconds its staff comes down.
+        Busy, or no room there: only the staff up where it stands. None: it is not there at all."""
+        if not self.lively() or self.life.calm or self.dragging or self.at.isNull():
+            return None
+        if self.free_for_rite():
+            for session in sessions:
+                if (place := self.place_beside(session)) is None:
+                    continue
+                self.awaited = None
+                if (after := self.life.start_rite(*self.room(), place[0], place[1])) is not None:
+                    self.guide.stop()
+                    self.dozer.stop()
+                    self.draw()
+                    self.go()
+                    return after
+                break
+        return CONJURE_S if self.conjure() else None
+
+    def conjure(self) -> bool:
+        """Its staff up for a moment, where it stands; not while it has better to do."""
+        life = self.life
+        if (not self.lively() or life.calm or self.dragging or self.at.isNull() or self.lent or life.carrying or life.planned
+                or life.action in (*AIR, *ERRANDS) or life.goal is not None):
+            return False
+        self.awaited = None
+        life.start("conjure", bitacts.frames("conjure")[0])
+        self.dozer.stop()
+        self.draw()
+        self.go()
+        return True
+
+    def stands_at(self, space: QWidget) -> QPointF | None:
+        """Where its feet are while it brings them back, in the space; None: it is not at it any more."""
+        life = self.life
+        if self.stage is None or self.at.isNull() or not (life.at_rite() or life.action == "conjure"):
+            return None
+        return QPointF(space.mapFromGlobal(self.stage.window().mapToGlobal(QPoint(self.at.center().x(), self.at.bottom() + 1))))
+
+    def raised(self) -> None:
+        """All of them are back, or will not come."""
+        if self.life.at_rite():
+            self.life.end_rite()
+            self.go()
 
     def keep_beside(self) -> None:
         """Up at a head: its place there read again (the head moves, and the view). None now: it stays where it is."""

@@ -109,6 +109,7 @@ from .spacemessages import (
     said_in,
     waiting_letters,
 )
+from .spaceraise import LIGHT, Raising
 from .spacetalk import (
     Pairs,
     Said,
@@ -714,6 +715,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.read = False  # told the teams once: till then it is reading them (never 'no teams yet')
         self.rng = random.Random(7)
         self.arrivals = Arrivals()  # a team just made: its heads on their way here, and dozing till their sessions open
+        self.raising = Raising(self)  # closed sessions brought back, while they are on their way
         self.last_set: tuple = ([], None, 0, None)  # what set_members was told last
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
         self.threads: dict[tuple[str, str], Thread] = {}  # what is said between two teams, as one line (thread_of)
@@ -860,6 +862,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.redraw()
         now, nodes = self.now(), self.space.nodes
         self.last_set = (members, links, teams_known, rosters)
+        members = self.raising.held(members, now)
         if self.arrivals.expected:
             members = [*members, *self.arrivals.still({m.key for m in members}, rosters, now)]
             if rosters is not None:
@@ -935,7 +938,9 @@ class GraphSpace(Flights, Arranged, QWidget):
                              or prev_session != m.session or prev_ctx != m.context)):
                     hover_refresh = True
                 if animate and not coming:
-                    if not prev_live and m.live:
+                    if not prev_live and m.live and self.raising.wakes(node):
+                        pass  # its squares were its arrival
+                    elif not prev_live and m.live:
                         self._spawn_arrival_fx(node, now, resumed=True)
                     elif prev_live and not m.live:
                         self._spawn_departure_fx(node, now, dormant_only=True)
@@ -1482,6 +1487,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             return
         self.mode = mode
         if not self.lively():
+            self.raising.clear()
             self.clear_flights()
             for n in [n for n in self.space.nodes.values() if n.gone is not None]:
                 self.drop(n.key)
@@ -1538,7 +1544,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     # --- the clock: frames while anything moves, the Beat while only auras do, else nothing --------------
 
     def moving(self, now: float) -> bool:
-        return self.reshaping(now) or self.flying(now) or self.popping(now) or bool(self.quick(now))
+        return self.reshaping(now) or self.flying(now) or self.popping(now) or self.raising.busy() or bool(self.quick(now))
 
     def quick(self, now: float) -> list[Node]:
         """The heads whose motion wants every frame: a hop, a change of state."""
@@ -1615,8 +1621,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.snap_still()
         self.look_alive(now)
         self.full = self.reshaping(now)
-        if self.full or self.flying(now) or self.popping(now) or self.quick(now):
-            only = not (self.full or self.flying(now) or self.popping(now))  # only a head's own quick motion
+        if self.moving(now):
+            only = not (self.full or self.flying(now) or self.popping(now) or self.raising.busy())  # only a head's own quick motion
             self.frames.setInterval(QUICK_MS if only else FRAME_MS)
             if not self.frames.isActive():
                 self.last_frame = now
@@ -1666,6 +1672,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             or abs(self.cam.s - old_cs) > 0.002
         )
         self.bring_in(now)
+        raised = self.raising.step(now)
         full = self.reshaping(now)
         self.look_alive(now)
         if full or self.full:
@@ -1673,7 +1680,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             self._last_flight_rects = []
             self.update()
         else:  # only messages & smoke: repaint current + previous flight rects so drifting smoke never smears
-            cur_rects = [*self.flight_rects(), *self.lit_rects(now), *(self.aura_rect(n) for n in self.quick(now))]
+            cur_rects = [*self.flight_rects(), *self.lit_rects(now), *(self.aura_rect(n) for n in self.quick(now)), *raised]
             if self.popping(now):
                 cur_rects += [bubble.reach().toAlignedRect() for bubble in self.bubbles.values()]
             for rect in (*self._last_flight_rects, *cur_rects):
@@ -1749,6 +1756,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.wake(physics=False)
 
     def hideEvent(self, event) -> None:
+        self.raising.clear()
         self.frames.stop()
         self.breaths.stop()
 
@@ -2584,6 +2592,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         for n in order:
             if n.key in self.sprung or n.key in self.shutting:  # all of it is draw_alive's
                 continue
+            if self.raising.hides(n):  # in squares
+                continue
             if self.awake and n.live and n.key != YOU and n.gone is None:
                 self.draw_round(p, n, now)
             else:
@@ -2742,7 +2752,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         lit = self.neighbours(self.hovered) if self.hovered else set()
         for n in sorted(self.space.alive(), key=lambda n: (n.key in self.sprung, n.key in lit, n.live, n.lead)):
             sprung = n.key in self.sprung
-            if not sprung and (n.key == YOU or not (n.live or n.key in self.shutting)):
+            if self.raising.hides(n) or not sprung and (n.key == YOU or not (n.live or n.key in self.shutting)):
                 continue
             if not self.awake and not sprung and self.gaze_of(n.key, now) is None:
                 continue
@@ -2776,10 +2786,11 @@ class GraphSpace(Flights, Arranged, QWidget):
             if n.state in faces.TURNING:
                 faces.ring(p, spot, reach, n.state, alpha, now, cli=n.cli)
             faces.pulse(p, spot, reach, n.state, alpha, now, cli=n.cli)
+        soul = self.raising.soul(n, now)
         if not faces.head(p, spot, r, n.cli, tint, way, alpha, lead=n.lead, seen=seen, q=q, before=n.before, part=part,
-                          key=n.key):
+                          key=n.key, kept=False if soul else None):
             faces.eyes(p, spot, r, way, alpha * (1 - 0.2 * shut), seen=seen, q=q, before=n.before, since=since,
-                       ink=tint if way == "closed" else "", key=n.key)
+                       ink=tint if way == "closed" else mixed(faces.EYE, LIGHT.name(), soul).name() if soul else "", key=n.key)
         if way == "idle":
             faces.zs(p, spot, r, n.key, now, alpha * self.stir_of(n, now) * (1 - q.woken))
         self.draw_marks(p, n, spot, r, alpha, q)
@@ -3427,11 +3438,13 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.draw_auras(p, now)
             self.draw_over(p, now)
             self.draw_alive(p, now)
+            self.raising.draw(p, now)
             if has_flights:
                 self.draw_flights(p, now)
             self.draw_tops(p, now)
             self.draw_bubbles(p, now)
             self.draw_yours(p, now)
+            self.raising.draw_dark(p, now)
             return
         ratio = self.devicePixelRatioF()
         if self.cache is None or self.cache[0].devicePixelRatio() != ratio:  # still (messages may fly over it): the picture
@@ -3455,6 +3468,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         p.resetTransform()
         p.drawPixmap(area, self.cache[1], source)
         self.draw_alive(p, now, event.region())
+        self.raising.draw(p, now)
         p.resetTransform()
         if has_flights:
             self.draw_flights(p, now)
@@ -3463,6 +3477,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         p.drawPixmap(area, self.cache[2], source)
         self.draw_bubbles(p, now)
         self.draw_yours(p, now)
+        self.raising.draw_dark(p, now)
 
     # --- the pointer -------------------------------------------------------------------------------------
 
