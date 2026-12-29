@@ -255,22 +255,23 @@ def test_the_inbox_leaves_it_the_room_for_its_scene_and_has_it_back(qapp, window
 
 
 def test_put_away_it_comes_back_when_it_is_ready_and_when_asked(qapp, window, monkeypatch):
-    monkeypatch.setattr(updates, "check_now", lambda: pytest.fail("PyPI asked, with an update under way"))
     shown = window()
-    shown.show_update("9.9.9", "the command")
-    shown.update_held = True  # it waits for 'Restart now'
-    shown._update_card.buttons["Update"].click()
-    shown._update_card.buttons["Hide"].click()
-    assert shown._update_card is None
-    shown.update_told(now("trying"))
-    assert shown._update_card is None
-    shown.updater.progress = now("ready", news=NEWS)
-    shown.update_told(shown.updater.progress)
-    assert shown._update_card.telling().title == "9.9.9 is in place"
-    shown._update_card.buttons["Later"].click()
-    assert "9.9.9" in shown.update_action.text()
-    shown.check_updates_now()
-    assert shown._update_card.now.stage == "ready"
+    with monkeypatch.context() as patched:  # undone while the demo's world is up, or its stand-in outlives it (conftest)
+        patched.setattr(updates, "check_now", lambda: pytest.fail("PyPI asked, with an update under way"))
+        shown.show_update("9.9.9", "the command")
+        shown.update_held = True  # it waits for 'Restart now'
+        shown._update_card.buttons["Update"].click()
+        shown._update_card.buttons["Hide"].click()
+        assert shown._update_card is None
+        shown.update_told(now("trying"))
+        assert shown._update_card is None
+        shown.updater.progress = now("ready", news=NEWS)
+        shown.update_told(shown.updater.progress)
+        assert shown._update_card.telling().title == "9.9.9 is in place"
+        shown._update_card.buttons["Later"].click()
+        assert "9.9.9" in shown.update_action.text()
+        shown.check_updates_now()
+        assert shown._update_card.now.stage == "ready"
 
 
 def test_restart_now_goes_through_the_window(qapp, window, monkeypatch):
