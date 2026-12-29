@@ -441,8 +441,9 @@ every message then goes in its plain form.
 
 **What waits stands on the map.** A **stack beside a member** is mail it has not read yet; it goes once the member reads it, and
 after twelve hours in any case. Messages to everyone are not counted there, nor is mail for a session outside a team: tabmancer
-cannot tell whether those were read. A question nobody answers has a snail on its way back to who asked. A message to one at
-its usage limit is an hourglass that runs down till the limit lifts.
+cannot tell whether those were read. A question nobody answers has a **snail** on its way back to who asked: the farther it came, the
+longer the question waits. Rest the mouse on it and it says who asked whom, and since when. A message to one at its usage limit is an
+hourglass that runs down till the limit lifts.
 
 A member whose session is closed gets its message too, but it lands with one quiet dashed ring:
 nobody is in to read it yet.

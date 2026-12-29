@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1
+
+- **The snail in Space says what it is.** A question nobody answers has a snail on its way back to who asked. Rest the mouse on it:
+  *tests asked lead 3m ago, no answer yet*, and the question under it.
+- The demo stays lively however long it is open. After five minutes a session at work there stood as *quiet*, as if it were stuck.
+
 ## 0.7.0
 
 - **An inbox for what your sessions need of you.** It stands at the right, under Up next, and keeps short notes until you have
