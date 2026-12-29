@@ -1573,16 +1573,21 @@ class MainWindow(QMainWindow):
             self.index_words()  # what the sessions said since
         if not more and self.timer.isActive():
             frame.collector().loaded()
-            if self.at_rest():
-                frame.collector().quiet()
+            frame.collector().quiet(self.moment())
 
-    def at_rest(self) -> bool:
-        """Out of sight; or nothing in it moves, and nobody has touched it for half a minute (a touch is told once in
-        touch.REST_MS)."""
+    def moment(self) -> int:
+        """For what holds the window up a moment (frame.Collector): out of sight, or behind another window or untouched for half
+        a minute and nothing in it moves (a touch is told once in touch.REST_MS)."""
         if self.isMinimized() or not self.isVisible():
-            return True
-        return (time.monotonic() - self.away.last_touch > touch.REST_MS / 1000 + 30 and not self.teams.space.frames.isActive()
-                and not self.pet.life.moving() and QApplication.activeModalWidget() is None)
+            return frame.QUIET
+        if self.touch_is_near():
+            return frame.BUSY
+        moves = self.loading is not None or self.teams.space.frames.isActive() or self.pet.life.moving() or QApplication.activeModalWidget() is not None
+        return frame.ALONE if moves else frame.QUIET
+
+    def touch_is_near(self) -> bool:
+        """It or a dialog of it is in front, and somebody was at it lately."""
+        return QApplication.activeWindow() is not None and time.monotonic() - self.away.last_touch <= touch.REST_MS / 1000 + 30
 
     def reading_told(self, step: str, done: int, of: int, read: Read | None = None) -> None:
         """The first reading under way (DashboardStore.progress): in Loading and in the top bar."""
