@@ -249,6 +249,42 @@ def test_a_blow_is_drawn_and_gone(qapp):
     assert len(lit(0.45)) < 20  # and it does not lie there
 
 
+
+def test_a_few_have_a_line_of_code_each_and_are_no_later_for_it(space):
+    space.raising.begin(IDS[:1], 0.0, lambda: STAFF)
+    one = space.raising.rising[IDS[0]]
+    assert one.writes and one.sets_off + one.gathers == pytest.approx(space.at + spaceraise.TRAVELS + spaceraise.GATHERS)
+    space.go(1 / 30)
+    way = space.raising.light.ways[IDS[0]]
+    assert way.code in stafflight.LINES and len(way.letters) == len(way.lit) == len(way.code)
+    assert way.lit == sorted(way.lit) and way.lit[-1] < way.there  # from left to right, while its cursor passes
+    assert [x for x, _ in way.letters] == sorted(x for x, _ in way.letters)
+
+
+def test_every_line_has_its_letters_and_none_takes_anything_away():
+    for line in stafflight.LINES:
+        assert stafflight.code_cells(line, stafflight.code_spots(line, 100, 50))
+        assert not {"rm", "reset", "drop", "clean", "kill"} & set(line.replace("(", " ").split())
+    assert set("abcdefghijklmnopqrstuvwxyz0123456789 ()\":+_.") <= stafflight.GLYPHS.keys()
+    assert all(row < 1 << wide for wide, *rows in stafflight.GLYPHS.values() for row in rows)
+
+
+def test_a_line_of_code_comes_apart_and_is_gone(qapp):
+    text, spots = "resume()", stafflight.code_spots("resume()", 100, 30)
+
+    def drawn(t, to=None):
+        picture = QImage(200, 120, QImage.Format.Format_RGB32)
+        picture.fill(0)
+        p = QPainter(picture)
+        stafflight.draw_code(p, text, spots, t, to)
+        p.end()
+        return {(x, y) for x in range(200) for y in range(120) if picture.pixel(x, y) & 0xFFFFFF}
+    assert 0 < len(drawn(0.03)) < len(drawn(0.3)) == 4 * len(stafflight.code_cells(text, spots))
+    late = stafflight.code_long(text) - 0.1
+    assert max(y for _, y in drawn(late, (100, 100))) > 85  # there, where it is to go
+    assert not drawn(stafflight.code_long(text)) and not drawn(stafflight.code_long(text), (100, 100))
+
+
 # --- the desk --------------------------------------------------------------------------------------------------------
 
 

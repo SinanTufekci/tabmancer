@@ -19,7 +19,7 @@ from . import faces, look
 from .bitlooks import SPIRIT
 from .paint import clamp, ease_out, mixed
 from .poses import smooth
-from .stafflight import StaffLight
+from .stafflight import FEW, StaffLight
 
 if TYPE_CHECKING:
     from .graphspace import GraphSpace, Member, Node
@@ -28,6 +28,7 @@ SPOOKY = True  # the sweet fright in it: eyes that open in the spirits' green, s
 GATHERS = 0.72  # seconds from a face's first square to its last
 LAST_IN = 0.22  # those that waited come in, once its session is open
 TREMBLES, FALLS = 0.2, 0.55
+WRITES = 0.22  # of those seconds, where a few come back: its line of code is written first, and the face is quicker for it
 SOUL = 0.75  # its eyes from the spirits' green to their own colour
 WAITS = 8.0  # after the staff came down, its session still not open: it falls apart again
 APART, IN_ALL = 0.24, 2.0  # from one face to the next, and from the first to the last at the most
@@ -68,6 +69,8 @@ class Rising:
     opened: float = math.inf  # its session is open since
     woke: float = math.inf
     lost: float = math.inf
+    gathers: float = GATHERS
+    writes: bool = False  # it has a line of code of its own
     sent: bool = False  # what the staff sends to it is on its way
     r: float = 0.0
     unit: float = 1.0
@@ -76,7 +79,7 @@ class Rising:
 
     @property
     def whole(self) -> float:
-        return max(self.sets_off + GATHERS, self.opened + LAST_IN)
+        return max(self.sets_off + self.gathers, self.opened + LAST_IN)
 
     def asleep(self) -> bool:
         return self.woke == math.inf
@@ -140,7 +143,9 @@ class Raising:
         apart, first = min(APART, IN_ALL / max(1, len(order) - 1)), max(self.strike, now) + TRAVELS
         for i, session in enumerate(order):
             self.kept.pop(session, None)
-            self.rising[session] = Rising(session, first + i * apart, SPOOKY and i < GHOSTS)
+            one = self.rising[session] = Rising(session, first + i * apart, SPOOKY and i < GHOSTS)
+            if len(order) <= FEW and not more:
+                one.sets_off, one.gathers, one.writes = one.sets_off + WRITES, GATHERS - WRITES, True
         self.lift_out()
 
     def came(self, sessions: Iterable[str]) -> None:
@@ -281,11 +286,11 @@ class Raising:
                 continue
             to = n.x, n.y + n.radius * LOW
             far = math.dist((tip.x(), tip.y()), self.space.to_screen(*to).toTuple())
-            begin = max(self.strike, one.sets_off - max(FASTEST, min(SLOWEST, far / QUICK)))
+            begin = max(self.strike, one.sets_off - (TRAVELS + WRITES if one.writes else max(FASTEST, min(SLOWEST, far / QUICK))))
             if now >= begin:
                 one.sent = True
                 if one.sets_off > now:
-                    self.light.send(one.session, tip, to, now, one.sets_off - now, i)
+                    self.light.send(one.session, tip, to, now, one.sets_off - now, i, one.writes)
 
     def area(self, n: Node) -> QRect:
         spot, r = self.space.to_screen(n.x, n.y), n.radius * self.space.cam.s
@@ -370,7 +375,7 @@ class Raising:
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         late = now - whole + LAST_IN  # those that waited are called in
         for s in one.squares:
-            go = t - s.late
+            go = t * GATHERS / one.gathers - s.late
             if go <= 0:
                 continue
             k = min(1.0, go / 0.36)
