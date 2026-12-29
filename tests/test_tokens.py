@@ -153,3 +153,33 @@ def test_the_cache_is_written_in_parts_as_json_dumps_would_write_it():
         whole = {"format": T.CACHE_FORMAT, "entries": entries}
         assert T._as_json(entries) == json.dumps(whole, ensure_ascii=False)
         assert json.loads(T._as_json(entries)) == whole
+
+
+def test_a_count_after_another_is_the_same_as_one_from_the_start(home, monkeypatch):
+    """What a transcript adds is kept while it does not change: as it grows, is forked, or loses the parent whose
+    replies it copied, the report is still that of a count made anew."""
+    def anew(days):
+        kept = T._parts
+        monkeypatch.setattr(T, "_parts", {})
+        report = T.collect(days)
+        monkeypatch.setattr(T, "_parts", kept)
+        return report
+
+    def same():
+        for days in (2, 30):
+            told, whole = T.collect(days), anew(days)
+            assert (told.cells, told.models, told.events, told.folders) == (whole.cells, whole.models, whole.events, whole.folders)
+        return told.total().output
+
+    parent = write(home, "parent", [reply("a", days_ago=9), reply("b", model="claude-haiku-5-5")])
+    write(home, "other", [reply("x", output=1)])
+    assert same() == 21
+    part = T._parts[str(parent)]
+    time.sleep(0.05)
+    write(home, "fork", [reply("a", days_ago=9), reply("b"), reply("c", output=7)])
+    assert same() == 28 and T._parts[str(parent)] is part  # not made again
+    write(home, "parent", [reply("d", output=3)], mode="a")
+    write(home, "fork", [reply("d", output=3), reply("e", output=100)], mode="a")
+    assert same() == 131
+    parent.unlink()
+    assert same() == 1 + 20 + 7 + 3 + 100  # the fork's copies count now
