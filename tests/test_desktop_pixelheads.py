@@ -234,7 +234,7 @@ def snail(space):
 
 def test_the_mouse_on_a_snail_is_told_who_waits_for_whom_and_since_when(space, snail):
     rest_on(space, snail.center().x(), snail.center().y())
-    assert space.note.isVisible() and space.note.waits == ["lead asked api 3m ago, no answer yet"]
+    assert space.note.isVisible() and " ".join(space.note.waits) == "lead asked api 3m ago, no answer yet"  # two lines where the letters are wider
     assert space.note.lines == ["Does the webhook need a key?"]  # the question, not what was said after it
     assert space.note.foot == "6 words · not read yet" and not space.toolTip()  # one thing at a time
     assert not snail.adjusted(2, 2, -2, -2).intersects(space.note.geometry().toRectF()) and not space.note.grab().isNull()
