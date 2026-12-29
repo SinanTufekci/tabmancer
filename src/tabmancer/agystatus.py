@@ -33,6 +33,7 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 MARK = "tabmancer.agystatus"  # what tells a statusLine command that is ours
@@ -298,7 +299,22 @@ def status() -> str:
 def install() -> tuple[bool, str]:
     """Wrap agy's status line. Idempotent: one that is ours already is only pointed at this interpreter. What the
     person had is kept in agy-statusline.json (before agy's settings change, so a failure in between loses
-    nothing)."""
+    nothing). Not done, and said so, while another tabmancer changes agy's settings."""
+    return _one_at_a_time(_install)
+
+
+def _one_at_a_time(change: Callable[[], tuple[bool, str]]) -> tuple[bool, str]:
+    from . import agyplugin
+    from .config import Busy
+
+    try:
+        with agyplugin.settings_lock():
+            return change()
+    except Busy as problem:
+        return False, f"not changed: {problem}"
+
+
+def _install() -> tuple[bool, str]:
     from .config import write_json
 
     try:
@@ -324,6 +340,10 @@ def install() -> tuple[bool, str]:
 
 def remove() -> tuple[bool, str]:
     """Put agy's status line back as it was, and drop what was kept."""
+    return _one_at_a_time(_remove)
+
+
+def _remove() -> tuple[bool, str]:
     from .config import read_json
 
     try:
