@@ -2721,3 +2721,21 @@ def test_what_was_typed_is_there_again_when_nothing_started(window, qapp, monkey
     asked.team_name.setText("tills")
     asked.submit(force=True)
     assert asked.answered and shown.drafts.words == {mode: "A long wish, typed by hand"}
+
+
+def test_a_limit_cut_before_its_time_ends_without_a_dot(qapp):
+    line = main.LimitsLine()
+    parts = [("week ", "muted"), (" 61%", "bold low"), (" · 2d", "muted")]
+    line.say(parts)
+    line.show()
+    whole = line.sizeHint()
+    seen = []
+    for width in range(whole.width(), 0, -1):
+        line.resize(width, whole.height())
+        seen.append(re.sub("<[^>]*>", "", QLabel.text(line)))
+        assert line.sizeHint() == whole and line.text() == main.parts_html(parts)  # its room and its words stay
+    assert seen[0] == "week  61% · 2d" and set(seen) == {seen[0], "week  61%"}
+    line.resize(whole)
+    assert QLabel.text(line) == main.parts_html(parts)
+    line.say([])
+    assert not line.text()
