@@ -619,6 +619,11 @@ def stage(qapp):
     qapp.processEvents()
 
 
+def ends(host: QWidget, panel: QRect) -> tuple[int, int]:
+    """From where to where Bit's left side goes on a panel's floor: along all of it, but not out at the window's sides."""
+    return max(panel.left(), bitpet.EDGE), min(panel.left() + panel.width(), host.width() - bitpet.EDGE) - bitpet.SPRITE_W
+
+
 def running(pet: bitpet.Pet) -> set[str]:
     names = {pet.ticker: "frames", pet.blinker: "blink", pet.mover: "move", pet.caller: "call", pet.dozer: "doze",
              pet.breather: "breath", pet.asker: "ask"}
@@ -669,7 +674,7 @@ def test_bit_starts_on_the_sessions_floor_drawn_over_the_window_with_no_panel_of
     bit = pet.stage.bit
     assert bit.isVisible() and bit.parentWidget() is host and bit.geometry() == pet.at
     panel = in_window(host, host.docks["Sessions"])
-    assert feet(pet) == floor_of(host, "Sessions") and pet.at.left() == panel.left() and pet.life.on == "dock-sessions"
+    assert feet(pet) == floor_of(host, "Sessions") and pet.at.left() == ends(host, panel)[0] and pet.life.on == "dock-sessions"
     assert pet.size() == QSize(0, 0) and pet.parentWidget() is host  # no panel, nothing of it to see
     kids = [kid for kid in host.children() if isinstance(kid, QWidget)]
     assert kids[-5:] == [pet.stage.glow, pet.stage.picture, bit, pet.stage.card, pet.stage.speech]  # over everything else, its words over all
@@ -702,12 +707,12 @@ def test_the_floors_are_the_panels_in_sight_and_the_windows_bottom(qapp, stage):
 
     assert names() == ["dock-sessions", "dock-teams", "dock-preview", bitpet.WINDOW_FLOOR]
     bottom = pet.ledges()[-1]
-    assert (bottom.left, bottom.right) == (0.0, (area.width() - bitpet.SPRITE_W) / bitpet.OCTANT)
+    assert (bottom.left, bottom.right) == (bitpet.EDGE / bitpet.OCTANT, (area.width() - bitpet.SPRITE_W - bitpet.EDGE) / bitpet.OCTANT)
     assert area.y() + bottom.y * bitpet.OCTANT + bitpet.SPRITE_H == host.statusBar().geometry().top()
     sessions = pet.ledges()[0]
     panel = in_window(host, docks["Sessions"])
     assert area.y() + sessions.y * bitpet.OCTANT + bitpet.SPRITE_H == floor_of(host, "Sessions")
-    assert area.x() + sessions.left * bitpet.OCTANT == panel.left()
+    assert area.x() + sessions.left * bitpet.OCTANT == bitpet.EDGE
     assert area.x() + sessions.right * bitpet.OCTANT + bitpet.SPRITE_W == panel.right() + 1
     docks["Team"].raise_()
     after_layout(qapp)
@@ -770,7 +775,7 @@ def test_bit_starts_where_it_was_dropped_last_and_on_its_own_panel_when_that_pan
     host, pet, _ = stage()
     panel = in_window(host, host.docks["Preview"])
     assert feet(pet) == floor_of(host, "Preview")
-    assert abs(pet.at.left() - (panel.left() + (panel.width() - bitpet.SPRITE_W) / 2)) <= 1
+    assert abs(pet.at.left() - sum(ends(host, panel)) / 2) <= 1
     merge_json("config.json", bit_on=["dock-gone", 0.5])
     _, pet, _ = stage()
     assert pet.life.on == "dock-sessions"  # home: the Sessions panel's floor
@@ -929,7 +934,7 @@ def test_dragged_bit_goes_with_the_mouse_and_let_go_falls_onto_the_floor_under_i
     panel = in_window(host, host.docks["Teams"])
     x = over.x() - own.x()
     saved = read_json("config.json")["bit_on"]
-    assert saved == ["dock-teams", round((x - panel.left()) / (panel.width() - bitpet.SPRITE_W), 4)]
+    assert saved == ["dock-teams", round((x - ends(host, panel)[0]) / (ends(host, panel)[1] - ends(host, panel)[0]), 4)]
     drops = []
     while pet.life.action == "fall":
         was = pet.at.top()
@@ -1114,7 +1119,7 @@ def test_a_window_resized_keeps_bit_on_its_floor_as_far_along_it(qapp, stage):
     after_layout(qapp)
     panel = in_window(host, host.docks["Preview"])
     assert feet(pet) == floor_of(host, "Preview")
-    assert abs(pet.at.left() - (panel.left() + (panel.width() - bitpet.SPRITE_W) / 2)) <= 1
+    assert abs(pet.at.left() - sum(ends(host, panel)) / 2) <= 1
 
 
 def test_its_panel_closed_under_it_bit_falls_onto_the_floor_under_it(qapp, stage):

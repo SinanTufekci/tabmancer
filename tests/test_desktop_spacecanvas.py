@@ -609,6 +609,23 @@ def test_canvas_bit_never_perches_on_team_headers(qapp, tmp_path, monkeypatch) -
             assert win.canvas_extra_floors() == []
             ledge_names = {ledge.name for ledge in win.pet.ledges()}
             assert not any(name.startswith("cluster-") for name in ledge_names)
+            from PySide6.QtCore import QPoint, QRect
+
+            from tabmancer.desktop import bitpet
+
+            for size in ((1360, 820), (1280, 720), (1700, 1000)):  # on no floor does it stand on the words of Up next or the inbox
+                win.resize(*size)
+                qapp.processEvents()
+                win.canvas.layout_huds()
+                lists = [QRect(hud.mapTo(win, QPoint(0, 0)), hud.size()) for hud in (win.canvas.activity_hud, win.canvas.inbox_hud) if hud.isVisible()]
+                assert lists
+                area = win.bit_area()
+                for ledge in win.pet.ledges():
+                    if ledge.name == bitpet.WINDOW_FLOOR:
+                        continue
+                    for x in (ledge.left, ledge.right):
+                        at = QRect(area.x() + round(x * bitpet.OCTANT), area.y() + round(ledge.y * bitpet.OCTANT), bitpet.SPRITE_W, bitpet.SPRITE_H)
+                        assert not any(at.adjusted(12, 0, -12, -2).intersects(one) for one in lists), (size, ledge.name)
         finally:
             win.settle()
             win.close()

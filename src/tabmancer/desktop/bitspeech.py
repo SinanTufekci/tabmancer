@@ -673,7 +673,7 @@ class Speech(QWidget):
                 return body.left() + 5 * SQUARE <= face.x() + lean <= body.right() - 5 * SQUARE
 
             if not self.lean or not held(self.lean) and held(-self.lean):
-                self.lean = LEAN if body.center().x() >= face.x() - 1 else -LEAN
+                self.lean = LEAN if held(LEAN) else -LEAN  # its antenna is at the left
             self.ends = QPointF(face.x() + self.lean, bit.top() + REACH - 1)
         self.tailed = self.ends.y() < body.top() if self.below else self.ends.y() > body.bottom()
 
