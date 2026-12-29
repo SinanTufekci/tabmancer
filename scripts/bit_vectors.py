@@ -27,7 +27,9 @@ NEAR = 0.17  # design pixels a shape may be off its way: a third of a pixel at f
 ALIKE = 0.7  # design pixels a corner may be off where a shape is only made narrower as it turns
 HOT, COOL = 1.1, 0.7  # the two flames that are drawn: under way, and floating
 FLICKER = {True: ("1 1;.94 1.1;1.03 .93;.97 1.06;1 1", 0.31), False: ("1 1;1.04 .92;.97 1.07;1 1", 0.53)}
-KEPT = ("_glow", "_helmet", "_trunk", "_visor", "_shoe")
+KEPT = ("_glow", "_helmet", "_trunk", "_visor", "_shoe", "_tab", "_collar", "_staff", "_flame", "RAGS", "EYE")
+LOOSE = {"cape": 0.5, "head": 0.3}  # as NEAR, for parts of many points that go on changing: its cape waves all the time
+FLARES = 0.64  # seconds its staff's flame takes to go through its four pictures
 
 
 @dataclass
@@ -154,6 +156,7 @@ class Shape:
     wide: float = 0.0  # a line's; 0: filled
     cap: str = "round"
     flame: float | None = None  # how long a flame is, times its picture
+    odd: bool = False  # filled where an odd number of its lines go round: it has holes
 
 
 def verbs_of(path: QPainterPath) -> tuple[str, Numbers]:
@@ -241,7 +244,20 @@ class Pen:
     setRenderHint = setClipPath = setCompositionMode = compositionMode = nothing
 
     def drawPath(self, path: QPainterPath) -> None:
-        self.add(*verbs_of(path))
+        if isinstance(path, Burning):
+            self.put("s", (), QColor("#000000"), 0.0, flame=1.0)
+        elif isinstance(path, Lined):
+            was, self.pen, self.brush = (self.pen, self.brush), QPen(self.brush, path.wide), None
+            self.drawPath(QPainterPath(path))
+            self.pen, self.brush = was
+        elif self.brush is None and self.tag == ("cape",):  # its line: each piece by itself, for most of them keep still
+            verbs, points = verbs_of(path)
+            for one in re.findall("M[LC]*", verbs):
+                long = sum(6 if verb == "C" else 2 for verb in one)
+                self.add(one, points[:long])
+                points = points[long:]
+        elif not path.isEmpty():
+            self.add(*verbs_of(path), odd=path.fillRule() == Qt.FillRule.OddEvenFill)
 
     def fillPath(self, path: QPainterPath, brush) -> None:
         was, self.pen, self.brush = (self.pen, self.brush), None, brush
@@ -286,20 +302,20 @@ class Pen:
         self.drawPath(path)
 
     # what it writes down
-    def add(self, verbs: str, points: Numbers) -> None:
+    def add(self, verbs: str, points: Numbers, odd: bool = False) -> None:
         if self.brush is not None:
-            self.put(verbs, points, self.brush, 0.0)
+            self.put(verbs, points, self.brush, 0.0, odd=odd and verbs.count("M") > 1)
         if self.pen is not None:
             self.put(verbs, points, self.pen.color(), self.pen.widthF(),
                      "butt" if self.pen.capStyle() == Qt.PenCapStyle.FlatCap else "round")
 
-    def put(self, verbs: str, points: Numbers, brush, wide: float, cap: str = "round", flame: float | None = None) -> None:
+    def put(self, verbs: str, points: Numbers, brush, wide: float, cap: str = "round", flame: float | None = None, odd: bool = False) -> None:
         paint, tone, alpha = self.paint_of(brush)
         spot = (*self.tag, *self.called(), verbs, paint, wide > 0)
         self.seen[spot] = nth = self.seen.get(spot, -1) + 1
         m = self.t * self.parts[self.part].inverted()[0]
         self.shapes.append(Shape((*spot, nth), self.part, (m.m11(), m.m12(), m.m21(), m.m22(), m.dx(), m.dy()), verbs, points,
-                                 paint, tone, alpha * self.clear, wide, cap, flame))
+                                 paint, tone, alpha * self.clear, wide, cap, flame, odd))
 
     @staticmethod
     def called() -> tuple[int, ...]:
@@ -336,19 +352,47 @@ class Pen:
 
 # --- bitfine, for shapes that stay the same shapes ---------------------------------------------------------------
 
-def _squeezed(paths: Iterable[QPainterPath], across: Callable[[float], float]) -> tuple[QPainterPath, ...]:
-    """Paths with every point's x put elsewhere: the same lines and curves, whatever way it is turned."""
+class Burning(QPainterPath):
+    """In the place of its staff's flame: that is drawn once (flames)."""
+
+
+class Lined(QPainterPath):
+    """In the place of a line made into a shape (bitfine._stroked): the line."""
+
+    def __init__(self, path: QPainterPath, wide: float) -> None:
+        super().__init__(path)
+        self.wide = wide
+
+
+def lit(colour: tuple[int, int, int], light: tuple[int, int, int], share: float) -> tuple[int, int, int]:
+    """A lamp in its own light: the window adds that to what is there, which a picture's groups do not let through."""
+    return tuple(min(255, round(a + b * share)) for a, b in zip(colour, light, strict=True))
+
+
+class Whole(tuple):
+    """All of it, whatever part is asked for."""
+
+    def __getitem__(self, _at):
+        return self
+
+
+def _put(paths: Iterable[QPainterPath], to: Callable[[float, float], tuple[float, float]]) -> tuple[QPainterPath, ...]:
+    """Paths with every point put elsewhere: the same lines and curves, whatever way it is turned."""
     made = []
     for path in paths:
         verbs, points = verbs_of(path)
         out, at = QPainterPath(), 0
         for verb in verbs:
             n = 3 if verb == "C" else 1
-            spots = [QPointF(across(points[at + 2 * i]), points[at + 2 * i + 1]) for i in range(n)]
+            spots = [QPointF(*to(points[at + 2 * i], points[at + 2 * i + 1])) for i in range(n)]
             at += 2 * n
             {"M": out.moveTo, "L": out.lineTo, "C": out.cubicTo}[verb](*spots)
-        made.append(out)
+        made.append(Lined(out, path.wide) if isinstance(path, Lined) else out)
     return tuple(made)
+
+
+def _squeezed(paths: Iterable[QPainterPath], across: Callable[[float], float]) -> tuple[QPainterPath, ...]:
+    return _put(paths, lambda x, y: (across(x), y))
 
 
 @contextmanager
@@ -357,7 +401,11 @@ def steady():
     round thing that grows (bitfine cuts and flattens its shapes anew for each turn)."""
     was = {name: getattr(bitfine, name) for name in KEPT}
     laid, lidded = bitfine.Round.laid, bitfine._lidded
-    helmet, trunk, visor, shoe = was["_helmet"](35.0), was["_trunk"](17.5), was["_visor"](0.0), was["_shoe"](6.8)
+    trunk, visor, shoe = was["_trunk"](17.5), was["_visor"](0.0), was["_shoe"](6.8)
+    behind, collar = was["_tab"](bitfine.NEXT_HALF, 55 + bitfine.NEXT), was["_collar"](1.0, 0.0)
+    stroked, bitfine._stroked = bitfine._stroked, Lined
+    helmet, staff = was["_helmet"].__wrapped__(35.0), was["_staff"].__wrapped__(bitfine.BELOW)
+    bitfine._stroked = stroked
 
     def glow(p, x, y, r, colour, alpha, ry=None) -> None:
         if not isinstance(p, Pen):
@@ -376,8 +424,8 @@ def steady():
     def across_glass(turn: float) -> Callable[[float], float]:
         """Where the glass is on a head turned so far: its two sides, and all that lies on it between them."""
         front = bitfine.Round(35, bitfine.bitart.HEAD_DEPTH, turn)
-        left, right = front.x(30.0), front.x(80.0)
-        return lambda x: left + (x - 30.0) / 50.0 * (right - left)
+        left, right = front.x(29.0), front.x(81.0)
+        return lambda x: left + (x - 29.0) / 52.0 * (right - left)
 
     def fewer(e, side: int) -> QPainterPath:
         """An eye, every other point of it."""
@@ -386,7 +434,17 @@ def steady():
         return bitfine._shape([(s.x, s.y) for n, s in enumerate(spots) if n % 2 == 0 or n in (18, 19, 37)])
 
     bitfine._glow = glow
-    bitfine._helmet = lambda wide: _squeezed(helmet, lambda x: 55 + (x - 55) * wide / 35)
+    def turned_helmet(wide: float, tab: float = bitfine.TAB, half: float = bitfine.TAB_HALF) -> tuple[QPainterPath, ...]:
+        """The tab on it goes its own way as it turns."""
+        return _put(helmet, lambda x, y: (55 + (x - 55) * wide / 35 if y > 23.1 else 55 + tab + (x - 55 - bitfine.TAB) * half / bitfine.TAB_HALF, y))
+
+    bitfine._helmet = turned_helmet
+    bitfine._tab = lambda half, at: _squeezed(behind, lambda x: at + (x - 55 - bitfine.NEXT) * half / bitfine.NEXT_HALF)
+    bitfine._collar = lambda c, s: _squeezed(collar, lambda x: x * (44.5 * abs(c) + 27 * abs(s)) / 44.5)
+    bitfine._staff = lambda below: _put(staff, lambda x, y: (x, y * below / bitfine.BELOW if y > 0 else y))
+    bitfine._flame = lambda _flicker: (Burning(), *(QPainterPath() for _ in range(3)))
+    bitfine.RAGS = Whole(was["RAGS"])
+    bitfine.EYE = lit(was["EYE"], (110, 210, 255), 0.12)
     bitfine._trunk = lambda wide: _squeezed(trunk, lambda x: 55 + (x - 55) * wide / 17.5)
     bitfine._shoe = lambda wide: _squeezed(shoe, lambda x: x * wide / 6.8)
     bitfine._visor = lambda turn: _squeezed(visor, across_glass(turn))
@@ -402,6 +460,13 @@ def steady():
 
 class Parts(Drawing):
     """A pose that says, as it is painted, which part is which."""
+
+    def __init__(self, pose: Fine) -> None:
+        super().__init__(pose)
+        f, b = self.f, bitfine.bitart
+        for names, colour, share in (((b.BEACON_LIGHT, b.BEACON_SHINE), f.beacon_colour, 0.35 * f.beacon),
+                                     ((b.CHEST_LIGHT, b.CHEST_SHINE), f.chest_colour, 0.28 * f.chest)):
+            self.lit |= {name: lit(self.lit[name], colour, share) for name in names}
 
     def paint(self, pen: Pen, seen: Seen) -> None:
         self.legs_drawn = 0
@@ -447,6 +512,12 @@ class Parts(Drawing):
 
     def light(self, p: Pen) -> None:
         self.within(p, "head", ("light",), lambda: super(Parts, self).light(p))
+
+    def cape(self, p: Pen) -> None:
+        self.within(p, "body", ("cape",), lambda: super(Parts, self).cape(p))
+
+    def wand(self, p: Pen) -> None:
+        self.within(p, "body", ("wand",), lambda: super(Parts, self).wand(p))
 
     def prop(self, p: Pen) -> None:
         part = "head" if self.f.prop in ("bulb", "gear", "dots") else "floor" if self.f.prop == "laptop" else "body"
@@ -506,7 +577,7 @@ def ordered(frames: Sequence[Sequence[tuple]]) -> list[tuple]:
 
 
 def flames(gradients: dict[str, str], prefix: str) -> dict[str, str]:
-    """The two flames, drawn once each, that flicker by themselves."""
+    """The flames of its jetpack, two pictures, and its staff's, drawn once each, that flicker by themselves."""
     made = {}
     for verb, hot in (("f", True), ("g", False)):
         pen = Pen(gradients, prefix)
@@ -516,6 +587,16 @@ def flames(gradients: dict[str, str], prefix: str) -> dict[str, str]:
         values, long = FLICKER[hot]
         made[verb] = (f'<g><animateTransform attributeName="transform" type="scale" values="{values}" dur="{long}s" '
                       f'repeatCount="indefinite"/><g transform="translate(0-10.4)">{inner}</g></g>')
+    made["s"] = ""
+    lamp, white, light = bitfine.SPIRIT, (255, 255, 255), 0.14
+    for n in range(4):
+        pen = Pen(gradients, prefix)
+        for path, colour in zip(bitfine._flame(n), (bitfine.EDGE, *(QColor(*tone) for tone in (
+                lit(bitfine._mix(lamp, bitfine.FLAME_DARK, 0.35), lamp, light), lit(lamp, lamp, light), bitfine._mix(lamp, white, 0.8)))), strict=True):
+            bitfine._fill(pen, path, colour)
+        shown = ";".join("visible" if i == n else "hidden" for i in range(4))
+        made["s"] += (f'<g visibility="{"hidden" if n else "visible"}"><animate attributeName="visibility" calcMode="discrete" values="{shown}" '
+                      f'dur="{FLARES}s" repeatCount="indefinite"/>{"".join(still(s) for s in pen.shapes)}</g>')
     return made
 
 
@@ -523,7 +604,7 @@ def look_of(shape: Shape) -> str:
     """How a shape is filled or lined, as attributes."""
     tone = "#" + "".join(f"{round(v):02x}" for v in shape.tone) if shape.paint == "tone" else f"url(#{shape.paint})"
     if not shape.wide:
-        return f' fill="{tone}"'
+        return f' fill="{tone}"' + (' fill-rule="evenodd"' if shape.odd else "")
     return (f' fill="none" stroke="{tone}" stroke-width="{num(shape.wide)}" stroke-linejoin="round"'
             + (' stroke-linecap="round"' if shape.cap == "round" else ""))
 
@@ -581,8 +662,9 @@ def piece_of(track: Track, clock: Clock, burning: dict[str, str]) -> tuple[str, 
     else:
         parts, closed = "", not first.wide or first.verbs.endswith("C") and first.points[:2] == first.points[-2:]
         points = held([None if s is None else s.points for s in shapes])
-        if any(abs(a - b) > NEAR / 2 for value in points for a, b in zip(value, points[0], strict=True)):
-            parts += clock.animate("d", points, NEAR, lambda value: words_of(first.verbs, value, closed, 1))
+        near = LOOSE.get(first.key[0], NEAR)
+        if any(abs(a - b) > near / 2 for value in points for a, b in zip(value, points[0], strict=True)):
+            parts += clock.animate("d", points, near, lambda value: words_of(first.verbs, value, closed, 1))
         if first.tone:
             tones = held([None if s is None else s.tone for s in shapes])
             if any(abs(a - b) > 5 for value in tones for a, b in zip(value, tones[0], strict=True)):
@@ -619,7 +701,7 @@ def film(frames: Sequence[Seen], fps: float, prefix: str = "b", slack: Sequence[
     """Bit's frames as one moving drawing. (The gradients it needs, itself.) slack: where it is seen small, a frame may
     be that many times further off."""
     clock, gradients = Clock(len(frames), fps, slack), {}
-    burning = flames(gradients, prefix) if any(seen.jet for seen in frames) else {}
+    burning = flames(gradients, prefix)
     drawn: list[dict[tuple, Shape]] = []
     with steady():
         for seen in frames:

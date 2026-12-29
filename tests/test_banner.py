@@ -2,6 +2,7 @@
 
 import importlib
 import os
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -22,6 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 import banner_svg as B
 from PySide6.QtGui import QColor
 
+from tabmancer.desktop import bitfine as F
 from tabmancer.desktop import jobgear
 from tabmancer.desktop.pixelpictures import Square
 
@@ -50,3 +52,31 @@ def test_every_message_is_through_before_it_begins_anew(scene, drawn):
     for one in ways:
         said, times = one.get("values").split(";"), [float(t) for t in one.get("keyTimes").split(";")]
         assert len(said) == len(times) and times == sorted(times) and times[0] == 0 and said[0] == said[-1] == "M0 0"
+
+
+@pytest.fixture(scope="module")
+def whole(tmp_path_factory):
+    """The banner as its script makes it."""
+    out = tmp_path_factory.mktemp("banner") / "banner.svg"
+    B.main(out)
+    return out.read_text(encoding="utf-8")
+
+
+def test_the_script_makes_the_whole_banner_with_the_robot_of_now(whole):
+    drawn = {tone for tone in re.findall(r'(?:fill|stroke)="(#[0-9a-f]{6})"', whole)}
+    ET.fromstring(whole)
+    assert len(whole) < 1_500_000
+    for part, tone in (("cape", F.CAPE), ("its hem", F.HEM), ("staff", F.BONE)):
+        assert QColor(*tone).name() in drawn, part
+    assert whole.count(f'dur="{B.bit_vectors.FLARES}s"') >= 4  # its staff's flame, flickering
+
+
+def test_the_banner_in_the_docs_is_the_robot_of_now():
+    assert QColor(*F.CAPE).name() in (SCRIPTS.parent / "docs" / "banner.svg").read_text(encoding="utf-8")
+
+
+def test_drawing_it_as_vectors_leaves_the_windows_own_as_it_was():
+    names = [*B.bit_vectors.KEPT, "_stroked"]
+    was = [getattr(F, name) for name in names]
+    B.bit_vectors.film([B.Seen(F.Fine(), jet=1.0), B.Seen(F.Fine(turn=40.0, ghost=1.0))], 30)
+    assert [getattr(F, name) for name in names] == was
