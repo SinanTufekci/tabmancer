@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -12,7 +13,8 @@ from pathlib import Path
 from typing import TypeVar
 
 OLD_NAMES = ("antyard", "ccharbor", "ccrestore")  # tabmancer's names before, newest first
-NOT_SAVED = "Not saved: config.json could not be read, so it was left as it is."  # merge_json refused
+NOT_SAVED = ("Not saved: config.json could not be read, or another tabmancer was changing it. It is as it was: "
+             "try again in a moment.")  # merge_json refused
 
 
 def config_dir() -> Path:
@@ -47,6 +49,7 @@ BUSY_TRIES = 40
 BUSY_WAIT = 0.025
 UI_TRIES = 4  # on a UI thread: a held lock or file waited for ~75 ms, not BUSY_TRIES' ~1 s (the window freezes)
 _HELD: list[Path] = []  # the locks this process holds now (locked): kept fresh while it waits inside one
+_MINE = threading.local()  # .names: the files whose lock this very thread holds (change_json within locked)
 
 
 def _freshen() -> None:
@@ -164,14 +167,21 @@ def locked(name: str, tries: int | None = None) -> Iterator[None]:
             raise Busy(f"another tabmancer process is changing {name}")
         time.sleep(BUSY_WAIT)
     _HELD.append(path)
+    mine = _MINE.names = [*getattr(_MINE, "names", ()), path]
     try:
         yield
     finally:
         _HELD.remove(path)
+        _MINE.names = mine[:-1]
         try:
             path.unlink()
         except OSError:
             pass  # taken over as stale meanwhile, or held: it goes stale
+
+
+def tries_here() -> int:
+    """How often a lock is tried on this thread: the main one may be a window's, and only waits a moment."""
+    return UI_TRIES if threading.current_thread() is threading.main_thread() else BUSY_TRIES
 
 
 Kept = TypeVar("Kept", dict, list)
@@ -203,7 +213,22 @@ def kept_json(name: str, tries: int | None = None, kind: type[Kept] = dict, asid
 
 
 def change_json(name: str, change: Callable[[dict], object]) -> bool:
-    """A saved dict changed in place by change, under merge_json's rule: False when it was not saved."""
+    """A saved dict changed in place by change, under merge_json's rule: False when it was not saved.
+
+    Read, changed and written under the file's lock (locked): two tabmancers that changed one setting each at the same
+    moment both wrote back what they had read, and one of the two was gone, though both had been told it was saved. The
+    lock is held for milliseconds; the main thread, which may be a window's, waits for it UI_TRIES at most, any other
+    BUSY_TRIES: False then. A caller that holds the lock already changes the file within it."""
+    if config_dir() / f"{name}.lock" in getattr(_MINE, "names", ()):
+        return _change(name, change)
+    try:
+        with locked(name, tries_here()):
+            return _change(name, change)
+    except Busy:
+        return False
+
+
+def _change(name: str, change: Callable[[dict], object]) -> bool:
     saved = kept_json(name)
     if saved is None:
         return False
@@ -219,5 +244,5 @@ def merge_json(name: str, **keys: object) -> bool:
     """Set these keys in a saved dict, keeping the rest of it. Refused (False) when the file is there
     but could not be read, or holds no dict: writing the keys alone would wipe whatever else it holds
     (config.json keeps the theme, Bit, the split and the sessions to continue side by side). False too
-    when the write fails."""
+    when the write fails, or another tabmancer is changing the file and does not come to an end (change_json)."""
     return change_json(name, lambda saved: saved.update(keys))

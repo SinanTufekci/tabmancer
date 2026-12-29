@@ -637,7 +637,8 @@ def m_opens(choice: str) -> int:
         return 1
     print(f"--m-opens is deprecated: it sets only what M in the terminal dashboard ({PROG} {shortcuts.TERMINAL}) "
           "opens; M in the window opens its own monitor.", file=sys.stderr)
-    merge_json("config.json", monitor=choice)
+    if not _said_unless(merge_json("config.json", monitor=choice)):
+        return 1
     if choice == "terminal":
         print("M in the dashboard opens the team's monitor in a terminal window.")
     elif desktop.available():
@@ -1039,11 +1040,11 @@ def manage_clis(action: str | None, names: list[str]) -> None:
     if action == "main":
         if len(names) != 1 or names[0] not in clis.MAINS:
             sys.exit(f"Name one of: {', '.join(clis.MAINS)} (Codex has no background run tabmancer can use)")
-        clis.set_main(names[0])
+        _said_unless(clis.set_main(names[0]) == names[0])
     elif action:
         on = set(clis.enabled())
         on = on | set(names) if action == "enable" else on - set(names)
-        clis.set_enabled(sorted(on))
+        _said_unless(set(clis.set_enabled(sorted(on))) == (on or set(clis.DEFAULT)))
     on = clis.enabled()
     for cli in clis.CLIS.values():
         where = clis.installed(cli.name) or "not found on PATH"

@@ -3,7 +3,7 @@ starts without one. A team you gave none has the one Space hands it (desktop/gra
 
 from __future__ import annotations
 
-from .config import kept_json, write_json
+from .config import Busy, kept_json, locked, tries_here, write_json
 
 FILE = "tints.json"
 # What there is to choose from. None reads as a state's or as what is chosen, and a team's name in any of them is
@@ -51,6 +51,14 @@ def _read(saved: dict) -> dict[str, tuple[str, str]]:
 
 
 def _change(team: str, row: dict | None) -> bool:
+    try:
+        with locked(FILE, tries_here()):  # another tabmancer may be giving another team its colour
+            return _changed(team, row)
+    except Busy:
+        return False
+
+
+def _changed(team: str, row: dict | None) -> bool:
     saved = kept_json(FILE, aside=True)
     if saved is None:
         return False

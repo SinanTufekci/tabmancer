@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import NamedTuple
 
-from .config import merge_json, read_json
+from .config import change_json, merge_json, read_json
 from .wrapstory import DAYS, LONG, MONTH, SHOWS, WEEK, finished, turn
 
 FRIDAY, HOUR = 4, 12  # until you choose; it is said from noon on
@@ -164,17 +164,20 @@ def told(now: datetime) -> bool:
 # --- what was shown, and what is new ----------------------------------------------------------------------------
 
 
-def _rows(period: str) -> dict[date, dict]:
-    saved = read_json(SEEN)
+def _rows(period: str, saved: object = None) -> dict[date, dict]:
+    saved = read_json(SEEN) if saved is None else saved
     rows = saved.get(period) if isinstance(saved, dict) else None
     return {day: row for words, row in (rows if isinstance(rows, dict) else {}).items()
             if (day := _date(words)) is not None and isinstance(row, dict)}
 
 
 def _keep(period: str, ended: date, **what: str) -> bool:
-    rows = _rows(period)
-    rows[ended] = rows.get(ended, {}) | what
-    return merge_json(SEEN, **{period: {day.isoformat(): rows[day] for day in sorted(rows)[-KEEP:]}})
+    def change(saved: dict) -> None:  # what is there now, not what was read a moment ago
+        rows = _rows(period, saved)
+        rows[ended] = rows.get(ended, {}) | what
+        saved[period] = {day.isoformat(): rows[day] for day in sorted(rows)[-KEEP:]}
+
+    return change_json(SEEN, change)
 
 
 def show_of(ended: date, period: str = WEEK) -> str:

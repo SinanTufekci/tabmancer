@@ -754,7 +754,7 @@ def tell_lead(team: teams.Team, sessions: dict[str, Session | None], note: str, 
 
 LIMIT_MARGIN = timedelta(minutes=1)  # continue this long after a limit lifts, to be sure it has
 ARMED_UNSAVED = Note("The sessions to continue at their reset could not be saved: config.json could not be read, "
-                     "so it was left as it is. They still continue while this dashboard is open.", "warning", 15)
+                     "or another tabmancer was changing it. They still continue while this dashboard is open.", "warning", 15)
 NONE_STOPPED = Note("No session is stopped at a usage limit.", seconds=4)
 ARMED_OFF = Note("Sessions at a limit will not continue by themselves.", seconds=5)
 # Only the dashboard that acts (actor.py) continues sessions at their reset; one that watches says so.
