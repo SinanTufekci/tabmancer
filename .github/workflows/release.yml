@@ -32,6 +32,11 @@ jobs:
       - run: uv run ruff check .
       - run: uv run pytest -q -n auto --dist loadscope
       - run: uv build
+      - name: The wheel carries the four licence files
+        run: |
+          for file in LICENSE LICENSE-BIT LICENSE-ROBOT NOTICE; do
+            unzip -l dist/*.whl | grep -q "dist-info/licenses/$file$" || { echo "$file is not in the wheel"; exit 1; }
+          done
       - run: uv publish --trusted-publishing always
 
   setup:  # tabmancer-setup.exe, which tests.yml has tried on this commit
