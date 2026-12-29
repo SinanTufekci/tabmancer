@@ -319,9 +319,12 @@ class NoteCard(BesideCard):
         """Where it covers the fewest of the others, near its own head; there at once."""
         if self.body is None:
             return
-        size, a, b = self.body.sizeHint(), self.anchor, self.bounds
-        self.body.setFixedHeight(size.height())
-        wide, tall = self.body.width(), size.height()
+        a, b, wide = self.anchor, self.bounds, self.body.width()
+        self.col.activate()  # its words get their width, and with it as many lines as they need
+        self.note.said.fit()
+        self.col.activate()
+        tall = max(self.body.sizeHint().height(), self.col.totalHeightForWidth(wide))
+        self.body.setFixedHeight(tall)
 
         own = a.adjusted(-60, -8, 60, 32)  # its head and name
 

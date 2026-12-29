@@ -117,3 +117,23 @@ def _enter():
 
 def test_the_window_waits_for_nothing(qapp, win):  # noqa: F811
     until(qapp, lambda: not win.waiting)
+
+
+@pytest.mark.parametrize("size", ((1500, 900), (1280, 720)))
+def test_the_card_covers_no_other_face_and_its_lines_do_not_stick_together(qapp, win, size):  # noqa: F811
+    win.resize(*size)
+    qapp.processEvents()
+    sid = lone(win, "Rate limiting").session_id
+    says(lone(win, "Rate limiting"), "Should paid keys, the ones of the yearly plan too, get more than 60 requests a minute?",
+         works_on=False)
+    read(qapp, win)
+    win.canvas_answer("", sid)
+    card, space, canvas = win.note_card, win.teams.space, win.canvas
+    qapp.processEvents()
+    spot = card.geometry()
+    for one in space.head_rects(sid):
+        there = QRect(canvas.mapFromGlobal(space.mapToGlobal(one.topLeft())), one.size())
+        assert not spot.intersects(there.adjusted(20, 10, -20, -30)), "a face under the card"
+    assert canvas.rect().contains(spot)
+    said, source = card.note.said, card.note.source
+    assert source.y() >= said.geometry().bottom() and said.height() >= said.fontMetrics().lineSpacing() * 2 - 2
