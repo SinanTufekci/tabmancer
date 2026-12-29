@@ -1,5 +1,12 @@
 # Changelog
 
+## Next
+
+- **While you were away.** Come back after an hour or more and Bit says in one line what became of your sessions; a click shows it
+  all. After four hours a summary opens once by itself: who waits for you, answered right there, what was finished, with its
+  commits, and what is stuck, over a strip of the hours. `y` opens it any time. No model is asked and no quota is used, and
+  *Turn off* at its foot, or Settings, ends it.
+
 ## 0.7.2
 
 - **Improve (`Ctrl+E` in New) knows your project.** It sees the project's files and names the one your words speak of. Where the work
