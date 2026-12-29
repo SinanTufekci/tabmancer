@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import stats, summarize
-from .config import kept_json, read_json, write_json
+from .config import kept_json, locked, read_json, tries_here, write_json
 from .sessions import Session, _shorten, folder_key
 from .tokens import Report, duration, human
 
@@ -166,7 +166,8 @@ def key_for(sessions: list[Session], stats_report: Report, summaries: dict[str, 
 
 def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[str, dict] | None = None,
           *, project: str = "") -> dict:
-    """Have Claude write the report for the stats report's period; cached until it would change."""
+    """Have Claude write the report for the stats report's period; cached until it would change. One that could not be
+    kept (_keep) is given all the same, and nothing is said: it is paid for, and whoever asked shows or saves it."""
     summaries = summarize.load_cache() if summaries is None else summaries
     listed = [s for s in sessions.values() if not project or folder_key(s.cwd) == project]
     first = stats_report.first
@@ -187,23 +188,46 @@ def write(sessions: dict[str, Session], stats_report: Report, summaries: dict[st
     text = body + "\n"
     entry = {"text": text, "key": key, "days": stats_report.days, "first": first.isoformat(),
              "last": last.isoformat(), "model": MODEL, "at": datetime.now().isoformat(timespec="seconds")}
-    data = kept_json(FILE, aside=True)
-    if data is None:
-        return entry  # shown, not kept: written over, all the earlier ones would be gone
-    place = _cache_key(stats_report.days, whole=stats_report.whole, project=project)
-    before, earlier = data.get(place), data.get(EARLIER)
-    if isinstance(before, dict) and before.get("text"):  # the one it takes the place of is kept, to be read again
-        data[EARLIER] = [before | {"period": place}, *(earlier if isinstance(earlier, list) else [])][:KEPT]
-    data[place] = entry
-    write_json(FILE, data)
+    _keep(_cache_key(stats_report.days, whole=stats_report.whole, project=project), entry)
     return entry
 
 
+def _keep(place: str, entry: dict) -> bool:
+    """A report put with the others, one process at a time (config.locked; not while the model writes, which takes
+    minutes). False when it was not: another process held the file too long, or it could not be read or written.
+    It is left as it is then: written over, all the earlier ones would be gone."""
+    try:
+        with locked(FILE, tries_here()):
+            data = kept_json(FILE, aside=True)
+            if data is None:
+                return False
+            before, earlier = data.get(place), data.get(EARLIER)
+            if isinstance(before, dict) and before.get("text"):  # the one it takes the place of is kept, to be read again
+                data[EARLIER] = [before | {"period": place}, *(earlier if isinstance(earlier, list) else [])][:KEPT]
+            data[place] = entry
+            write_json(FILE, data)
+            return True
+    except OSError:  # config.Busy too
+        return False
+
+
 def save(entry: dict, folder: Path | None = None) -> Path:
-    """Write the report as Markdown next to your downloads."""
+    """Write the report as Markdown next to your downloads. Another report of the same dates (a project's own, or one
+    you have edited) is never written over: this one gets a number then, unless it is there word for word."""
     if folder is None:
         downloads = Path.home() / "Downloads"
         folder = downloads if downloads.is_dir() else Path.home()
-    path = folder / f"tabmancer-report-{entry['first']}-to-{entry['last']}.md"
-    path.write_text(entry["text"], encoding="utf-8")
-    return path
+    name, number = f"tabmancer-report-{entry['first']}-to-{entry['last']}", 1
+    while True:
+        path = folder / (f"{name}.md" if number == 1 else f"{name}-{number}.md")
+        try:
+            with path.open("x", encoding="utf-8") as file:  # made here or not at all: two at once take two names
+                file.write(entry["text"])
+            return path
+        except FileExistsError:
+            try:
+                if path.read_text(encoding="utf-8") == entry["text"]:
+                    return path
+            except (OSError, ValueError):
+                pass
+            number += 1

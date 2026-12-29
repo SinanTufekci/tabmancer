@@ -20,7 +20,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,7 +28,7 @@ from typing import BinaryIO
 from urllib.parse import unquote, urlparse
 
 from . import agystatus, asks, clis, teambus
-from .config import read_json, write_json
+from .config import kept_json, locked, read_json, tries_here, write_json
 from .sessions import (
     ACTION_MOST,
     Exit,
@@ -638,20 +638,23 @@ def _quota_from_payload(payload: bytes | bytearray | memoryview | None,
 
 
 def _note_limit_once(model: str, reset_local: datetime) -> None:
-    """Record a newly observed individual model quota exhaustion in agy_quota.json once per (model, reset)."""
+    """Record a newly observed individual model quota exhaustion in agy_quota.json once per (model, reset). One that
+    could not be kept (another process was changing the file) is tried again at the next look at the session."""
     if not model:
         return
     stamp = reset_local.isoformat(timespec="seconds")
     key = (model, stamp)
     if key in _noted_limits:
         return
+    try:
+        kept = note_out_of_quota(model, reset_local.astimezone(timezone.utc))
+    except (OSError, ValueError):
+        return
+    if not kept:
+        return
     if len(_noted_limits) >= 64:
         _noted_limits.clear()
     _noted_limits.add(key)
-    try:
-        note_out_of_quota(model, reset_local.astimezone(timezone.utc))
-    except (OSError, ValueError):
-        return
 
 
 def _experimental_telemetry() -> bool:
@@ -2044,22 +2047,35 @@ def load_quota() -> dict:
 
 
 def _save_quota(data: dict) -> None:
+    write_json(QUOTA_FILE, data, indent=1)
+
+
+def _change_quota(change: Callable[[dict], object]) -> dict | None:
+    """What is known of agy's quota read, changed in place by change and saved, one process at a time (config.locked):
+    agy's hooks, the dashboard and a team's bus all note here. What was saved, or None when it was not: another
+    process held the lock too long (UI_TRIES on the main thread), or the file could not be read or written. The file
+    is as it was then, and nobody is told: a note that is not kept costs one failed run at most."""
     try:
-        write_json(QUOTA_FILE, data, indent=1)
-    except OSError:
-        pass  # a note that is not kept costs one failed run at most
+        with locked(QUOTA_FILE, tries_here()):
+            if kept_json(QUOTA_FILE, aside=True) is None:
+                return None  # held, or not ours to write over
+            data = load_quota()
+            change(data)
+            _save_quota(data)
+            return data
+    except OSError:  # config.Busy too
+        return None
 
 
-def note_out_of_quota(model: str, resets: datetime | None = None, now: datetime | None = None) -> None:
+def note_out_of_quota(model: str, resets: datetime | None = None, now: datetime | None = None) -> bool:
     """Remember that a model failed on quota, until resets (or NOTED_FOR from now), or until a fresh
-    /usage read shows its quota has some left."""
+    /usage read shows its quota has some left. False when that could not be kept (_change_quota)."""
     model_id = chain_id(model) or (model or "").strip().lower()
     if not model_id:
-        return
+        return False
     now = now or datetime.now(timezone.utc)
-    data = load_quota()
-    data["out"][model_id] = (resets or now + NOTED_FOR).astimezone(timezone.utc).isoformat(timespec="seconds")
-    _save_quota(data)
+    until = (resets or now + NOTED_FOR).astimezone(timezone.utc).isoformat(timespec="seconds")
+    return _change_quota(lambda data: data["out"].update({model_id: until})) is not None
 
 
 def _captured(argv: list[str], timeout: float, env: dict[str, str] | None = None) -> tuple[int, str] | None:
@@ -2119,7 +2135,7 @@ def _run_usage(timeout: float) -> str | None:
 
 def refresh_quota(timeout: float = 25, now: datetime | None = None) -> bool:
     """Read agy's quota now and keep it for pick_model(). Blocks for a few seconds: never on the UI
-    thread. False when it could not be read (no agy, too old, or a table it did not recognise).
+    thread. False when it could not be read (no agy, too old, or a table it did not recognise) or kept.
     Callers at the same moment (the n dialog and the router, say) share one read: the others wait
     for it, no longer than their own timeout, and a read under REREAD_AFTER seconds old is not made
     again."""
@@ -2137,32 +2153,35 @@ def refresh_quota(timeout: float = 25, now: datetime | None = None) -> bool:
 
 
 def _refresh(timeout: float, now: datetime | None) -> bool:
+    noted = load_quota()["out"]  # before agy is asked: it takes seconds, and the file is not locked meanwhile
     said = _run_usage(timeout) or ""
     rows = parse_usage(said)
     now = now or datetime.now(timezone.utc)
-    data = load_quota()
+    read_at = now.isoformat(timespec="seconds")
     if not rows:
         if said.strip():  # agy answered, but not with a table this can read: said where the pick is
-            data["unreadable"] = now.isoformat(timespec="seconds")
-            _save_quota(data)
+            _change_quota(lambda data: data.update(unreadable=read_at))
         return False
-    data["read_at"] = now.isoformat(timespec="seconds")
-    data["rows"] = rows
-    data["unreadable"] = ""
 
     def still_out(model: str, until: str) -> bool:
         """A note holds until its time, unless a family named after the model shows some left: the
-        shared family having some says nothing of one model's own quota ("Individual quota reached")."""
+        shared family having some says nothing of one model's own quota ("Individual quota reached").
+        One made while agy was asked is newer than its table, which says nothing of it."""
         if (_utc(until) or now) <= now:
             return False
+        if noted.get(model) != until:
+            return True
         own = _families(model, rows) - {SHARED_FAMILY}
         shares = [_percent(remaining) for family, _, remaining, *_ in rows if family.strip() in own]
         return not shares or min(s or 0 for s in shares) <= 0
 
-    data["out"] = {model: until for model, until in data["out"].items() if still_out(model, until)}
-    _save_quota(data)
-    _keep_reading(data)
-    return True
+    def take(data: dict) -> None:
+        data.update(read_at=read_at, rows=rows, unreadable="",
+                    out={model: until for model, until in data["out"].items() if still_out(model, until)})
+
+    kept = _change_quota(take)
+    _keep_reading({"read_at": read_at, "rows": rows})  # a history of its own, kept either way
+    return kept is not None
 
 
 def _keep_reading(data: dict) -> None:
