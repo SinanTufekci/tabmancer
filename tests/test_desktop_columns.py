@@ -12,7 +12,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QLabel
 from test_desktop_main import (
@@ -23,11 +23,19 @@ from test_desktop_main import (
 )
 
 
+def later(ms: int) -> None:
+    """Waits ms, and as long again as a turn takes to come (0, or what tests/late_turns.py makes of it): the columns
+    are kept on a turn after Qt's layout."""
+    turn = QTimer()
+    turn.setInterval(0)
+    QTest.qWait(ms + turn.interval())
+
+
 @pytest.fixture
 def shown(qapp, window):  # noqa: F811
     opened = window(width=1660, view=None)
     read(qapp, opened)
-    QTest.qWait(50)
+    later(50)
     return opened
 
 
@@ -38,7 +46,7 @@ def widths(shown) -> dict[str, int]:
 def wide(shown, *ways: int) -> dict[str, int]:
     for way in ways:
         shown.resize(way, 950)
-        QTest.qWait(20)
+        later(20)
     assert shown.width() == ways[-1]
     return widths(shown)
 
@@ -91,9 +99,9 @@ def drag(shown, by: int) -> None:
     at = dock.mapTo(shown, QPoint(dock.width() + 1, dock.height() // 2))
     QTest.mousePress(shown, Qt.MouseButton.LeftButton, pos=at)
     QTest.mouseMove(shown, at + QPoint(by, 0))
-    QTest.qWait(50)
+    later(50)
     QTest.mouseRelease(shown, Qt.MouseButton.LeftButton, pos=at + QPoint(by, 0))
-    QTest.qWait(50)
+    later(50)
 
 
 def test_a_width_given_by_hand_is_the_one_it_goes_back_to(shown):
@@ -110,14 +118,14 @@ def test_a_width_given_by_hand_is_the_one_it_goes_back_to(shown):
 def test_a_panel_closed_or_shown_again_starts_from_the_widths_it_leaves(shown):
     for name in ("Teams", "Preview"):
         shown.docks[name].hide()
-    QTest.qWait(50)
+    later(50)
     alone = widths(shown)
     assert "Teams" not in alone
     wide(shown, 1130)
     assert wide(shown, 1660) == alone
     for name in ("Teams", "Preview"):
         shown.docks[name].show()
-    QTest.qWait(50)
+    later(50)
     again = widths(shown)
     assert wide(shown, 1130, 1660) == again
 
@@ -127,5 +135,5 @@ def test_the_canvas_window_has_no_columns_to_keep(qapp, window):  # noqa: F811
     read(qapp, opened)
     opened.resize(1130, 950)
     opened.resize(1660, 950)
-    QTest.qWait(20)
+    later(20)
     assert opened.columns.yours is None
