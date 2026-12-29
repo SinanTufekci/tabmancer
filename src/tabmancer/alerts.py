@@ -233,6 +233,8 @@ def team_events(states: dict, seen: dict[str, Counter]) -> tuple[list[Event], di
     out: list[Event] = []
     now_seen: dict[str, Counter] = {}
     for name, state in states.items():
+        if not state.heard:  # what was said is still being read
+            continue
         before = seen.get(name)
         if before is not None:
             known = Counter(before)
