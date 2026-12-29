@@ -13,6 +13,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Generator
 from datetime import date, timedelta
 from functools import partial
@@ -39,6 +40,9 @@ COLLECT_MS = 1000  # how often the GUI thread looks whether Python's cycle colle
 # counts no older generation (its get_threshold is (2000, 10, 0) and get_count's last stays 0).
 MIDDLE_EVERY = 10
 FULL_EVERY = 100
+# Seconds from what was loaded set aside (Collector.loaded) to it being looked through again in a quiet moment: the first
+# time soon, the days kept back and the rest read by then, later once an hour.
+LOOK_SOON, LOOK_AGAIN = 60.0, 3600.0
 
 
 class Collector(QObject):
@@ -48,7 +52,11 @@ class Collector(QObject):
     (Windows CI, 2026-11-26). So from the first window to the last automatic collection is off, and a timer
     here collects the youngest generation once it is past its threshold (pyqtgraph's GarbageCollector), the
     older ones as often as gc would (MIDDLE_EVERY, FULL_EVERY); the last window gone (closed, or deleted
-    unclosed), all is collected here and it is as it was."""
+    unclosed), all is collected here and it is as it was.
+
+    What the first reading loaded is set aside (gc.freeze, as app.settle_memory): a million objects of sessions and token
+    counts, which the first middle collection and every full one walked, 150 to 380 ms without a frame. A cycle among them
+    let go of later is found when they are looked through again, in a moment nobody sees it (quiet)."""
 
     def __init__(self, app: QObject) -> None:
         super().__init__(app)
@@ -56,6 +64,7 @@ class Collector(QObject):
         self.made = 0
         self.was_on = True
         self.young = 0  # the youngest generation's collections here
+        self.look_at: float | None = None  # when what is set aside may be looked through again; None: nothing is
         self.timer = QTimer(self)
         self.timer.setInterval(COLLECT_MS)
         self.timer.timeout.connect(self.check)
@@ -79,9 +88,28 @@ class Collector(QObject):
         self.held.discard(key)
         if not self.held:
             self.timer.stop()
+            if self.look_at is not None:
+                self.look_at = None
+                gc.unfreeze()
             gc.collect()
             if self.was_on:
                 gc.enable()
+
+    def loaded(self) -> None:
+        """All is read: what is there now stays, and is set aside. Once, while a window is up."""
+        if self.held and self.look_at is None:
+            self._set_aside(LOOK_SOON)
+
+    def quiet(self) -> None:
+        """Nothing moves and nobody is at the window: the moment to look through what is set aside, if it is due."""
+        if self.look_at is not None and time.monotonic() >= self.look_at:
+            self._set_aside(LOOK_AGAIN)
+
+    def _set_aside(self, again: float) -> None:
+        gc.unfreeze()
+        gc.collect()  # first, so that no garbage is kept
+        gc.freeze()
+        self.look_at = time.monotonic() + again
 
     def check(self) -> None:
         """The youngest generation collected once it is past its threshold; with it, every MIDDLE_EVERY-th time
