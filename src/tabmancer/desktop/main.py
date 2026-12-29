@@ -99,6 +99,7 @@ from .. import (
     actor,
     alerts,
     asking,
+    awaysum,
     backgroundwords,
     clis,
     commands,
@@ -146,6 +147,8 @@ from ..teamforms import JoinTeam, TellTeam
 from ..wrapstory import Story
 from . import (
     actmenu,
+    awaycard,
+    awaydesk,
     bitpet,
     bitsays,
     commandbar,
@@ -176,6 +179,7 @@ from . import (
     wrapday,
 )
 from .arrangepanel import ArrangeMenu, ArrangePanel
+from .awaydesk import AwayDesk
 from .backgrounds import OPEN, BackgroundDialog, Jobs
 from .bands import Bands
 from .bitspeech import Spoken
@@ -227,6 +231,7 @@ TICK_MS = 100  # the live dot breathes and the clock goes on
 # percentile, 124 at worst), at 1 ms 32 (47), the count itself no slower; shorter still slows the count.
 SWITCH_SECONDS = 0.001
 INFO_LEAST = 20  # characters the info line keeps before the accounts give way
+CARD_FRAMES = 48  # Bit's, at the most, on its way to the card in the window's middle
 ASK_AFTER_MS = 600  # the day of your Wrapped is asked for this long after the tour, or the card before it
 UPDATE_WAIT_MS = 2000  # how often one that is ready looks whether something here is still unfinished
 IN_TRAY = "tabmancer_in_tray"  # a window of the window's that went to the tray with it
@@ -241,7 +246,7 @@ NOT_WOKEN = {wake.NOT_WINDOWS: "only on Windows", wake.NOT_SURE: "its tab is not
 LEFT_OUT = {"t", "M"}
 # The dashboard's keys that work here (KEYS names them all); the rest are greyed, saying why (done_where).
 HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X", "f", "Tab", "Esc", "Enter", "m",
-        "j", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
+        "y", "j", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
 # The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between; T, the
 # Teams panel holds the teams (the terminal's list of them), and T again there makes a new one.
 OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
@@ -259,7 +264,7 @@ MENU_WORDS = {
     "f": "Pin it above the rest, or unpin it", "p": "Write to it", "j": "Go to the next that needs you",
     "h": "Hand it over to a fresh session", "r": "Rename it", "c": "Continue those stopped at a limit", "s": "Summarize it (on a team: start it)",
     "n": "New session", "g": "Change the team's goal", "l": "Switch to Live, or back", "u": "Stats and the report",
-    "W": "Wrapped: your week as a film", "T": "Teams: to the front, then a new one", "V": "The preview beside the list, or under it",
+    "W": "Wrapped: your week as a film", "y": "While you were away", "T": "Teams: to the front, then a new one", "V": "The preview beside the list, or under it",
     "o": "Open a workspace, or delete one", "A": "Claude accounts: sign in with another", "b": "Bit: lively, calm, or away",
     "?": "All keys", "Esc": "Clear the filter, or quit"}
 TEAM_GROUP = "The team"
@@ -270,8 +275,10 @@ TEAM_GROUP = "The team"
 TEAM_KEYS = [*(entry for entry in dict(MONITOR_KEYS)[TEAM_GROUP] if entry[0] in {"g", "d", "H"}),
              ("Del", "delete_team", teamkeys.DELETE_KEY)]
 AFTER_SESSION = [group for group, _ in KEYS].index("Work with a session") + 1
-WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for key, action, words in entries
-                        if key not in LEFT_OUT])
+# y, the window's own too: beside W, among the views.
+AWAY_KEY = ("y", "away", "while you were away: who waits for you, what was finished and what is stuck since you left")
+WINDOW_KEYS = [(group, [(key, action, OWN_WORDS.get(key, words)) for one in entries
+                        for key, action, words in ((one, AWAY_KEY) if one[0] == "W" else (one,)) if key not in LEFT_OUT])
                for group, entries in [*KEYS[:AFTER_SESSION], (TEAM_GROUP, TEAM_KEYS), *KEYS[AFTER_SESSION:]]]
 # The window's own keys, no dashboard's in the terminal: bound beside the menus (build_menus), first in the ? list.
 OWN_GROUP = "This window"
@@ -341,6 +348,9 @@ PEEK_NAMES_TIP = ("While the window is away, Bit's card at the taskbar says who 
 # Settings ▸ Your Wrapped: the day it comes (wrapdays)
 WRAPPED_DAY = "Your Wrapped"
 WRAPPED_DAY_TIP = "The day of the week your Wrapped comes; every fourth brings your month too"
+# Settings ▸ While you were away: the summary that opens by itself (awaysum)
+AWAY_TIP = ("After 4 hours away or more, what was finished and who waits for you opens by itself, once; after an hour Bit says a "
+            "line. Off: only when you press y")
 # Settings ▸ Special message animations: flowing's special ways
 SPECIALS = "Special message animations"
 SPECIALS_TIP = ("In Space a message now and then becomes something small on its way: a flag for work that is done, a train for a "
@@ -976,6 +986,7 @@ class MainWindow(QMainWindow):
         self.inbox.sent.connect(self.teams.space.shoot_to_session)
         self.inbox.tab_wanted.connect(self.note_to_tab)
         self.inbox.open_wanted.connect(self.note_to_open)
+        self.away = AwayDesk(self)
         self.canvas.preview_closed.connect(self.talk_closed)
         self.teams.space.set_guests(self.bit_over_space)
         self.canvas.bottom_hud.new_session.connect(self.new_sessions_key)
@@ -1256,7 +1267,7 @@ class MainWindow(QMainWindow):
                  "A": self.accounts_key, "w": self.save_workspace_key, "o": self.open_workspace_key,
                  "n": self.new_sessions_key, "s": self.start_key, "g": self.goal_key, "d": self.remove_key,
                  "H": self.member_handover_key, "c": self.continue_key, "u": self.stats_key,
-                 "W": self.wrapped_key, "b": self.bit_key, "Del": self.delete_team_key}
+                 "W": self.wrapped_key, "y": self.away.key, "b": self.bit_key, "Del": self.delete_team_key}
         self.menus_by_group = {}
         for group, keys in WINDOW_KEYS:
             menu = bar.addMenu(MENUS.get(group, group))
@@ -1339,6 +1350,13 @@ class MainWindow(QMainWindow):
         self.waking.setStatusTip(WAKING_TIP)
         self.waking.triggered.connect(self.set_waking)
         settings.addAction(self.waking)
+        self.away_action = QAction(awaycard.TITLE, self)
+        self.away_action.setCheckable(True)
+        self.away_action.setChecked(awaysum.on())
+        self.away_action.setToolTip(AWAY_TIP)
+        self.away_action.setStatusTip(AWAY_TIP)
+        self.away_action.triggered.connect(self.away.switch)
+        settings.addAction(self.away_action)
         self.permitting = QAction(permitswitch.SWITCH, self)
         self.permitting.setCheckable(True)
         self.permitting.setChecked(not self.demo and asking.permits_on())
@@ -1432,6 +1450,7 @@ class MainWindow(QMainWindow):
         for thread in (self.reader, self.indexer, self.looker):
             if thread is not None:
                 thread.join(seconds)
+        self.away.settle(seconds)
         self.hours.settle(seconds)
         self.opener.settle(seconds)
         self.renamer.settle(seconds)
@@ -1512,6 +1531,7 @@ class MainWindow(QMainWindow):
             self.say_note(came_up.words, came_up.seconds or 4, came_up.severity)
         self.refilter()
         self.hours.refresh(snap, self.engine.state.acts and not self.demo)
+        self.away.refresh(snap)
         self.pick_new_team()
         if starting:
             self.loaded()
@@ -2406,6 +2426,9 @@ class MainWindow(QMainWindow):
     def bubble_picked(self, session_id: str) -> None:
         """A click on what Bit says of a session: its note, where it calls by one; else in Space its head, or its row or card."""
         self.bubble_heard()
+        if session_id == awaydesk.LINK:
+            self.away.open_line()
+            return
         if session_id == alerts.WRAPPED:  # it said that your week is ready
             self.peek_wrapped()
             return
@@ -2415,7 +2438,14 @@ class MainWindow(QMainWindow):
             self.inbox.show(session_id)
         elif self.in_canvas_space():
             self.activity_picked(session_id, False)
-        elif not self.reveal(session_id) and self.narrowed():
+        else:
+            self.show_in_list(session_id)
+
+    def show_in_list(self, session_id: str) -> None:
+        """Its card or row picked and in view, the list in front of Space and unnarrowed where it takes that."""
+        if self.in_canvas_space():
+            self.canvas.set_mode("list")
+        if not self.reveal(session_id) and self.narrowed():
             self.clear_filters()
             self.reveal(session_id)
 
@@ -3850,6 +3880,8 @@ class MainWindow(QMainWindow):
         if self._tour is not None and self._tour.isVisible():
             self._tour.reposition()
         self.place_update_card()
+        if hasattr(self, "away") and self.away.card is not None:
+            self.away.card.place()
 
     def start_tour(self) -> None:
         """The Quick Tour over the window, from its first card; in the canvas window over Space, which it speaks of. A card
@@ -4065,6 +4097,24 @@ class MainWindow(QMainWindow):
             pet.life.run_to((edge.holds(edge.right - 2), edge.y), "wave")
             pet.resume()
 
+    def bit_to_card(self, panel: QWidget) -> None:
+        """Bit onto the upper edge of the card in the window's middle: by jetpack, or calm and still at once."""
+        pet = self.pet
+        if pet.way == "away" or not pet.isVisible() or pet.settle_in() is None or pet.life.holding():
+            return
+        if teamgraph.motion() != "full":
+            pet.wait_on(panel, 0.86)
+            pet.draw()
+            return
+        pet.life.set_ledges(pet.ledges())
+        edge = next((ledge for ledge in pet.life.ledges if ledge.name == panel.objectName()), None)
+        if edge is not None:
+            life = pet.life
+            life.goal, life.ahead, life.then, life.pace = None, None, "wave", "hurry"
+            life.hop_to((edge.holds(edge.left + 0.86 * (edge.right - edge.left)), edge.y), edge.name, jetpack=True)
+            life.left = life.hop_for = min(life.left, CARD_FRAMES)
+            pet.resume()
+
     def bit_seated(self, seated: bool) -> None:
         """Bit in the card, and the window's own out of sight; or it is back, where the card's edge was."""
         card, pet = self._update_card, self.pet
@@ -4109,6 +4159,10 @@ class MainWindow(QMainWindow):
             return "It goes in once the handover is done."
         if any(asked.isVisible() for asked in self.findChildren(QDialog)):
             return "It goes in once the window you have open is closed."
+        return "It goes in once you are done typing." if self.typing() else ""
+
+    def typing(self) -> bool:
+        """Whether something half written stands in this window or one of its others."""
         # Where the keys were last in each window, not QApplication's: that one is empty while you are in another program,
         # and half an answer stands here all the same. The two for a message count without the keys too: a click on the map
         # takes them. What only narrows a list is no answer, and may stand there for hours.
@@ -4121,8 +4175,8 @@ class MainWindow(QMainWindow):
             words = (typed.text() if isinstance(typed, QLineEdit) and not isinstance(typed, FilterBox) and not typed.isReadOnly() else
                      typed.toPlainText() if isinstance(typed, (QPlainTextEdit, QTextEdit)) and not typed.isReadOnly() else "")
             if words.strip():
-                return "It goes in once you are done typing."
-        return ""
+                return True
+        return False
 
     def update_goes_on(self) -> None:
         """Every few seconds while a version that is ready waits: in, once nothing is unfinished."""
@@ -4575,6 +4629,9 @@ class MainWindow(QMainWindow):
     def canvas_extra_floors(self) -> list[tuple[str, QRect, int, tuple[int, int]]]:
         """Extra canvas perches (team cluster headers are intentionally excluded so Bit never blocks them): the upper
         edge of the update's card."""
+        if hasattr(self, "away") and self.away.card is not None:  # over all the others while it is open
+            at = self.away.card.at
+            return [(awaycard.NAME, at, at.top(), (at.left() + 8, at.right() - 8))]
         card = self._update_card
         if card is None or not card.isVisible() or card.scene is not None:
             return []
@@ -5448,6 +5505,7 @@ class MainWindow(QMainWindow):
             self.save_canvas_prefs()
         if self.looker is not None:
             self.looker.join(LOOK_WAIT)  # a look under way could take the lock just as it goes
+        self.away.close()
         self.hours.close()  # before the lock goes: it writes only while this window acts
         self.engine.unmount()  # a real quit, never the tray: the actor lock goes, for another dashboard to take
         if self.tray is not None:
