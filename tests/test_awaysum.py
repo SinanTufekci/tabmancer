@@ -203,3 +203,36 @@ def test_what_passed_while_it_was_switched_off_is_not_opened_when_it_is_switched
     assert window.at(1, front=True) == ""  # back after three days, switched off: nothing
     assert awaysum.set_on(True)
     assert window.at(0.9) == ""  # that absence is over and gone
+
+
+def untouched(window: Window, from_hours: float, to_hours: float) -> None:
+    """The window left as it is, in front, its readings going on: more often than what would read as sleep."""
+    window.now = window.world.ago(from_hours).timestamp()
+    end = window.world.ago(to_hours).timestamp()
+    while window.now < end:
+        window.now = min(window.now + 25, end)
+        window.reader.look(window.snap)
+
+
+def test_a_window_in_front_all_night_and_not_touched_is_time_away_all_the_same(world):
+    awayworld.night_team_done(world)
+    window = Window(world)
+    window.at(8.9, front=True)  # after your last prompt of the night
+    window.reader.touched()
+    untouched(window, 8.9, 1.5)
+    window.now = world.ago(1.5).timestamp()
+    window.reader.touched()
+    assert window.watch.look(window.snap)[0] == awaysum.OPEN
+    told = window.watch.look(window.snap)[1]
+    assert told.start == world.ago(8.9).timestamp() + 15 * 60  # you are there for so long after a touch
+    assert told.back == world.ago(1.5).timestamp()
+
+
+def test_fifty_minutes_of_only_reading_are_no_time_away(world):
+    awayworld.night_team_done(world)
+    window = Window(world)
+    window.at(1, front=True)
+    window.reader.touched()
+    untouched(window, 1, 10 / 60)
+    window.reader.touched()
+    assert window.watch.look(window.snap) == ("", None)
