@@ -7,7 +7,7 @@ import contextlib
 import functools
 import math
 from collections.abc import Iterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QTransform
@@ -42,17 +42,50 @@ FROST = (190, 214, 240)
 LILAC = (220, 214, 246)
 
 
+@dataclass(frozen=True)
+class Suit:
+    """The colours of a necromancer: its body's tint, its cape (its ground, its folds, its hem), the spirit's light, its
+    staff, the line round every part, and its eyes."""
+    body: Colour | None = LILAC
+    cape: tuple[Colour, Colour, Colour] = (CAPE, CAPE_DARK, CAPE_LIT)
+    spirit: Colour = (150, 250, 205)  # paler than the green of a turn that is over
+    bone: tuple[Colour, Colour] = ((226, 218, 200), (164, 152, 140))
+    edge: tuple[int, int, int, int] | None = None
+    eye: Colour | None = None
+
+
+GREEN, VIOLET = (150, 250, 205), (200, 160, 255)
+SUITS = {
+    "R1": Suit(),
+    "R2": Suit(None, ((92, 76, 176), (60, 48, 124), (132, 114, 216))),
+    "R3": Suit((246, 234, 210), ((122, 62, 112), (82, 38, 78), (166, 96, 152))),
+    "R4": Suit((92, 98, 112), edge=(176, 184, 204, 235)),
+    "R5": Suit(None, ((24, 104, 108), (14, 66, 72), (64, 156, 156)), VIOLET),
+    "R6": Suit((244, 243, 236), ((66, 72, 128), (42, 46, 88), (128, 220, 190))),
+}
+
+
 @contextlib.contextmanager
-def painted(tint: Colour | None) -> Iterator[None]:
-    """Its white parts in another tint while this lasts."""
-    was = {name: getattr(bitart, name) for name in WHITES}
+def painted(tint: Colour | Suit | None) -> Iterator[None]:
+    """Its white parts in another tint while this lasts, or all of it in a suit."""
+    suit = tint if isinstance(tint, Suit) else None
+    white = suit.body if suit else tint
+    was = {name: getattr(bitart, name) for name in (*WHITES, "EYE")}
+    own = {name: globals()[name] for name in ("CAPE", "CAPE_DARK", "CAPE_LIT", "SPIRIT", "BONE", "BONE_SHADE", "EDGE")}
     try:
-        for name, colour in was.items() if tint else ():
-            setattr(bitart, name, tuple(min(255, round(a * b / 240)) for a, b in zip(colour, tint, strict=True)))
+        for name in WHITES if white else ():
+            setattr(bitart, name, tuple(min(255, round(a * b / 240)) for a, b in zip(was[name], white, strict=True)))
+        if suit:
+            globals().update(zip(own, (*suit.cape, suit.spirit, *suit.bone, own["EDGE"]), strict=True))
+            bitart.EYE = suit.eye or was["EYE"]
+            if suit.edge:
+                globals()["EDGE"] = bitfine.EDGE = QColor(*suit.edge)
         yield
     finally:
         for name, colour in was.items():
             setattr(bitart, name, colour)
+        globals().update(own)
+        bitfine.EDGE = own["EDGE"]
 
 
 # --- A: a tab for a head, cursors for eyes ---
@@ -293,14 +326,15 @@ class Mancer(TabHead):
         def star(far: float, near: float) -> QPainterPath:
             return _shape((x + (far, near)[i % 2] * math.sin(i * math.pi / 4), y - (far, near)[i % 2] * math.cos(i * math.pi / 4)) for i in range(8))
 
-        _line(p, star(7.4, 3.5), 2.0, EDGE)
+        _line(p, star(7.4, 3.5), 2.0, ROUND_LIGHT)
         _fill(p, star(7.4, 3.5), _q(self.lit[bitart.BEACON_LIGHT]))
         _fill(p, star(3.4, 1.7), _q(self.lit[bitart.BEACON_SHINE]))
 
 
 # --- the necromancer, in three doses ---
 
-SPIRIT: Colour = (150, 250, 205)  # paler than the green of a turn that is over
+SPIRIT: Colour = Suit.spirit
+ROUND_LIGHT = QColor(14, 17, 23, 185)  # round what burns: dark in every suit
 BONE, BONE_SHADE = (226, 218, 200), (164, 152, 140)
 HELD = Arm("bent", to=(99.0, 66.0), elbow=(87.0, 70.5))  # the arm with the staff, down
 RAISED = Arm("bent", to=(97.0, 25.0), elbow=(99.0, 52.0))  # and up
@@ -362,18 +396,22 @@ class Staffed(Spirit):
         """The higher the hand the more it leans out."""
         return math.radians(max(0.0, min(14.0, (66.0 - self.hand()[1]) * 0.34))) * (1 if self.body_way[0] >= 0 else -1)
 
+    def staff_shape(self, p: QPainter) -> None:
+        """The staff, its hand at the origin."""
+        for wide, colour in ((5.4, EDGE), (3.2, _q(BONE_SHADE)), (1.6, _q(BONE))):
+            _line(p, _path((0, BELOW), (0, -ABOVE + 2)), wide, colour)
+            _line(p, _path((-3.2, -ABOVE + 0.2), (0, -ABOVE + 2.6), (3.2, -ABOVE + 0.2)), wide * 0.86, colour)
+        squares = [(at, row, mark) for row, line in enumerate(FLAME) for at, mark in enumerate(line) if mark != "."]
+        for grown, dark in ((1.1, True), (0.0, False)):
+            for at, row, mark in squares:
+                box = _box(SQUARE / 2 + grown, SQUARE / 2 + grown, 0.01, (at - 2) * SQUARE, -ABOVE - 1.6 + (row - 4) * SQUARE)
+                _fill(p, box, ROUND_LIGHT if dark else _q(_mix(SPIRIT, (255, 255, 255), 0.8) if mark == "o" else SPIRIT))
+
     def arm(self, p: QPainter, side: int) -> None:
         if side > 0 and self.f.prop is None and self.f.right.kind != "hang":
             (x, y), a = self.hand(), self.slant()
             self.on(p, QTransform().translate(x, y).rotate(math.degrees(a)) * self.body)
-            for wide, colour in ((5.4, EDGE), (3.2, _q(BONE_SHADE)), (1.6, _q(BONE))):
-                _line(p, _path((0, BELOW), (0, -ABOVE + 2)), wide, colour)
-                _line(p, _path((-3.2, -ABOVE + 0.2), (0, -ABOVE + 2.6), (3.2, -ABOVE + 0.2)), wide * 0.86, colour)
-            squares = [(at, row, mark) for row, line in enumerate(FLAME) for at, mark in enumerate(line) if mark != "."]
-            for grown, dark in ((1.1, True), (0.0, False)):
-                for at, row, mark in squares:
-                    box = _box(SQUARE / 2 + grown, SQUARE / 2 + grown, 0.01, (at - 2) * SQUARE, -ABOVE - 1.6 + (row - 4) * SQUARE)
-                    _fill(p, box, EDGE if dark else _q((240, 255, 248) if mark == "o" else SPIRIT))
+            self.staff_shape(p)
         super().arm(p, side)
 
     def light(self, p: QPainter) -> None:
@@ -382,6 +420,93 @@ class Staffed(Spirit):
         if part is self.body:
             self.on(p, part)
             bitfine._glow(p, at.x(), at.y(), 12.0, SPIRIT, 90)
+
+
+@functools.lru_cache(maxsize=4)
+def _socket(grown: float) -> QPainterPath:
+    """The head of the staff: a small tab, open inside, about its middle."""
+    return _box(6.4 + grown, 6.6 + grown, 1.4 + grown, 0, 1.2).united(_box(3.4 + grown, 2.4 + grown, 1.2 + grown, -3.0, -6.4)).simplified()
+
+
+class Tidy(Staffed):
+    """N2, tidied: its cape from the shoulders to the knees, its collar round the neck, a small tab for the head
+    of its staff and the flame, a cursor, in it."""
+    hem, low = 35.0, 73.5
+
+    def hem_line(self, a: float, b: float, low: float) -> list[tuple[float, float]]:
+        """The cape's lower edge from a to b in soft folds."""
+        n = 32
+        return [(a + (b - a) * i / n, low + (1.5 + 1.5 * self.wind) * math.sin(self.wave + i / n * 11)) for i in range(n + 1)]
+
+    def cape(self, p: QPainter) -> None:
+        c, s = self.body_way
+        top, foot = 55 + self.turned(0, -5)[0], 55 + self.turned(0, -8 - 19 * self.wind)[0]
+        above, below = 21 * abs(c) + 8 * abs(s), (self.hem + 2 * self.wind) * abs(c) + 11 * abs(s)
+        low = self.low + 3 * self.wind * abs(c) - 5 * self.wind * abs(s)
+        made = QPainterPath(QPointF(top - above, 60))
+        made.cubicTo(top - above - 6, 62, foot - below, 66, foot - below, low)
+        for at in self.hem_line(foot - below, foot + below, low):
+            made.lineTo(*at)
+        made.lineTo(foot + below, low)
+        made.cubicTo(foot + below, 66, top + above + 6, 62, top + above, 60)
+        made.closeSubpath()
+        self.on(p, self.body)
+        _line(p, made, 2.2, EDGE)
+        _fill(p, made, _q(CAPE if c < 0 or abs(s) > 0.6 else _mix(CAPE, CAPE_DARK, 0.35)))
+        for share in (-0.62, 0.62):
+            _line(p, _path((top + above * share, 63.5), (foot + below * share, low - 1.5)), 1.4, _q(CAPE_DARK))
+        _fill(p, _beside(made, 0, -1.8).intersected(_box(70, 6, 0.01, 55, low + 1)), _q(CAPE_LIT))
+
+    def trunk(self, p: QPainter) -> None:
+        Drawing.trunk(self, p)
+        if self.body_way[0] < 0:
+            self.cape(p)
+
+    def neck(self, p: QPainter) -> None:
+        """The collar lying round the neck, its ends curled up. Its lamp under it is the clasp: another there was not seen at its own size."""
+        self.on(p, self.body)
+        w = 25.5 * math.hypot(self.body_way[0], 0.62 * self.body_way[1])
+        made = QPainterPath(QPointF(55 - w - 2.5, 56.5))
+        made.cubicTo(55 - w, 61, 55 - w * 0.6, 63.2, 55, 64.6)
+        made.cubicTo(55 + w * 0.6, 63.2, 55 + w, 61, 55 + w + 2.5, 56.5)
+        made.lineTo(55 + w * 0.8, 55)
+        made.lineTo(55 - w * 0.8, 55)
+        made.closeSubpath()
+        _line(p, made, 1.8, EDGE)
+        _fill(p, made, _q(CAPE))
+        _fill(p, _beside(made, 0, -1.3), _q(CAPE_LIT))
+
+    def head_and_face(self, p: QPainter) -> None:
+        self.neck(p)
+        super().head_and_face(p)
+
+    def staff_shape(self, p: QPainter) -> None:
+        middle = -ABOVE - 6.5
+        for wide, colour in ((5.4, EDGE), (3.2, _q(BONE_SHADE)), (1.6, _q(BONE))):
+            _line(p, _path((0, BELOW), (0, -ABOVE + 3)), wide, colour)
+        p.translate(0, middle)
+        _fill(p, _socket(1.2), EDGE)
+        _fill(p, _socket(0.0), _q(BONE))
+        _fill(p, _box(4.3, 4.6, 0.4, 0, 1.2), _q(bitart.VISOR))
+        _fill(p, _box(3.2, 4.0, 0.2, 0, 1.4), _q(SPIRIT))
+        _fill(p, _box(1.3, 1.8, 0.1, 0, 2.6), _q(_mix(SPIRIT, (255, 255, 255), 0.8)))
+
+
+class Worn(Tidy):
+    """The same, old: its hem in steps and something of the spirit in its eyes (squares cut in its staff only
+    made a dashed line of it at its own size)."""
+    STEPS = (0, 1, 1, 0, 2, 1, 0, 1, 2, 1, 0, 0, 1, 2, 0, 1)
+
+    def hem_line(self, a: float, b: float, low: float) -> list[tuple[float, float]]:
+        made, n = [], max(4, round((b - a) / 4.4))
+        for i in range(n):
+            y = low + 2.6 * self.STEPS[i % len(self.STEPS)] - 1.5 + 1.4 * self.wind * math.sin(self.wave + i * 0.9)
+            made += [(a + (b - a) * i / n, y), (a + (b - a) * (i + 1) / n, y)]
+        return made
+
+    def eyes(self, front: Round) -> list:
+        soft = _q(_mix(bitart.EYE, SPIRIT, 0.45))
+        return [(path, place, soft if colour == _q(bitart.EYE) else colour, dot) for path, place, colour, dot in super().eyes(front)]
 
 
 @functools.lru_cache(maxsize=256)
@@ -452,7 +577,7 @@ class Hooded(Staffed):
         self.antenna_star(p)
 
 
-LOOKS: dict[str, type[Drawing]] = {"now": Drawing, "A": TabHead, "B": Pixels, "C": Mancer, "N1": Spirit, "N2": Staffed, "N3": Hooded}
+LOOKS: dict[str, type[Drawing]] = {"now": Drawing, "A": TabHead, "B": Pixels, "C": Mancer, "N1": Spirit, "N2": Staffed, "N2b": Tidy, "N2c": Worn, "N3": Hooded}
 
 
 def wand_tip(look: str, pose: Pose) -> QPointF:
@@ -466,9 +591,9 @@ def wand_tip(look: str, pose: Pose) -> QPointF:
 
 
 def paint(p: QPainter, look: str, frame: bitart.Frame, k: float = 1.0, *, jet: Jet | None = None, shadow: bool = True,
-          wind: float = 0.0, wave: float = 0.0) -> None:
+          wind: float = 0.0, wave: float = 0.0, suit: Suit | None = None) -> None:
     kind = LOOKS[look]
-    with painted(getattr(kind, "tint", None)):
+    with painted(suit or getattr(kind, "tint", None)):
         drawing = kind(frame.pose)
         if isinstance(drawing, Mancer):
             drawing.wind, drawing.wave = wind, wave

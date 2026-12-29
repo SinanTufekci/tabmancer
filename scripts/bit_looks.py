@@ -127,18 +127,21 @@ def words(p: QPainter, box: QRectF, said: str, size: float, colour: str, bold: b
     p.drawText(box, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), said)
 
 
-def mancer_icon(size: int, look: str, alert: bool = False) -> dict[tuple[int, int], tuple[int, int, int]]:
+def mancer_icon(size: int, look: str, alert: bool = False, tint: tuple[int, int, int] | None = bitlooks.LILAC) -> dict[tuple[int, int], tuple[int, int, int]]:
     """N1 to N3 in whole pixels."""
     spirit, cape = bitlooks.SPIRIT, bitlooks.CAPE
     paints = dict(bithead.PAINTS) | {"cape": cape, "lit": bitlooks.CAPE_LIT, "deep": (40, 33, 78), "bone": bitlooks.BONE, "spirit": spirit,
                                      "white": (240, 255, 248)}
-    for name in ("crown", "helmet", "mid", "shade"):
-        paints[name] = tuple(min(255, round(a * b / 240)) for a, b in zip(paints[name], bitlooks.LILAC, strict=True))
+    for name in ("crown", "helmet", "mid", "shade") if tint else ():
+        paints[name] = tuple(min(255, round(a * b / 240)) for a, b in zip(paints[name], tint, strict=True))
+    if bitlooks.EDGE.red() > 100:
+        paints["rim"] = bitlooks.EDGE.getRgb()[:3]
     paints["star"], paints["star_hi"] = (bithead.PAINTS["alert"], bithead.PAINTS["alert_hi"]) if alert else (spirit, paints["white"])
     made = bithead.Sheet(size)
     box = made.box
     big, staff, hood = size == 32, look != "N1", look == "N3"
-    last = (25 if staff else 28) if big else (11 if staff else 14)  # the head's right side
+    tab = look in ("N2b", "N2c")  # its staff's head
+    last = (24 if tab else 25 if staff else 28) if big else (11 if staff else 14)  # the head's right side
 
     def star(x: int, y: int, far: int) -> None:
         for reach, paint in ((far + 1, "rim"), (far, "star")):
@@ -184,7 +187,15 @@ def mancer_icon(size: int, look: str, alert: bool = False) -> dict[tuple[int, in
             box((8, 17, 10, 26), "eye")
             box((last - 8, 17, last - 6, 26), "eye")
             star(8, 3, 3)
-        if staff:
+        if tab:
+            box((27, 11, 31, 31), "rim")
+            box((25, 2, 31, 12), "rim")
+            box((28, 12, 29, 31), "bone")
+            box((26, 4, 31, 11), "bone")
+            box((26, 3, 28, 3), "bone")
+            box((27, 5, 30, 10), "visor")
+            box((28, 6, 29, 9), "spirit")
+        elif staff:
             box((27, 11, 31, 31), "rim")
             box((26, 3, 31, 12), "rim", (1,))
             box((29, 12, 30, 31), "bone")
@@ -213,7 +224,13 @@ def mancer_icon(size: int, look: str, alert: bool = False) -> dict[tuple[int, in
             box((4, 9, 5, 12), "eye")
             box((last - 4, 9, last - 3, 12), "eye")
             star(4, 2, 2)
-        if staff:
+        if tab:
+            box((12, 6, 15, 15), "rim")
+            box((11, 1, 15, 7), "rim")
+            box((13, 7, 14, 15), "bone")
+            box((12, 2, 15, 6), "bone")
+            box((13, 3, 14, 5), "spirit")
+        elif staff:
             box((12, 6, 15, 15), "rim")
             box((12, 1, 15, 6), "rim")
             box((14, 6, 14, 15), "bone")
@@ -281,6 +298,96 @@ def sheet(path: str, titles: dict[str, tuple[str, str]]) -> None:
     image.save(path)
 
 
+RAISE = Frame(bitlooks.raising(1.0), [])
+SUITS = {"R1": ("R1 · Leylak", "mor pelerin, yeşil ruh"), "R2": ("R2 · Bit'in beyazı", "koyu mor, yeşil ruh"),
+         "R3": ("R3 · Fildişi", "koyu erik, yeşil ruh"), "R4": ("R4 · Grafit", "açık kenar, mor, yeşil ruh"),
+         "R5": ("R5 · Beyaz", "petrol yeşili, mor ruh"), "R6": ("R6 · Önerim", "ay beyazı, gece mavisi, ruh etekli")}
+DOSES = {"N2": ("a · Şimdiki N2", "karşılaştırmak için"), "N2b": ("b · Toparlanmış", "omuzdan pelerin, kıvrık yaka, sekme başlı asa"),
+         "N2c": ("c · Eskimiş", "basamaklı etek, ruh yeşiline çalan gözler")}
+
+
+def page(path: str, columns: list[tuple[str, str, str, bitlooks.Suit]], rows: tuple, wide: int, below: QImage | None = None) -> None:
+    """Columns (title, what under it, look, suit) by rows (words, high, what to draw)."""
+    under = below.height() + 60 if below else 0
+    image = QImage(max(LEFT + len(columns) * wide + 10, below.width() + 40 if below else 0), 100 + sum(row[1] + 10 for row in rows) + under,
+                   QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(QColor(GROUND))
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    top = 90
+    for said, high, _ in rows:
+        words(p, QRectF(20, top, LEFT - 30, high), said, 17, MUTED)
+        top += high + 10
+    for n, (title, more, look, suit) in enumerate(columns):
+        left, top = LEFT + n * wide, 90
+        words(p, QRectF(left, 16, wide, 34), title, 23, INK, True)
+        words(p, QRectF(left, 50, wide, 26), more, 15, MUTED)
+        for _, high, drawn in rows:
+            p.fillRect(left, top, wide - 10, high, QColor(CARD))
+            if drawn == "icon":
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+                with bitlooks.painted(suit):
+                    for size, x, unit, foot, alert in ((32, 14, 1, 150, False), (16, 54, 1, 150, False), (32, 14, 1, 80, True), (16, 54, 1, 80, True),
+                                                       (32, 84, 4, 150, False), (16, 224, 3, 150, False)):
+                        for (across, down), colour in mancer_icon(size, look, alert, suit.body).items():
+                            p.fillRect(left + x + across * unit, top + foot - (size - down) * unit, unit, unit, QColor(*colour))
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            else:
+                for frame, x, foot, k, kind in drawn:
+                    p.save()
+                    p.translate(left + x * (wide - 10), top + foot)
+                    bitlooks.paint(p, look, Frame(bitlooks.holding(frame.pose), frame.effects), k, suit=suit, **kind)
+                    p.restore()
+            top += high + 10
+    if below:
+        words(p, QRectF(20, image.height() - under - 4, 1400, 40), "Gerçek Space penceresinde, gerçek boyda (soldan sağa R1'den R6'ya)", 19, INK, True)
+        p.drawImage(20, image.height() - under + 42, below)
+    p.end()
+    image.save(path)
+
+
+BLOWN = {"wind": 0.35, "wave": 1.0}
+FLOWN = {"jet": (1.0, 3, 0), "shadow": False, "wind": 1.0, "wave": 0.6}
+STILL: dict = {}
+
+
+def suits(path: str, below: QImage | None) -> None:
+    rows = (("Önden", 280, ((STAND, 0.46, 262, 3.9, STILL),)), ("Yandan", 200, ((WALK, 0.46, 182, 2.7, BLOWN),)),
+            ("Kırmızı alarm", 200, ((ALARM, 0.45, 185, 2.5, STILL),)), ("İkon 32 ve 16 px,\nüstte kırmızı hâli", 170, "icon"))
+    page(path, [(*SUITS[name], "N2", bitlooks.SUITS[name]) for name in SUITS], rows, 286, below)
+
+
+def in_space(path: str) -> QImage:
+    """The suits in a picture of the window's Space (1760 x 900), each at its own size: flying, calling and standing."""
+    image = QImage(path).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    p = QPainter(image)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for frame, x, y, step, kind in ((FLY, 600, 104, 96, FLOWN), (ALARM, 480, 500, 100, STILL), (STAND, 430, 700, 100, STILL)):
+        for n, name in enumerate(SUITS):
+            p.save()
+            p.translate(x + n * step, y)
+            bitlooks.paint(p, "N2", Frame(bitlooks.holding(frame.pose), []), 1.0, suit=bitlooks.SUITS[name], **kind)
+            p.restore()
+            if frame is not FLY:
+                words(p, QRectF(x + n * step - 8, y + 6, 40, 16), name, 11, MUTED)
+    p.end()
+    return image.copy(270, 50, 1175, 800)
+
+
+def doses(path: str) -> None:
+    rows = (("Önden", 330, ((STAND, 0.48, 310, 5.0, STILL),)), ("Yandan", 235, ((WALK, 0.48, 215, 3.3, BLOWN),)),
+            ("Uçarken", 260, ((FLY, 0.47, 190, 3.0, FLOWN),)), ("Asayı kaldırırken", 270, ((RAISE, 0.47, 250, 2.9, {"wind": 0.7, "wave": 0.4}),)),
+            ("Gerçek boy", 110, ((STAND, 0.14, 88, 1.0, STILL), (WALK, 0.38, 88, 1.0, BLOWN), (FLY, 0.62, 76, 1.0, FLOWN),
+                                 (RAISE, 0.86, 88, 1.0, {"wind": 0.7, "wave": 0.4}))),
+            ("İkon 32 ve 16 px,\nüstte kırmızı hâli", 170, "icon"))
+    page(path, [(*DOSES[name], name, bitlooks.SUITS["R2"]) for name in DOSES], rows, 440)
+
+
 if __name__ == "__main__":
     app = QGuiApplication.instance() or QGuiApplication([])
-    sheet(sys.argv[1], MANCERS if "mancer" in sys.argv[1] else TITLES)
+    if "renk" in sys.argv[1]:
+        suits(sys.argv[1], in_space(sys.argv[2]) if len(sys.argv) > 2 else None)
+    elif "ayrinti" in sys.argv[1]:
+        doses(sys.argv[1])
+    else:
+        sheet(sys.argv[1], MANCERS if "mancer" in sys.argv[1] else TITLES)
