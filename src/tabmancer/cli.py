@@ -57,8 +57,8 @@ def main(argv: list[str] | None = None) -> None:
                 stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="A dashboard for Claude Code sessions: see what they are doing, write to them, "
-                    "reopen them after a reboot.")
+        description="A dashboard for your coding agents' sessions (Claude Code, Codex, Antigravity): see what "
+                    "they are doing, write to them, reopen them after a reboot.")
     # The same filters work before or after the subcommand. SUPPRESS keeps the
     # subcommand from overwriting a value given before it with its own default.
     filters = argparse.ArgumentParser(add_help=False, argument_default=argparse.SUPPRESS)
@@ -185,8 +185,8 @@ def main(argv: list[str] | None = None) -> None:
     wrapping.add_argument("--names", action="store_true", help="the names of your projects (and teams) in the picture")
     wrapping.add_argument("--show", nargs="?", const="turn", choices=["turn", *wrapstory.SHOWS],
                           help="the desktop window's picture (the desktop extra), of the finished week or the last four "
-                               "(--period month): the sky, Bit's game, the posters or the card; none named: the one "
-                               "whose turn it is")
+                               "(--period month): one of the seven it takes turns in; none named: the one whose "
+                               "turn it is")
     windowing = sub.add_parser("desktop", parents=[filters], help="tabmancer in a desktop window (the desktop extra: "
                                                'pip install "tabmancer[desktop]"): the dashboard (what '
                                                "tabmancer opens), or a team's monitor")
@@ -356,7 +356,7 @@ def launch_all(launches: list[Launch]) -> None:
 
 def print_leftover(leftover: list[str] | None) -> None:
     if leftover:
-        print("No supported terminal (Windows Terminal or tmux) found. Run these:")
+        print("No terminal found that tabmancer can open tabs in. Run these:")
         print("\n".join(leftover))
 
 
@@ -946,7 +946,7 @@ def manage_updates(action: str | None) -> None:
         print(f"tabmancer {__version__}. The update check is off: the dashboard never asks PyPI for a "
               "newer version (tabmancer updates on turns it on).")
         return
-    command = updates.upgrade_command()
+    command = updates.how_to_upgrade()
     if command is None:
         print(f"tabmancer {__version__}, run from its source: git pull brings it up to date.")
         return

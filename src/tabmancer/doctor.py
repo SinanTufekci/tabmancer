@@ -279,7 +279,7 @@ def update_check() -> Result:
     """tabmancer's own version, and whether a newer one is out (updates: PyPI, once a day)."""
     if not updates.enabled():
         return "ok", f"tabmancer {__version__} (the update check is off: tabmancer updates on)."
-    command = updates.upgrade_command()
+    command = updates.how_to_upgrade()
     if command is None:
         return "ok", f"tabmancer {__version__}, run from its source (git pull updates it)."
     found = updates.latest()
