@@ -247,6 +247,7 @@ def test_flying_in_the_window_it_has_more_frames_a_line_only_when_thrown_and_non
         if thrown:
             pet.life.lift()
             pet.life.x, pet.life.y = 80.0, 120.0
+            pet.draw()  # seen there before it is let go
             pet.life.fling(16.0, -2.0)
         else:
             assert pet.life.start_trick(*pet.room(), "loop", asked=True)
@@ -263,6 +264,28 @@ def test_flying_in_the_window_it_has_more_frames_a_line_only_when_thrown_and_non
         assert (lines > 5 and longest < 520) if thrown else lines == 0, (lines, longest)
         settle(qapp, pet)
         assert pet.ticker.interval() == bitpet.FRAME_MS and "frames" not in running(pet) and pet.life.on is not None
+
+
+@pytest.mark.parametrize("late", [(), (3, 7, 12, 20), (2, 3, 4)])
+def test_a_late_frame_leaves_no_gap_in_the_line(qapp, stage, monkeypatch, late):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    now = [0.0]
+    monkeypatch.setattr(bitpet.time, "perf_counter", lambda: now[0])
+    pet.life.lift()
+    pet.life.x, pet.life.y = 80.0, 120.0
+    pet.draw()  # seen there before it is let go
+    pet.life.fling(16.0, -2.0)
+    longest = 0
+    for frame in itertools.count():
+        if pet.life.action not in bitpet.FLYING:
+            break
+        now[0] += 0.09 if frame in late else bitpet.FLY_MS / 1000
+        pet.step()
+        trails = [trail for trail in pet.stage.glow.trails if trail[6] == 0.0]
+        longest = max(longest, sum(math.dist(trail[:2], trail[2:4]) for trail in trails))
+        assert all(math.dist(a[2:4], b[:2]) < 1.5 for a, b in itertools.pairwise(trails)), frame
+    assert 100 < longest < 520
 
 
 def test_caught_in_flight_it_can_be_thrown_again(qapp, stage):  # noqa: F811
