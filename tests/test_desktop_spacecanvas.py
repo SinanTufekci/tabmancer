@@ -1034,3 +1034,10 @@ def test_the_menu_at_a_head_hides_the_least_and_says_what_each_picture_is(qapp) 
     canvas.close()
     canvas.deleteLater()
     qapp.processEvents()
+
+
+def test_with_nothing_next_it_names_the_key_and_the_plus_there_is(qapp):
+    hud = importlib.import_module("tabmancer.desktop.spacecanvas").ActivityHud("#d97757")
+    hud.set_items([], [])
+    assert hud.empty_lbl.text() == "All quiet. Press n, or + below, to start a session." and hud.empty_lbl.wordWrap()
+    hud.deleteLater()

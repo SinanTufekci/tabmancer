@@ -658,7 +658,8 @@ class ActivityHud(GlassCard):
         self.more_btn.hide()
         head.insertWidget(3, self.more_btn)
 
-        self.empty_lbl = QLabel("All quiet — click + New Session")
+        self.empty_lbl = QLabel("All quiet. Press n, or + below, to start a session.")
+        self.empty_lbl.setWordWrap(True)
         self.empty_lbl.setFont(look.ui_font(8.8))
         self.empty_lbl.setStyleSheet(f"color: {look.MUTED}; padding: 8px 4px; background: transparent;")
         col.addWidget(self.empty_lbl)
