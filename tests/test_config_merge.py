@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
 import pytest
 
 from tabmancer import config
@@ -21,3 +28,62 @@ def test_a_file_that_cannot_be_read_is_left_alone(text):
     path.write_text(text, encoding="utf-8")
     assert not config.merge_json("config.json", split="off")
     assert path.read_text(encoding="utf-8") == text
+
+
+WRITER = """
+import sys, time
+from tabmancer.config import merge_json
+who, start = sys.argv[1], float(sys.argv[2])
+while time.time() < start:
+    pass
+for n in range(40):
+    till = time.time() + 20
+    while not merge_json("config.json", **{f"{who}{n}": True}):  # refused, and said so: again
+        assert time.time() < till
+"""
+
+
+def test_two_processes_that_change_a_setting_each_keep_both():
+    """What is said to be saved is there: each read the file, and wrote back its own without the other's."""
+    config.write_json("config.json", {"theme": "dusk"})
+    source = str(Path(config.__file__).parent.parent)
+    env = os.environ | {"PYTHONPATH": os.pathsep.join([source, *filter(None, [os.environ.get("PYTHONPATH")])])}
+    start = str(time.time() + 1.5)  # both are there by then, and begin at once
+    writers = [subprocess.Popen([sys.executable, "-c", WRITER, who, start], env=env) for who in "ab"]
+    assert [one.wait(timeout=60) for one in writers] == [0, 0]
+    assert config.read_json("config.json") == {"theme": "dusk"} | {f"{who}{n}": True for who in "ab" for n in range(40)}
+    assert not (config.config_dir() / "config.json.lock").exists()
+
+
+def test_a_file_another_one_is_changing_is_not_said_to_be_saved(monkeypatch):
+    config.write_json("config.json", {"theme": "dusk"})
+    (config.config_dir() / "config.json.lock").write_text("")  # another process holds it
+    waits, said = [], []
+    monkeypatch.setattr(config.time, "sleep", waits.append)
+    assert not config.merge_json("config.json", split="off")
+    assert sum(waits) < 0.1  # the main thread, a window's: no wait to be felt
+    del waits[:]
+    other = threading.Thread(target=lambda: said.append(config.merge_json("config.json", split="off")))
+    other.start()
+    other.join()
+    assert said == [False] and len(waits) == config.BUSY_TRIES - 1  # a thread of its own has the time
+    assert config.read_json("config.json") == {"theme": "dusk"}
+
+
+def test_who_holds_the_lock_changes_the_file_within_it(monkeypatch):
+    monkeypatch.setattr(config.time, "sleep", lambda seconds: pytest.fail("it waited for itself"))
+    lock = config.config_dir() / "config.json.lock"
+    with config.locked("config.json"):
+        assert config.merge_json("config.json", split="off") and lock.exists()  # still held
+        assert config.merge_json("other.json", split="on")
+    assert not lock.exists() and config.read_json("config.json") == {"split": "off"}
+
+
+def test_another_thread_does_not_change_it_within_a_lock_that_is_not_its_own(monkeypatch):
+    monkeypatch.setattr(config, "BUSY_TRIES", 2)
+    said = []
+    with config.locked("config.json"):
+        other = threading.Thread(target=lambda: said.append(config.merge_json("config.json", split="off")))
+        other.start()
+        other.join()
+    assert said == [False] and config.merge_json("config.json", split="off")
