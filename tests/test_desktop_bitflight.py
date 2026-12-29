@@ -12,13 +12,17 @@ import pytest
 pytest.importorskip("PySide6")
 
 from PySide6.QtCore import QPoint, QRect, QSize
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QPlainTextEdit, QTextEdit, QWidget
 from test_desktop_bitpet import own_pixel, qapp, running, settle, stage  # noqa: F401 - fixtures too
 
 from tabmancer.bitart import ACCENT
 from tabmancer.desktop import bitfine, bitoften, bitpet, bitspeech, bitstunts
 from tabmancer.desktop.bitflight import Flight
 from tabmancer.desktop.bitstunts import Floor, Sky
+from tabmancer.desktop.permitcard import PermitCard
+from tabmancer.desktop.spacebubble import AnswerCard
+from tabmancer.desktop.tour import TourOverlay
+from tabmancer.desktop.updatecard import UpdateCard
 
 SIZES = ((1500, 900), (900, 600), (2500, 1400), (700, 400), (426, 228))
 
@@ -96,6 +100,19 @@ def test_a_trick_keeps_off_faces_and_is_not_done_where_they_are_all_over():
             assert bitstunts.seconds_over([now.at for now in flown(found[0], room)], 1 / 60, faces) < 0.6
     everywhere = [(float(x), 0.0, x + 60.0, 800.0) for x in range(0, 1500, 120)]
     assert bitstunts.trick(("figure8",), (400.0, 876.0), room, random.Random(1), everywhere) is None
+
+
+def test_where_there_is_open_sky_a_trick_is_rather_there_than_before_a_panel():
+    room, panels = sky(1500, 900), [(1100.0, 0.0, 1500.0, 900.0)]
+    over = [[bitstunts.seconds_over([now.at for now in flown(bitstunts.trick(("loop",), (900.0, 876.0), room, random.Random(seed), (), given)[0], room)],
+                                    1 / 60, panels) for seed in range(25)] for given in ((), panels)]
+    assert sum(over[1]) < 0.7 * sum(over[0])
+
+
+def test_asked_for_a_trick_it_takes_the_best_way_there_is_and_by_itself_none_over_faces():
+    room, everywhere = sky(1500, 900), [(0.0, 0.0, 1500.0, 900.0)]
+    assert bitstunts.trick(("loop",), (700.0, 876.0), room, random.Random(1), everywhere) is None
+    assert bitstunts.trick(("loop",), (700.0, 876.0), room, random.Random(1), everywhere, asked=True) is not None
 
 
 # --- its life -----------------------------------------------------------------------------------------------------
@@ -273,8 +290,8 @@ def test_calm_or_no_motion_ends_a_flight_and_away_hides_it(qapp, stage):  # noqa
         pet.set_motion("full")
 
 
-def test_no_trick_by_itself_while_it_talks_somebody_waits_or_a_card_is_open(qapp, stage):  # noqa: F811
-    host, pet, _ = stage(1500, 900)
+def test_no_trick_by_itself_while_it_talks_or_somebody_waits(qapp, stage):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
     settle(qapp, pet)
     pet.hush()
     assert pet.tricks_now()
@@ -285,11 +302,46 @@ def test_no_trick_by_itself_while_it_talks_somebody_waits_or_a_card_is_open(qapp
     assert not pet.tricks_now()
     pet.set_mood(1, 0)
     assert pet.tricks_now()
-    card = QLabel("read me", host)
-    card.setObjectName("away-card")
-    card.show()
-    assert not pet.tricks_now()
+
+
+def made(what: str, host):
+    """What may be open in the window, as the window makes it."""
+    if what == "tour":
+        return TourOverlay(host, "#e67850")
+    if what == "update":
+        return UpdateCard(host, "#e67850")
+    if what in ("answer", "permit"):
+        return (AnswerCard if what == "answer" else PermitCard)("#e67850", host.preview)
+    if what == "dialog":
+        return QDialog(host)
+    cover = QWidget(host)
+    cover.setObjectName("away-cover")
+    return cover
+
+
+@pytest.mark.parametrize("what", ("tour", "update", "answer", "permit", "away", "dialog"))
+def test_no_trick_by_itself_while_something_is_open_to_read_or_answer(qapp, stage, what):  # noqa: F811
+    host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    pet.hush()
+    card = made(what, host)
     card.hide()
+    assert pet.tricks_now()
+    card.show()
+    assert card.isVisible() and not pet.tricks_now()
+    card.hide()
+    assert pet.tricks_now()
+
+
+@pytest.mark.parametrize("box", (QLineEdit, QPlainTextEdit, QTextEdit))
+def test_no_trick_by_itself_while_you_write(qapp, stage, monkeypatch, box):  # noqa: F811
+    host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    pet.hush()
+    line = box(host.preview)
+    monkeypatch.setattr(QApplication, "focusWidget", lambda: line)
+    assert not pet.tricks_now()
+    line.setReadOnly(True)
     assert pet.tricks_now()
 
 

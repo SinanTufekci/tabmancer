@@ -82,7 +82,16 @@ from PySide6.QtGui import (
     QRegion,
     QShowEvent,
 )
-from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QDockWidget,
+    QLineEdit,
+    QMenu,
+    QPlainTextEdit,
+    QTextEdit,
+    QWidget,
+)
 from shiboken6 import isValid
 
 from .. import bitart, bitmoves
@@ -211,8 +220,9 @@ GUEST = QSize(82, 72)  # the free room it asks for by a head: its box, and round
 GUEST_AT = QPoint((GUEST.width() - 66) // 2, 6)  # its box in there
 FLAMES, NAME = 16, 26  # pixels its flames reach under it, and a head's name under the head: it flies past clear of both
 GUEST_MS = 500  # the heads move, and the view: its place there asked for again this often
-FRONT = ("away-", "contact")  # and what else is in front for you to read, its name beginning so: no trick by itself then
-OVER_BIT = (UPDATE_CARD, "quick-tour-overlay")  # drawn over Bit (Stage.raise_all)
+OVER_BIT = (UPDATE_CARD, "quick-tour-card")  # drawn over Bit (Stage.raise_all)
+# Open for you to read or answer, wherever in the window it is: no trick by itself then.
+READING = (*OVER_BIT, "canvas-answer-card", "canvas-permit-card", "away-cover", "loading")
 AIR = ("held", "hop", "hover", "fall", "fling", "stunt")  # off its floor
 FLYING = ("fling", "stunt")  # thrown, and in a trick: on a way planned to its end (bitflight), drawn twice as often
 FLY_MS = 16  # a frame then
@@ -477,7 +487,8 @@ class Life:
         self.then_do = ""  # the news it came down for
         self.last_trick = ""
         self.may_trick = True  # there is nothing it would be in the way of (Pet.tricks_now)
-        self.taken: list[tuple[float, float, float, float]] = []  # what a trick is not to be over for long, in pixels
+        self.taken: list[tuple[float, float, float, float]] = []  # what a trick is not to be over for long, in pixels...
+        self.rather_not: list[tuple[float, float, float, float]] = []  # ...and the panels, where there is a way beside them
         self.hover_start: Spot = (0.0, 0.0)
         self.hover_spot: Spot = (0.0, 0.0)  # mid-air suspended hover anchor
         self.hover_end: tuple[Spot, str] | None = None  # (landing_spot, ledge_name) after hover
@@ -495,7 +506,6 @@ class Life:
         self.visit_bow: Spot = (0.0, 0.0)  # its way up there, and home, goes round that
         self.follow_target: Spot | None = None  # live cursor anchor in octant coords
         self.hover_heart = 0  # frames of happy heart reaction if petted while hovering
-        self.skid_vx = 0.0  # brief floor slide after landing from a fast sideways throw
         self.vel_x = 0.0  # last frame motion in octant px (aligns lean & exhaust)
         self.vel_y = 0.0
         self.air_lean = 0.0  # spring-smoothed aerodynamic bank angle (-24..+24 deg) while gliding/falling
@@ -709,7 +719,8 @@ class Life:
             trick = "show" if self.rng.random() < SHOWS else self.rng.choice([one for one in bitstunts.TRICKS if one != self.last_trick])
         names = self.rng.choice(bitstunts.SHOWS) if trick == "show" else (trick,)
         pace = 1.0 if asked else bitstunts.OWN_PACE
-        found = bitstunts.trick(names, self.middle(), self.sky(wide, high), self.rng, self.taken, from_floor=self.on is not None, pace=pace)
+        found = bitstunts.trick(names, self.middle(), self.sky(wide, high), self.rng, self.taken, self.rather_not,
+                                from_floor=self.on is not None, pace=pace, asked=asked)
         if found is None:
             return (asked or not self.taken) and self.small_trick(wide, high, trick if trick in ("figure8", "barrel") else "")
         origin, self.last_trick = self.on or "", trick
@@ -1035,9 +1046,9 @@ class Life:
 
     def moving(self) -> bool:
         """Whether the next frame can differ: a move under way, a part not yet where it is wanted, off the
-        ground, a blink, landing bounce, floor skid, or the antenna still swinging."""
+        ground, a blink, landing bounce, or the antenna still swinging."""
         return (self.action not in STILL or not self.body.settled or self.glide.off != 0 or self.height > 0
-                or self.velocity != 0 or self.eyes_left > 0 or self.fidget_for > 0 or self.land_bounce > 0 or abs(self.skid_vx) > 0.05
+                or self.velocity != 0 or self.eyes_left > 0 or self.fidget_for > 0 or self.land_bounce > 0
                 or abs(self.antenna) > 0.5 or abs(self.antenna_speed) > 0.5)
 
     def holding(self) -> bool:
@@ -1095,8 +1106,6 @@ class Life:
         self.flight = self.now = self.thrown = None
         self.air = 0.0
         self.flown_for, self.glad = "", ""
-        if action != REST:
-            self.skid_vx = 0.0
         if action != "held":
             self.drag_swing = self.drag_swing_vel = 0.0
             self.drag_lift = self.drag_lift_vel = 0.0
@@ -1605,15 +1614,6 @@ class Life:
             if not self.land_bounce and self.glad and self.resting():
                 self.be_glad()
         here = self.floor_for(wide, high) if self.action not in AIR else None
-        if abs(self.skid_vx) > 0.08 and here is not None and self.action == REST:
-            self.x = here.holds(self.x + self.skid_vx)
-            self.skid_vx *= 0.62
-            if abs(self.skid_vx) <= 0.08:
-                self.skid_vx = 0.0
-                if here.name:
-                    self.landed_place = (here.name, here.along(self.x))
-            elif abs(self.skid_vx) > 0.45:
-                self.fx_events.append(("floor", self.x, self.y, 0.0, -1.0))
         if self.action not in STILL:
             self.left -= 1
             if self.left <= 0:
@@ -1737,7 +1737,7 @@ class Life:
             self.air_lean *= 0.65
         else:
             self.air_lean = 0.0
-        gone = (self.x - came) * OCTANT if walked and self.action not in AIR and not self.skid_vx else 0.0
+        gone = (self.x - came) * OCTANT if walked and self.action not in AIR else 0.0
         self.follow(gone if abs(gone) < LEAP else 0.0)
 
     def follow(self, gone: float) -> None:
@@ -3517,7 +3517,7 @@ class Pet(QWidget):
                 target = self._cursor_air_spot(at) if at is not None else (clamp(wide * 0.5, wide), clamp(high * 0.35, high))
                 ok = target is not None and life.start_follow(wide, high, target)
         elif name == "trick":
-            life.taken = self.not_over()
+            self.look_round()
             ok = life.start_trick(wide, high, asked=True)
         elif name == "dance":
             if life.on is None:
@@ -3850,12 +3850,7 @@ class Pet(QWidget):
                 for kind, ox, oy, nx_dir, ny_dir in events:
                     px = area.x() + ox * OCTANT + SPRITE_W / 2.0
                     py = area.y() + oy * OCTANT + SPRITE_H * (0.85 if kind == "floor" else 0.50)
-                    if kind == "wall":
-                        glow.ring(px, py, max_rad=20.0, plasma=False)
-                        for k in (-1, 0, 1):
-                            glow.puff(px, py + k * 4.0, nx_dir * 1.5 + self.life.rng.uniform(-0.4, 0.4),
-                                      ny_dir * 1.2 + k * 0.7, spark=True)
-                    elif kind == "floor":
+                    if kind == "floor":
                         for sx in (-1.3, 1.3):
                             glow.puff(px + sx * 6.0, py, sx * 1.1, -0.5, spark=False)
                     elif kind == "ring":
@@ -3940,7 +3935,8 @@ class Pet(QWidget):
     def stroll(self) -> None:
         if self.life.resting() and not self.life.waiting:
             self.awaited = None
-            self.life.may_trick, self.life.taken = self.tricks_now(), self.not_over()
+            self.life.may_trick = self.tricks_now()
+            self.look_round()
             self.life.next_move(*self.room())
         self.go()
 
@@ -3951,8 +3947,19 @@ class Pet(QWidget):
             return False
         if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
             return False
-        return not any(isinstance(kid, QWidget) and kid.isVisible() and (kid.objectName() in OVER_BIT or kid.objectName().startswith(FRONT))
-                       for kid in window.children())
+        keys = QApplication.focusWidget()
+        if isinstance(keys, (QLineEdit, QTextEdit, QPlainTextEdit)) and not keys.isReadOnly():  # you are writing
+            return False
+        return (not any(isinstance(kid, QDialog) and kid.isVisible() for kid in window.children())
+                and not any(kid.isVisible() for name in READING for kid in window.findChildren(QWidget, name)))
+
+    def look_round(self) -> None:
+        """Before a trick: where the faces and the panels are."""
+        self.life.taken, self.life.rather_not = self.not_over(), []
+        if self.stage is not None:
+            corner = self.stage.area().topLeft()
+            self.life.rather_not = [(box.left(), box.top(), box.right() + 1, box.bottom() + 1)
+                                    for box in (one.translated(-corner) for one in self.boxes.values())]
 
     def not_over(self) -> list[tuple[float, float, float, float]]:
         """The faces in sight, in pixels of its room: a trick is not over them for long."""

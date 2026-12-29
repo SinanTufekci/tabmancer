@@ -306,10 +306,12 @@ def seconds_over(spots: Sequence[Spot], each: float, taken: Sequence[Box]) -> fl
     return each * sum(any(x0 - HALF[0] < x < x1 + HALF[0] and y0 - HALF[1] < y < y1 + HALF[1] for x0, y0, x1, y1 in taken) for x, y in spots)
 
 
-def trick(names: Sequence[str], at: Spot, sky: Sky, rng: random.Random, taken: Sequence[Box] = (), *, from_floor: bool = True,
-          pace: float = 1.0, tries: int = 5) -> tuple[Plan, str] | None:
-    """These tricks one after another from there, and down on a floor with room for it; which. None: no room for them, or no
-    way that is not over a face for long."""
+def trick(names: Sequence[str], at: Spot, sky: Sky, rng: random.Random, taken: Sequence[Box] = (),
+          rather_not: Sequence[Box] = (), *, from_floor: bool = True,
+          pace: float = 1.0, tries: int = 10, asked: bool = False) -> tuple[Plan, str] | None:
+    """These tricks one after another from there, and down on a floor with room for it; which. rather_not: panels, whose words
+    it is not in front of where there is a way beside them. None: no room for them, or no way that is not over a face (taken)
+    for long; asked for by you, it takes the best way there is."""
     box, roomy = sky.room(at), tuple(one for one in sky.floors if not one.slim)
     wide, high = box[2] - box[0], box[3] - box[1]
     k = min(1.0, *(min(wide / MADE[name][1], high / MADE[name][2]) for name in names))
@@ -318,7 +320,7 @@ def trick(names: Sequence[str], at: Spot, sky: Sky, rng: random.Random, taken: S
     best: tuple[float, Plan, str] | None = None
     for n in range(tries):
         plan, d = Plan(at, (0.0, 0.0)), rng.choice((-1, 1))
-        size = k * (1 - 0.08 * n)
+        size, aside = k * (1 - 0.08 * (n % 5)), 260 + 60 * n  # each time a little further off
         if size < LEAST * 0.9:
             break
         if from_floor:
@@ -326,7 +328,7 @@ def trick(names: Sequence[str], at: Spot, sky: Sky, rng: random.Random, taken: S
         for name in names:
             make, across, _down = MADE[name]
             half = min(wide, across * size) / 2
-            near = max(box[0] + half, min(box[2] - half, plan.at[0] + rng.uniform(-260, 260)))
+            near = max(box[0] + half, min(box[2] - half, plan.at[0] + rng.uniform(-aside, aside)))
             make(plan, box, near, size, d, rng)
             d = 1 if plan.at[0] < (box[0] + box[2]) / 2 else -1
         drift = max(-190.0, min(190.0, plan.speed[0] * 0.24))
@@ -337,11 +339,14 @@ def trick(names: Sequence[str], at: Spot, sky: Sky, rng: random.Random, taken: S
         if not all(HALF[0] <= x <= sky.wide - HALF[0] and HALF[1] <= y <= sky.high - HALF[1] + 1 for x, y in spots):
             continue
         over = seconds_over(spots, 1 / 30 / pace, taken) if taken else 0.0
+        if over > ON_FACES * len(names) and not asked:
+            continue
+        over = 4 * over + (seconds_over(spots, 1 / 30 / pace, rather_not) if rather_not else 0.0)
         if best is None or over < best[0]:
             best = over, plan, floor.name
-        if over < 0.05:
+        if over < 0.4:
             break
-    return None if best is None or best[0] > ON_FACES * len(names) else best[1:]
+    return None if best is None else best[1:]
 
 
 __all__ = ["HARD", "OWN_PACE", "SHOWS", "TRICKS", "Floor", "Sky", "settle", "throw", "tossed", "trick"]
