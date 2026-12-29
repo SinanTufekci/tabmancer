@@ -23,6 +23,7 @@ from pathlib import Path
 
 NOW = time.time()
 SHUTDOWN = datetime.now() - timedelta(hours=9)
+WRITES_EVERY = 2 * 60  # seconds: who works in the demo is never silent for longer (viewmodel.QUIET_SECONDS is 'quiet')
 ROOT = "C:\\dev" if sys.platform == "win32" else "/home/dev/code"
 # What prepare points at the demo's own home, and what is put back after (desktop.frame.made_up_world): Claude
 # Code's folder, tabmancer's, Codex's and the team buses' (else the machine's own, with your teams' messages).
@@ -599,7 +600,8 @@ def no_handover(session, how: str):
 
 def as_found(home: Path, live: list[dict], there: list[tuple[object, str, object]]) -> list[tuple[object, str, object]]:
     """What else the demo itself puts in place, over stand_ins (there), which the tests of the real window use too: its tabs
-    are found, its projects are there to start in, a team started comes up, and nothing opened is waited for."""
+    are found, its projects are there to start in, a team started comes up, nothing opened is waited for, and who works goes
+    on working."""
     from . import actions, alerts, launch, openings, teambus, teams, workspaces
     from .sessions import folder_key
 
@@ -639,8 +641,26 @@ def as_found(home: Path, live: list[dict], there: list[tuple[object, str, object
             live.append({"sessionId": sid, "kind": "interactive", "status": "idle", "statusUpdatedAt": int(time.time() * 1000)})
         return left
 
+    def at_work(read: Callable[..., list[dict]]) -> Callable[..., list[dict]]:
+        """The open sessions as read gives them, and those at work have just written something (an empty line: a transcript
+        is read again once it grows): nobody writes in the demo, and left open for five minutes one stood there as 'working ·
+        quiet', as if stuck."""
+        def reads(*args, **kwargs) -> list[dict]:
+            entries, now = read(*args, **kwargs), time.time()
+            for sid in [entry["sessionId"] for entry in entries if entry.get("status") == "busy"]:
+                for path in (home / "claude").glob(f"projects/*/{sid}.jsonl"):
+                    try:
+                        if now - path.stat().st_mtime > WRITES_EVERY:
+                            with path.open("a", encoding="utf-8", newline="\n") as transcript:
+                                transcript.write("\n")
+                    except OSError:
+                        pass  # the demo is closing, or another reader has it: the next reading does it
+            return entries
+        return reads
+
     return [
         *((module, name, comes_up) for module, name, _ in there if name == "open_tabs"),
+        *((module, name, at_work(read)) for module, name, read in there if name in ("_agents_json", "_registry_sessions")),
         (teambus, "read_presence", lambda team: read_presence(team) | up.get(team, {})),
         (actions, "go_to_tab", to_the_front),
         (actions, "tell_lead", tell_lead),
