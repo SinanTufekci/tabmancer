@@ -159,6 +159,18 @@ def test_send_goes_out_as_the_caller_and_only_to_a_member(tmp_path):
     assert empty["isError"] and len(teambus.messages("shop")) == 1
 
 
+def test_a_message_that_did_not_go_out_is_never_said_to_be_sent(tmp_path, monkeypatch):
+    _team(tmp_path)
+    server, out = _server("api")
+
+    def refused(*args, **named):
+        raise teambus.NotSent(5, "the team's message file could not be written (Permission denied)")
+
+    monkeypatch.setattr(teambus, "send", refused)
+    result = _call(server, out, "team_send", {"to": "ui", "message": "endpoint ready"})
+    assert result["isError"] and _text(result).startswith("NOT sent to ui: the team's message file could not be written")
+
+
 def test_inbox_peeks_unless_asked_to_ack(tmp_path):
     _team(tmp_path)
     teambus.send("shop", "lead", "api", "first task")

@@ -513,6 +513,24 @@ def test_enter_in_the_quick_reply_sends_it(qapp, window, monkeypatch):
     assert sent == ["go on"] and not box.text()
 
 
+def test_a_quick_reply_the_bus_does_not_take_stays_in_its_card(qapp, window, monkeypatch):
+    def refused(*args, **named):
+        raise OSError("held")
+
+    sid, shots, said = open_lone(window)[0], [], []
+    monkeypatch.setattr(window, "demo", False)
+    monkeypatch.setattr(window, "_bus_member", lambda session: ("shop", "api"))
+    monkeypatch.setattr(teambus, "send", refused)
+    monkeypatch.setattr(window.teams.space, "shoot_to_session", lambda *a: shots.append(a))
+    monkeypatch.setattr(window, "say", lambda words, *a, **k: said.append(words))
+    window.canvas_node_action("reply", "", sid)
+    box = window.canvas.right_hud.reply_input
+    QTest.keyClicks(box, "go on")
+    QTest.keyClick(box, K.Key_Return)
+    assert box.text() == "go on" and not shots
+    assert said[-1].startswith("Not sent to api") and not [words for words in said if words.startswith("Sent")]
+
+
 def test_one_message_goes_over_the_bus_and_into_the_tabs_once_each(qapp, window, monkeypatch):
     win, space = window, window.teams.space
     a, b = open_lone(win)[:2]

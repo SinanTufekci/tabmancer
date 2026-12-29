@@ -30,6 +30,8 @@ untracked files in the project repository.
 from __future__ import annotations
 
 import contextlib
+import ctypes
+import errno
 import functools
 import json
 import os
@@ -40,7 +42,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -68,6 +70,8 @@ INTERRUPTED = {130, -2, 0xC000013A, -1073741510}  # Ctrl+C on POSIX and Windows
 # Windows refuses to replace or read a file while another handle has it open (a listener reading its claim
 # every poll): a moment later it works. Tried this often, a little longer each time (0.3 s in all).
 BUSY_TRIES = 10
+SEND_SECONDS = 1.0  # a message the log does not take, or does not keep, is tried again for so long, then said to be not sent
+OLDER_WRITES = 0.005  # seconds: a tabmancer up to 0.7.1 that had found the end of the log has written by then (send)
 
 
 class Superseded(Exception):
@@ -186,11 +190,83 @@ def _local_naive(stamp: object) -> datetime:
     return moment.astimezone().replace(tzinfo=None)
 
 
-def _append_jsonl(path: Path, record: dict) -> None:
+def _append_jsonl(path: Path, *records: dict) -> None:
+    """These records at the end of a log, each a line of its own, all in one write."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    line = json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
-    with path.open("a", encoding="utf-8") as f:
-        f.write(line)
+    _append(path, "".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + os.linesep for record in records)
+            .encode("utf-8"))
+
+
+def _append(path: Path, data: bytes) -> None:
+    """data at the end of a file, wherever that is at the moment of writing. open(path, "a") does it so on macOS and Linux;
+    on Windows it goes to the end and then writes, in two steps: of two members that sent within the same millisecond the
+    second wrote over the first, and both had been told 'Sent'. A handle that may only append is moved to the end by
+    Windows itself, in the write (FILE_APPEND_DATA without FILE_WRITE_DATA), so nobody waits and no lock is left behind."""
+    if sys.platform != "win32":
+        with path.open("ab", buffering=0) as f:
+            written = f.write(data)
+    else:
+        kernel32 = _append_calls()
+        handle = kernel32.CreateFileW(str(path), 0x4, 0x3, None, 4, 0x80, None)  # append only, shared, made if not there
+        if handle == INVALID_HANDLE:
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            count = ctypes.c_uint32(0)
+            if not kernel32.WriteFile(handle, data, len(data), ctypes.byref(count), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            written = count.value
+        finally:
+            kernel32.CloseHandle(handle)
+    if written != len(data):
+        raise OSError(errno.EIO, "only a part of it was written", str(path))
+
+
+INVALID_HANDLE = ctypes.c_void_p(-1).value
+
+
+@functools.cache
+def _append_calls():
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
+                                     ctypes.c_uint32, ctypes.c_void_p]
+    kernel32.WriteFile.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
+                                   ctypes.c_void_p]
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    return kernel32
+
+
+@contextlib.contextmanager
+def _alone(path: Path, seconds: float = 1.0) -> Iterator[bool]:
+    """One process at a time in a read-then-write of this file: True inside while it is ours, False when another still had
+    it after so many seconds. The system's own lock on <name>.lock, which goes with the process that held it, however that
+    ended; the empty file stays."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + seconds
+    with path.with_name(f"{path.name}.lock").open("ab") as held:
+        while not (ours := _system_lock(held.fileno(), True)) and time.monotonic() < end:
+            time.sleep(0.01)
+        try:
+            yield ours
+        finally:
+            if ours:
+                _system_lock(held.fileno(), False)
+
+
+def _system_lock(fd: int, take: bool) -> bool:
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+    except OSError:
+        return False
+    return True
 
 
 def _read_jsonl(path: Path) -> list[dict]:
@@ -455,7 +531,8 @@ def agent_caller() -> bool:
 # --- messaging -------------------------------------------------------------------------
 
 def send(team: str, sender: str, receiver: str, text: str, summary: str = "") -> dict:
-    """Append a message to the team bus and return its record."""
+    """Append a message to the team bus and return its record, once its line stands in the log. NotSent (an OSError) when
+    it does not after SEND_SECONDS."""
     record = {
         "id": uuid.uuid4().hex[:12],
         "at": _now_iso(),
@@ -464,9 +541,52 @@ def send(team: str, sender: str, receiver: str, text: str, summary: str = "") ->
         "summary": " ".join(summary.split()) if summary else "",
         "text": text,
     }
-    _append_jsonl(_messages_path(team), record)
+    _put(_messages_path(team), record)
     _rotate_if_big(team)
     return record
+
+
+class NotSent(OSError):
+    """The message is not in the log, and nobody will read it."""
+
+
+def _put(path: Path, record: dict) -> None:
+    """The record in the log, looked at again after it was written: on Windows an older tabmancer, or an older copy of this
+    file in a team's folder, still writes over what came between its two steps (_append). It is written anew then."""
+    end = time.monotonic() + SEND_SECONDS
+    written, why = False, ""
+    while True:
+        try:
+            if not written:
+                _append_jsonl(path, record)
+                written = True
+            if sys.platform != "win32":
+                return
+            time.sleep(OLDER_WRITES)
+            if _stands(path, record["id"]):
+                return
+            written, why = False, "another tabmancer wrote over it"
+            _append(path, os.linesep.encode())  # after what is left of a line written over: ours begins on its own
+        except OSError as problem:
+            if written:
+                return  # it was written, and only cannot be looked at
+            why = problem.strerror or str(problem)
+        if time.monotonic() >= end:
+            raise NotSent(errno.EIO, f"the team's message file could not be written ({why})")
+        time.sleep(0.02)
+
+
+def _stands(path: Path, mid: str) -> bool:
+    """Whether the message with this id is in the log, whole; read from its end, where it was just put. OSError: it could
+    not be read."""
+    with path.open("rb") as f:
+        f.seek(max(0, f.seek(0, os.SEEK_END) - 65_536))
+        tail = f.read()
+    for line in reversed(tail.splitlines()):
+        if mid.encode() in line:
+            with contextlib.suppress(ValueError):
+                return json.loads(line).get("id") == mid
+    return any(row.get("id") == mid for row in _read_log(path))  # a long one, or the log was moved aside meanwhile
 
 
 def _take_lock(path: Path) -> bool:
@@ -531,9 +651,7 @@ def mark_delivered(team: str, member: str, message_ids: list[str]) -> None:
         return
     who = normalize_member(team, member)
     now = _now_iso()
-    path = _receipts_path(team)
-    for mid in message_ids:
-        _append_jsonl(path, {"id": mid, "by": who, "at": now})
+    _append_jsonl(_receipts_path(team), *({"id": mid, "by": who, "at": now} for mid in message_ids))
 
 
 ack = mark_delivered  # what a listener calls once the messages are out
@@ -858,25 +976,24 @@ def read_bindings(team: str) -> dict[str, dict]:
 
 
 def save_binding(team: str, member: str, session_id: str, cli: str = "agy", created: str = "") -> None:
-    """Remember which conversation/session id belongs to this team member."""
+    """Remember which conversation/session id belongs to this team member. One at a time (_alone): members that start
+    together each wrote back what they had read, without the others."""
     if not session_id:
         return
     who = normalize_member(team, member)
     path = _bindings_path(team)
-    data = _json_now(path)
-    if data is None:
-        return  # the others' are in it
-    members = data.get("members") if isinstance(data.get("members"), dict) else {}
-    members[who] = {
-        "session_id": session_id,
-        "cli": cli,
-        "created": created or _now_iso(),
-        "updated": _now_iso(),
-    }
-    try:
+    with contextlib.suppress(OSError), _alone(path) as ours:
+        data = _json_now(path) if ours else None
+        if data is None:
+            return  # the others' are in it
+        members = data.get("members") if isinstance(data.get("members"), dict) else {}
+        members[who] = {
+            "session_id": session_id,
+            "cli": cli,
+            "created": created or _now_iso(),
+            "updated": _now_iso(),
+        }
         _atomic_write_json(path, {"members": members})
-    except OSError:
-        pass
 
 
 # --- transparent tab runner for agy team members ---------------------------------------
@@ -974,7 +1091,11 @@ def send_command(team: str, to: str, text: str, sender: str = "", summary: str =
     if members and to not in ("*", "all") and to not in members:
         print(f"No member {to} on team {team}. Members: {', '.join(sorted(members))}.", file=sys.stderr)
         return 1
-    record = send(team, sender, to, text, summary=summary)
+    try:
+        record = send(team, sender, to, text, summary=summary)
+    except OSError as problem:
+        print(f"NOT sent to {to}: {problem.strerror or problem}. Send it again in a moment.", file=sys.stderr)
+        return 1
     print(f"Sent to {record['to']} (id {record['id']}).", flush=True)
     if deaf is not None:
         with contextlib.suppress(Exception):  # the message is out, whatever cannot be read of its receiver

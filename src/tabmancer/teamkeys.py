@@ -404,7 +404,13 @@ class TeamKeys:
                      "attaches to it.", 14)
             return
         if team.uses_bus:
-            teambus.send(team.name, teams.YOU, member.name, message)
+            try:
+                teambus.send(team.name, teams.YOU, member.name, message)
+            except OSError:
+                surface.put_on_clipboard(message)
+                self.say(f"Not sent to {who}: the team's message file could not be written. The message is on the clipboard.",
+                         14, "warning")
+                return
             self.say(f"Sent to {who} over the team bus.", 5)
             surface.adopt(team)
             return

@@ -5279,7 +5279,12 @@ class MainWindow(QMainWindow):
             if bus is not None:
                 team_name, member_name = bus
                 if not self.demo:
-                    teambus.send(team_name, teams.YOU, member_name, words)
+                    try:
+                        teambus.send(team_name, teams.YOU, member_name, words)
+                    except OSError:
+                        self.canvas.right_hud.put_back(whose, words)
+                        self.say(f"Not sent to {member_name}: the team's message file could not be written. Try again.", 8)
+                        return
                 self.teams.space.shoot_to_session(session.session_id, words)
                 self.say(f"Sent to {member_name} over the team bus." if not self.demo
                          else DEMO_BUS.format(who=member_name), 4)

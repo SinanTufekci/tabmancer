@@ -711,6 +711,14 @@ def change_goal(team: teams.Team, goal: str, tries: int | None = None) -> Change
     return None if changed is None else Changed(changed, teams.goal_note(changed), "The goal is changed.")
 
 
+def _sent(team: teams.Team, name: str, note: str) -> bool:
+    try:
+        teambus.send(team.name, teams.YOU, name, note, summary="team change")
+    except OSError:
+        return False
+    return True
+
+
 def tell_lead(team: teams.Team, sessions: dict[str, Session | None], note: str, done: str) -> Told:
     """A change, for the lead to hear: over the team bus when this team uses one (sent here), else a
     note for the clipboard and the tab to paste it into. A closed lead gets it in its role. Peers each
@@ -721,8 +729,10 @@ def tell_lead(team: teams.Team, sessions: dict[str, Session | None], note: str, 
         if not open_ones:
             return Told(f"{done} Nobody is open: each starts with the change in its role.", seconds=6)
         if team.uses_bus:
-            for name in open_ones:
-                teambus.send(team.name, teams.YOU, name, note, summary="team change")
+            left = [name for name in open_ones if not _sent(team, name, note)]
+            if left:
+                return Told(f"{done} The update could not be sent to {', '.join(left)}: it is on the clipboard, to paste into "
+                            "their tabs (Ctrl+V, Enter).", "warning", 14, title="Tell the team", clipboard=note)
             return Told(f"{done} Sent the update over the team bus to {', '.join(open_ones)}.", seconds=8,
                         title="Told the team")
         return Told(f"{done} A note for the team is on the clipboard: paste it into each open member's tab "
@@ -732,7 +742,9 @@ def tell_lead(team: teams.Team, sessions: dict[str, Session | None], note: str, 
     if lead is None or lead.exit is not Exit.RUNNING:
         return Told(f"{done} The lead is not open: it starts with the change in its role.", seconds=6)
     if team.uses_bus:
-        teambus.send(team.name, teams.YOU, team.lead.name, note, summary="team change")
+        if not _sent(team, team.lead.name, note):
+            return Told(f"{done} The update could not be sent to {team.lead.name}: it is on the clipboard, to paste into its "
+                        "tab (Ctrl+V, Enter).", "warning", 14, title="Tell the lead", clipboard=note, go_to=lead)
         return Told(f"{done} Sent the update to {team.lead.name} over the team bus.", seconds=8, title="Told the lead")
     return Told(f"{done} A note for the lead is on the clipboard: paste it into its tab (Ctrl+V, Enter).",
                 seconds=12, title="Tell the lead", clipboard=note, go_to=lead)

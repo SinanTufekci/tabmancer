@@ -740,3 +740,17 @@ def test_j_goes_to_another_clis_question_before_one_that_is_done(cli):
     asks, done = one("z", state="busy", cli=cli, asked="Auth method"), one("a")
     turn = actions.next_waiting([done, asks, one("b", state="busy", cli=cli)])
     assert turn.session is asks and turn.group == "needs"
+
+
+def test_a_change_the_bus_does_not_take_goes_to_the_clipboard(monkeypatch):
+    def refused(*args, **named):
+        raise actions.teambus.NotSent(5, "the team's message file could not be written")
+
+    monkeypatch.setattr(actions.teambus, "send", refused)
+    bus, lead = shop_team(), member("lead")
+    bus.members[1].cli = "agy"
+    told = actions.tell_lead(bus, {"lead": lead}, "note", "Done.")
+    assert "could not be sent to lead" in told.words and (told.clipboard, told.go_to, told.severity) == ("note", lead, "warning")
+    peers = teams.new_team("pair", "C:/shop", "A checkout", teams.parse_members("api: endpoints; ui: screens @agy"), peers=True)
+    told = actions.tell_lead(peers, {"api": member("api")}, "note", "Done.")
+    assert "could not be sent to api" in told.words and told.clipboard == "note"

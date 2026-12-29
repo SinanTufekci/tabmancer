@@ -412,7 +412,10 @@ class Server:
             raise ToolError(f"No member {to} on team {team}. Members: {', '.join(members)}.")
         if to == me:
             raise ToolError("That is you: name another member.")
-        record = teambus.send(team, me, to, text, summary=self._text(arguments, "summary"))
+        try:
+            record = teambus.send(team, me, to, text, summary=self._text(arguments, "summary"))
+        except OSError as problem:
+            raise ToolError(f"NOT sent to {to}: {problem.strerror or problem}. Send it again in a moment.") from None
         said = f"Sent to {record['to']} (id {record['id']})."
         try:
             from . import wake

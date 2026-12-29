@@ -7,6 +7,7 @@ from __future__ import annotations
 import builtins
 import os
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -664,3 +665,100 @@ def test_windows_says_gone_for_an_ended_process_and_running_for_a_live_one():
     assert teambus._windows_query(999_999_999) == (teambus.GONE, None)
     state, started = teambus._windows_query(os.getpid())
     assert state == teambus.RUNNING and started == teambus._windows_process_start(os.getpid())
+
+
+# --- two at the same moment --------------------------------------------------------------------
+
+WRITER = """
+import sys, time
+from tabmancer import teambus
+what, who, start = sys.argv[1], sys.argv[2], float(sys.argv[3])
+while time.time() < start:
+    pass
+for n in range(60):
+    if what == "send":
+        teambus.send("shop", who, "lead", f"{who}{n} " + "x" * (900 if who == "api" else 200))
+    elif what == "read":
+        teambus.mark_delivered("shop", who, [f"{who}{n}", f"{who}{n}-too"])
+    else:
+        teambus.save_binding("shop", f"{who}{n}", f"id-{who}{n}")
+"""
+
+
+def _two_write(what: str) -> None:
+    env = os.environ | {"PYTHONPATH": os.pathsep.join([str(Path(teambus.__file__).parent.parent), os.environ.get("PYTHONPATH", "")])}
+    start = str(time.time() + 1.5)  # both are there by then, and begin at once
+    both = [subprocess.Popen([sys.executable, "-c", WRITER, what, who, start], env=env) for who in ("api", "ui")]
+    assert [one.wait(timeout=60) for one in both] == [0, 0]
+
+
+def test_two_that_send_at_the_same_moment_are_both_heard():
+    """On Windows an append went to the end and then wrote: the second one wrote over the first, and both were told 'Sent'."""
+    _two_write("send")
+    heard = [m["text"].split()[0] for m in teambus.messages("shop")]
+    assert sorted(heard) == sorted(f"{who}{n}" for who in ("api", "ui") for n in range(60))  # each once
+    assert [n for n in heard if n.startswith("api")] == [f"api{n}" for n in range(60)]  # and in the order it was sent
+
+
+def test_two_that_read_or_are_bound_at_the_same_moment_are_both_noted():
+    _two_write("read")
+    assert {who: len(ids) for who, ids in teambus._read_receipts("shop").items()} == {"api": 120, "ui": 120}
+    _two_write("bind")
+    assert len(teambus.read_bindings("shop")) == 120
+
+
+def test_a_log_keeps_the_form_it_had():
+    teambus.send("shop", "api", "lead", "çay ☕")
+    raw = teambus._messages_path("shop").read_bytes()
+    assert raw.endswith(b"}" + os.linesep.encode()) and "çay ☕".encode() in raw and raw.count(b"\n") == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the system appends in one step, older tabmancers too")
+def test_a_message_an_older_tabmancer_wrote_over_is_written_anew(monkeypatch):
+    real, times = teambus._append_jsonl, []
+
+    def written_over(path, *records):
+        before = path.stat().st_size if path.exists() else 0
+        real(path, *records)
+        times.append(1)
+        if len(times) == 1:
+            with path.open("r+b") as f:  # it had found the end before ours came
+                f.seek(before)
+                f.write(b'{"id":"old","at":"2026-12-29T12:00:00+03:00","from":"ui","to":"lead","text":"x"}\r\n')
+
+    monkeypatch.setattr(teambus, "_append_jsonl", written_over)
+    record = teambus.send("shop", "api", "lead", "a long one " * 20)
+    assert len(times) == 2 and [m["id"] for m in teambus.messages("shop")] == ["old", record["id"]]
+
+
+def test_a_message_the_log_does_not_take_is_never_said_to_be_sent(monkeypatch, capsys):
+    monkeypatch.setattr(teambus, "SEND_SECONDS", 0.1)
+    tries = []
+    monkeypatch.setattr(teambus, "_append", lambda path, data: tries.append(data) or _refused())
+    with pytest.raises(teambus.NotSent, match="Permission denied"):
+        teambus.send("shop", "api", "lead", "hello")
+    assert len(tries) > 1  # tried again by itself
+    assert teambus.send_command("shop", "lead", "hello", sender="api") == 1
+    said = capsys.readouterr()
+    assert not said.out and said.err.startswith("NOT sent to lead: ")
+
+
+def test_a_message_the_log_takes_a_moment_later_is_sent_once(monkeypatch):
+    real, tries = teambus._append, []
+    monkeypatch.setattr(teambus, "_append", lambda path, data: tries.append(1) or (_refused() if len(tries) < 3 else real(path, data)))
+    teambus.send("shop", "api", "lead", "hello")
+    assert [m["text"] for m in teambus.messages("shop")] == ["hello"]
+
+
+def test_a_binding_waits_for_who_writes_and_takes_over_from_who_died(monkeypatch):
+    path = teambus._bindings_path("shop")
+    holder = ("import os, sys, time\nfrom pathlib import Path\nfrom tabmancer import teambus\n"
+              "with teambus._alone(Path(sys.argv[1])) as ours:\n    print(ours, flush=True)\n    sys.stdin.readline()\n    os._exit(1)\n")
+    env = os.environ | {"PYTHONPATH": os.pathsep.join([str(Path(teambus.__file__).parent.parent), os.environ.get("PYTHONPATH", "")])}
+    other = subprocess.Popen([sys.executable, "-c", holder, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    assert other.stdout.readline().strip() == "True"
+    with teambus._alone(path, 0.05) as ours:
+        assert not ours
+    other.communicate("die\n", timeout=30)  # in the middle of it, the lock never given back
+    teambus.save_binding("shop", "api", "id-api")
+    assert set(teambus.read_bindings("shop")) == {"api"}
