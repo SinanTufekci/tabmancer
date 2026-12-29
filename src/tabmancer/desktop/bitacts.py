@@ -7,6 +7,7 @@ says how long it has still to go."""
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -693,6 +694,9 @@ def frame(name: str, now: Now, context: bitmoves.Context) -> Frame:
     """The move this frame, with what its life adds (bitmoves.frame for one that has none of its own here): the eyes it
     has, unless the move has its own; its lamp."""
     act = ACTS.get(name)
+    if name.startswith("spell "):
+        from . import bitspells  # it is made of these acts
+        act = functools.partial(bitspells.act, name[6:])
     if act is None:
         return bitmoves.frame(name, context)
     made = act(now)

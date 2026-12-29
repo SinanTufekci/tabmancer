@@ -99,7 +99,7 @@ from ..config import merge_json, read_json
 from ..rowwords import SPINNING
 from ..sessions import Exit, Session, Status
 from ..viewmodel import asks_words, at_limit, in_turn, needs_attention
-from . import bitacts, bitair, bitfine, bitoften, bitsays, bitstunts, look, stafflight
+from . import bitacts, bitair, bitfine, bitoften, bitsays, bitspells, bitstunts, look, stafflight
 from .bitbody import Body, Glide
 from .bitflight import Flight, Now, Plan, upright
 from .bitspeech import BUBBLE_EDGE, UPDATE_CARD, Speech, Spoken
@@ -876,6 +876,13 @@ class Life:
             return False
         return self.start_hover(wide, high, air_spot=(clamp(spot[0], wide), clamp(spot[1], high)), hold_frames=hold_frames,
                                 from_air=self.action == "hover", asc_frames=asc_frames)
+
+    def cast(self, kind: str) -> bool:
+        """One of its small spells (bitspells), where it stands."""
+        if self.calm or self.slim() or self.on is None or self.action in AIR:
+            return False
+        self.start(f"spell {kind}", round(bitspells.SPELLS[kind].long * FPS))
+        return True
 
     def petted(self) -> bool:
         """Gentle head-petting reaction: heart eyes, blush, cozy tilt & floating hearts (even while hovering!)."""
@@ -2001,6 +2008,8 @@ class Life:
         flicker = 0 if self.calm else bitfine.FLICKER[(self.flame + self.beat // 4 * (not self.resting())) % len(bitfine.FLICKER)]
         self.posed = dataclasses.replace(shown, flicker=flicker, bob=0.0 if self.calm or not getattr(shown, "ghost", 0.0) else self.flame * 0.5 % math.tau,
                                          off=self.cursor > 0 and CURSOR[-self.cursor])
+        if self.action == "spell cape":  # its cape has a mind of its own
+            self.posed = dataclasses.replace(self.posed, wave=self.beat / FPS * 17 % math.tau)
         if self.riding or self.winging:
             flap = self.air * 9.0 if self.action in FLYING else self.beat * 0.36
             self.posed = dataclasses.replace(bitfine.fine(self.posed), ride=self.riding, side=self.siding, wings=self.winging, aim=self.aiming,
@@ -2100,7 +2109,7 @@ class Life:
         action = self.action
         if action == "dangle" and (self.calm or (here := self.ledge()) is None or here.name == WINDOW_FLOOR):
             action = "sit"  # the window's bottom has no edge to hang its legs over
-        if action in bitacts.ACTS:
+        if action in bitacts.ACTS or action.startswith("spell "):
             now = bitacts.Now(self.beat / FPS, max(0, self.left) / FPS if self.action not in STILL else bitacts.LONG,
                               self.frame / FPS, self.direction, self.side or self.direction, context.call, self.slim())
             made = bitacts.frame(action, now, context)
@@ -2455,6 +2464,7 @@ class Glow(QWidget):
         self.puffs: list[list[float]] = []  # world-space smoke/sparks: [x, y, r, alpha, vx, vy, kind]
         self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind, sooner]
         self.blows: list[tuple[stafflight.Thrown, float, float, list[float]]] = []  # its staff's foot on a floor: what jumps, where, for how long now
+        self.spell: bitspells.Show | None = None  # the one it casts
         self.rings: list[list[float]] = []  # expanding shock-rings: [x, y, rad, max_rad, alpha, kind]
         self._puff_rect = QRect()
         self._lights_rect = QRect()
@@ -2505,7 +2515,7 @@ class Glow(QWidget):
         return QRect()
 
     def has_fx(self) -> bool:
-        return bool(self.puffs or self.trails or self.rings or self.blows)
+        return bool(self.puffs or self.trails or self.rings or self.blows or self.spell)
 
     def _fx_bounds(self) -> QRect:
         box = self._puffs_bounds()
@@ -2527,6 +2537,8 @@ class Glow(QWidget):
                          max(1, math.ceil(x1) - math.floor(x0) + 9),
                          max(1, math.ceil(y1) - math.floor(y0) + 9))
             box = rbox if box.isNull() else box.united(rbox)
+        if self.spell is not None:
+            box = box.united(self.spell.area())
         for thrown, x, y, _ in self.blows:
             box = box.united(thrown.area(x, y))
         return box
@@ -2582,6 +2594,12 @@ class Glow(QWidget):
         if not self.isVisible():
             self.show()
         self.update(box)
+
+    def cast(self, show: bitspells.Show) -> None:
+        self._ensure_canvas()
+        self.spell = show
+        self._puff_rect = self._puff_rect.united(show.area())
+        self.show()
 
     def blow(self, x: float, y: float, size: float) -> None:
         """Its staff's foot comes down there."""
@@ -2667,6 +2685,7 @@ class Glow(QWidget):
             self.trails.clear()
             self.rings.clear()
             self.blows.clear()
+            self.spell = None
             dirty, self._puff_rect = self._puff_rect, QRect()
             if self.level <= 0.0 and not self.lights:
                 self.hide()
@@ -2819,6 +2838,10 @@ class Glow(QWidget):
                     soft.setColorAt(1.0, QColor(150, 162, 182, 0))
                     painter.setBrush(soft)
                     painter.drawEllipse(QPointF(px, py), rad * 1.15, rad * 1.15)
+        if self.spell is not None:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            self.spell.draw(painter)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.blows:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
             for thrown, x, y, gone in self.blows:
@@ -3064,6 +3087,7 @@ class Pet(QWidget):
         self.stepped = self.owed = 0.0  # when the last frame was (perf_counter), and what the air is behind (a flight's are shorter)
         self.sparked = -1
         self.shed_at: QPointF | None = None
+        self.last_spell = ""
         self.burnt: list[QPointF] = []  # where its flames ended last frame: their lines go on from there
         self.lent: set[str | int] = set()  # who shows Bit instead of the window now (lend)
         self.borrowers: set[int] = set()  # those whose end is listened for (borrower_gone)
@@ -3790,6 +3814,8 @@ class Pet(QWidget):
         elif name == "trick":
             self.look_round()
             ok = life.start_trick(wide, high, asked=True)
+        elif name.startswith("spell"):
+            ok = self.cast(name[6:])
         elif name == "dance":
             if life.on is None:
                 life._air_land_then("cheer")
@@ -3830,6 +3856,32 @@ class Pet(QWidget):
             self.draw()
             self.go()
         return ok
+
+    def cast(self, kind: str = "") -> bool:
+        """A spell (bitspells; any but the last, if not said which), if there is room for its line over nothing you may read."""
+        life = self.life
+        kind = kind or life.rng.choice([one for one in bitspells.SPELLS if one != self.last_spell])
+        spot = self.room_for(*bitspells.size(kind))
+        if spot is None or not life.cast(kind):
+            return False
+        self.last_spell = kind
+        self.stage.glow.cast(bitspells.Show(kind, spot, self.at))
+        return True
+
+    def room_for(self, wide: int, high: int) -> QPointF | None:
+        """Where a line so large goes over its head: on no face, no name, no panel and no words."""
+        if self.stage is None or self.at.isNull():
+            return None
+        area, corner = self.stage.area(), self.stage.area().topLeft()
+        heads = [QRect(round(a), round(b), round(c - a), round(d - b)).translated(corner) for a, b, c, d in self.not_over()]
+        taken = [*heads, *self.boxes.values(), self.at.adjusted(-6, -14, 8, 0)]
+        for up in range(24, 90, 8):
+            for off in (0, -30, 30, -70, 70, -120, 120):
+                spot = QRect(self.at.center().x() - wide // 2 + off, self.at.top() - up - high, wide, high)
+                spot.moveLeft(max(area.left() + 8, min(area.right() - 8 - wide, spot.left())))
+                if spot.top() > area.top() + 4 and not any(spot.adjusted(-8, -5, 8, 5).intersects(one) for one in taken):
+                    return QPointF(spot.topLeft())
+        return None
 
     def build_menu(self, at: QPoint | None = None) -> QMenu:
         """Sleek dark quick-command menu shown on right-clicking Bit."""
@@ -4137,6 +4189,11 @@ class Pet(QWidget):
             if self.life.land_cool and self.life.land_bounce == self.life.land_for - 2 and self.life.posed is not None:
                 foot, scale = bitfine.staff_ends(self.life.posed)[1], self.at.width() / SPRITE_W
                 glow.blow(self.at.left() + foot.x() * scale, self.at.bottom(), 0.3 + 0.2 * self.life.land_cool)
+            if glow.spell is not None:
+                if self.life.action == f"spell {glow.spell.kind}":
+                    glow.spell.t = self.life.beat / FPS
+                else:  # over, or something else began
+                    glow.spell = None
             jet = self.life.jetpack_state()
             if self.life.action in FLYING:
                 self.streak(prev_center, jet)
