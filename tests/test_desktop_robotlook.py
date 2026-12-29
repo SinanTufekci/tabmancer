@@ -116,19 +116,6 @@ def test_now_and_then_its_eyes_go_off_and_on_as_a_cursor_and_calm_never():
         assert any(seen) != calm and not seen[-1]
 
 
-@pytest.mark.parametrize("turn", (-30.0, -8.0, 0.0, 8.0, 30.0, 180.0))
-def test_its_ghost_is_on_the_other_side_than_its_staffs_flame(turn, monkeypatch):
-    seen = []
-    monkeypatch.setattr(bitfine, "ghost", lambda p, x, *rest: seen.append(x))
-    pose = Fine(turn=turn, body=turn, ghost=1.0, right=bitart.Arm("raise", 10.0))
-    image = QImage(200, 200, QImage.Format.Format_ARGB32_Premultiplied)
-    painter = QPainter(image)
-    bitfine.Drawing(pose).under(painter)
-    painter.end()
-    flame = bitfine.staff_ends(pose)[0].x() - bitfine.BOX[0] / 2
-    assert len(seen) == 1 and (seen[0] - 55) * flame < 0
-
-
 def test_the_line_behind_a_throw_is_in_its_spirits_light_not_the_accent():
     from PySide6.QtWidgets import QApplication, QWidget
     app = QApplication.instance() or QApplication([])
@@ -144,6 +131,19 @@ def test_the_line_behind_a_throw_is_in_its_spirits_light_not_the_accent():
     assert c.green() > c.blue() > c.red() + 20, c.getRgb()
     glow.clear_puffs()
     assert app is not None
+
+
+@pytest.mark.parametrize("turn", (-30.0, -8.0, 0.0, 8.0, 30.0, 180.0))
+def test_its_ghost_is_on_the_other_side_than_its_staffs_flame(turn, monkeypatch):
+    seen = []
+    monkeypatch.setattr(bitfine, "ghost", lambda p, x, *rest: seen.append(x))
+    pose = Fine(turn=turn, body=turn, ghost=1.0, right=bitart.Arm("raise", 10.0))
+    image = QImage(200, 200, QImage.Format.Format_ARGB32_Premultiplied)
+    painter = QPainter(image)
+    bitfine.Drawing(pose).under(painter)
+    painter.end()
+    flame = bitfine.staff_ends(pose)[0].x() - bitfine.BOX[0] / 2
+    assert len(seen) == 1 and (seen[0] - 55) * flame < 0
 
 
 def test_a_call_is_red_on_its_star_its_flame_and_its_hem():

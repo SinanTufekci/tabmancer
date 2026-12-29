@@ -173,11 +173,11 @@ def wanted(reply: str) -> str:
 NEEDS, TELLS = "needs", "tells"
 MARK = f"[inbox {NEEDS}]"  # in TOLD, however it is worded: a prompt with it told its session
 TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
-    "When you see that the work lacks something only the user can give (a key, an address, a choice, a file), do not keep "
-    "it for the end: they may be in another tab and not see this one. Right then write a line in your reply that begins "
-    "with [inbox needs], and work on with what you have. Example: [inbox needs] Which city is the office in? Until I know, "
-    "it is a setting. What they should know at once goes the same way, with [inbox tells]. Not for progress, and not for "
-    "what a question tool asks.")
+    "When the work lacks something only the user can give (a key, a file, a choice) and you go on without it, write a line "
+    "in your reply right then that begins with [inbox needs]: they may be in another tab. Example: [inbox needs] Which city "
+    "is the office in? Until I know, it is a setting. Harm that comes if they wait goes the same way, with [inbox tells]. "
+    "Each line must make sense by itself. No note for a question you end your turn with, for progress, or for what a "
+    "question tool asks.")
 _LINE = re.compile(r"\s{0,8}(?:[-*+•]\s+)?[*_]{0,3}\[inbox (needs|tells)\][*_]{0,3}\s*:?\s*[*_]{0,3}(.*)", re.IGNORECASE)
 
 
@@ -197,21 +197,28 @@ def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
         return [], reply
     out: list[tuple[str, str]] = []
     others: list[str] = []
-    fenced, going_on = False, False
+    fenced, going_on, listing = False, False, False  # listing: a note ended with a colon, and takes the items after it
     for line in reply.splitlines():
         if FENCE.match(line):
-            fenced, going_on = not fenced, False
+            fenced, going_on, listing = not fenced, False, False
+        elif listing and not fenced and not line.strip():
+            going_on = False  # an item may still follow, a paragraph is no part of it
         elif fenced or not line.strip():
             going_on = False
         elif found := _LINE.match(line):
             out.append((found[1].lower(), found[2]))
-            going_on = True
+            going_on, listing = True, found[2].rstrip(" *_").endswith(":")
+            continue
+        elif listing and (item := ITEM.match(line)):
+            words = out[-1][1].rstrip()
+            out[-1] = (out[-1][0], f"{words}{' ' if words.endswith(':') else ' · '}{line[item.end():].strip()}")
             continue
         elif going_on and not (ITEM.match(line) or NO_PROSE.match(line)):
             out[-1] = (out[-1][0], f"{out[-1][1]} {line.strip()}")
+            listing = line.rstrip(" *_").endswith(":")
             continue
         else:
-            going_on = False
+            going_on, listing = False, False
         others.append(line)
     said = ((kind, " ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) for kind, words in out)
     notes = [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written

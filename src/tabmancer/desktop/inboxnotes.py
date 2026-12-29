@@ -15,6 +15,7 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QTextLayout, QTextOpt
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
@@ -29,7 +30,6 @@ from . import look
 from .panelparts import Act, Face, Painted, draw_face, lines_of, write
 
 SAYS = {NEEDS: "needs something", inbox.TELLS: "tells you"}
-SAYS_SHORT = {NEEDS: "needs", inbox.TELLS: "tells"}  # where the panel is too narrow for that
 INK = {NEEDS: look.RED, inbox.TELLS: look.BLUE}
 DEALT_WITH = "Dealt with meanwhile, in its tab or in another window."
 NAME, WORDS, SMALL = 9.4, 9.0, 8.5  # points
@@ -63,8 +63,8 @@ def unread(notes: Iterable[Note]) -> int:
 
 
 def open_ones(notes: Iterable[Note]) -> int:
-    """How many still want you: what needs something till it is put away, what only tells till it is read."""
-    return sum(note.kind == NEEDS or not note.read for note in there(notes))
+    """How many want something of you: what only tells is not counted."""
+    return sum(note.kind == NEEDS for note in there(notes))
 
 
 def calling(notes: Iterable[Note]) -> set[str]:
@@ -160,6 +160,7 @@ class NoteRow(Painted):
     two lines of it. low: all of that in one line. A square at the end: not read yet."""
 
     opened = Signal(str)
+    seen = Signal(str)  # the pointer has been over one that only tells: that is reading it
     LOW, TOP, LINES = 25, 7, 2
 
     def __init__(self) -> None:
@@ -202,6 +203,8 @@ class NoteRow(Painted):
             p.setBrush(QColor(look.HOVER))
             p.drawRoundedRect(QRectF(0, 0, width, tall), look.RADIUS_SMALL, look.RADIUS_SMALL)
         name_ink, ink = (look.MUTED, look.MUTED) if note.read else (look.TEXT, look.TEXT)
+        if note.kind == NEEDS:  # an edge of its own, not the colour of a word alone
+            p.fillRect(QRectF(0, 3, 3, tall - 6), QColor(look.RED))
         end, small = width - 8 - SQUARE, look.font(8.0)
         metrics = QFontMetricsF(small)
         middle = tall / 2 if self.low else self.TOP + 9
@@ -216,13 +219,7 @@ class NoteRow(Painted):
             write(p, " ".join(note.words.split()), look.ui_font(WORDS), ink if note.read else look.TEXT, x + 8, 4, room - x - 8)
             return
         draw_face(p, self.slip.face, QPointF(20, 21), FACE, ring=False, badge=False)
-        says = look.ui_font(SMALL)
-        said, metrics = SAYS[note.kind], QFontMetricsF(says)
-        if QFontMetricsF(look.ui_font(NAME, True)).horizontalAdvance(self.slip.who) + 7 + metrics.horizontalAdvance(said) > room - INDENT:
-            said = SAYS_SHORT[note.kind]
-        kind = metrics.horizontalAdvance(said)
-        x = write(p, self.slip.who, look.ui_font(NAME, True), name_ink, INDENT, self.TOP, max(60.0, room - INDENT - kind - 7))
-        write(p, said, says, look.MUTED if note.read else INK[note.kind], x + 7, self.TOP + 1, room - x - 7)
+        write(p, self.slip.who, look.ui_font(NAME, True), name_ink, INDENT, self.TOP, max(60.0, room - INDENT))
         font = look.ui_font(WORDS)
         for k, words in enumerate(self.lines_at(width)):
             write(p, words, font, ink, INDENT, self.TOP + 18 + k * QFontMetricsF(font).lineSpacing(), width - INDENT - 8)
@@ -235,6 +232,8 @@ class NoteRow(Painted):
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
         self._hover(True)
+        if self.slip is not None and self.slip.note.kind != NEEDS and not self.slip.note.read:
+            self.seen.emit(self.slip.note.id)
 
     def leaveEvent(self, event) -> None:
         super().leaveEvent(event)
@@ -243,6 +242,28 @@ class NoteRow(Painted):
     def mouseReleaseEvent(self, event) -> None:
         if self.slip is not None and event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
             self.opened.emit(self.slip.note.id)
+
+
+class Section(QWidget):
+    """A part of the inbox: what needs you, or what is only to know, with a button to clear that."""
+
+    cleared = Signal()
+
+    def __init__(self, title: str, ink: str, button: str = "") -> None:
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(6, 6, 2, 3)
+        row.setSpacing(6)
+        self.title = QLabel(title)
+        self.title.setFont(look.font(8.0, bold=True))
+        self.title.setStyleSheet(f"color: {ink}; letter-spacing: 0.7px; background: transparent;")
+        row.addWidget(self.title)
+        row.addStretch(1)
+        if button:
+            clear = Act(button, slim=True, quiet=True)
+            clear.clicked.connect(self.cleared)
+            row.addWidget(clear)
+        self.setFixedHeight(28)
 
 
 # --- A note opened -----------------------------------------------------------------------------------------
@@ -583,6 +604,13 @@ class Notes(QWidget):
         self.col = QVBoxLayout(self)
         self.col.setContentsMargins(0, 0, 0, 0)
         self.col.setSpacing(1)
+        self.needs = Section("NEEDS YOU", look.RED)
+        self.tells = Section("TO KNOW", look.MUTED, "Clear")
+        self.tells.cleared.connect(self._clear)
+        self.needs.hide()
+        self.tells.hide()
+        self.col.addWidget(self.needs)
+        self.col.addWidget(self.tells)
         self.whole = NoteOpen(accent)
         self.whole.hide()
         self.col.addWidget(self.whole)
@@ -629,6 +657,11 @@ class Notes(QWidget):
         if one in {slip.note.id for slip in self.slips}:  # else it had gone already, and only its words stood there
             self.away_wanted.emit(one)
 
+    def _clear(self) -> None:
+        for slip in self.slips:
+            if slip.note.kind != NEEDS:
+                self.away_wanted.emit(slip.note.id)
+
     def set_low(self, low: bool) -> None:
         if low != self.low:
             self.low = low
@@ -638,6 +671,7 @@ class Notes(QWidget):
         by_id, now = {slip.note.id: slip for slip in self.slips}, self.now()
         waited = self.order.waiting
         shown = [note.id for note in self.order.take([slip.note for slip in self.slips], self.held)]
+        shown.sort(key=lambda one: by_id[one].note.kind != NEEDS)
         for gone in self.rows.keys() - set(shown):
             row = self.rows.pop(gone)
             self.col.removeWidget(row)
@@ -651,8 +685,18 @@ class Notes(QWidget):
             if row is None:
                 row = self.rows[one] = NoteRow()
                 row.opened.connect(self.open)
-            row.set(by_id[one], self.low, now)
+                row.seen.connect(self.opened)
+            tells = by_id[one].note.kind != NEEDS
+            row.set(by_id[one], self.low or tells, now)  # what is only to know: one line
             stand += [row, self.whole] if one == self.open_id else [row]
+        kinds = [by_id[one].note.kind == NEEDS for one in shown]
+        needs = sum(kinds)
+        self.needs.title.setText(f"NEEDS YOU  {needs}")
+        self.needs.setVisible(bool(needs))
+        self.tells.setVisible(needs < len(shown))
+        first = next((stand.index(self.rows[one]) for one in shown if by_id[one].note.kind != NEEDS), len(stand))
+        stand.insert(first, self.tells)
+        stand.insert(0, self.needs)
         if self.open_id:
             self.whole.set(by_id[self.open_id], now, self.drafts.get(self.open_id, ""))
             if (going := self.open_id in self.going) != self.whole.box.going:

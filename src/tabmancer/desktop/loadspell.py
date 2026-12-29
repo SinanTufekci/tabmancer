@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QRegion
 
 from ..bitart import Frame
 from . import bitfine, faces
-from .bitacts import struck
+from .bitacts import WINDS_S, struck
 from .bitair import holding
 from .loading import (
     BIG,
@@ -48,8 +48,8 @@ if TYPE_CHECKING:
 
 SOUL, EYE = (".###.", "#####", "#o#o#", "#####", "#.#.#"), QColor(14, 17, 23)
 LOOK = "eight"  # "eight", "spell" or "call"
-STRIKE = 0.32  # seconds from the list in to the blow
-LEAVES = 0.62  # and to its way home
+STRIKE = 0.20  # seconds from the list in to the blow
+LEAVES = 0.50  # and to its way home
 TRAIL_S, TRAIL_APART = 1.15, 9.0  # how long a square of its trail is seen, and pixels from one to the next
 FLIES, FARTHEST = 0.20, 0.44  # a spirit's way home: the nearest's seconds, the farthest's
 FORMS = 0.36  # seconds a face takes to come together
@@ -200,7 +200,7 @@ class Spelled(Way):
 
     def at(self, t: float) -> Spot:
         if self.held_at <= t < self.out_at:
-            return curve(self.held_from[0], self.held_from[1], self.rests, (0.0, 0.0), STRIKE - 0.07, clamp((t - self.held_at) / (STRIKE - 0.07)))
+            return curve(self.held_from[0], self.held_from[1], self.rests, (0.0, 0.0), STRIKE - 0.04, clamp((t - self.held_at) / (STRIKE - 0.04)))
         return super().at(t)
 
     def trick(self, t: float) -> tuple[str, float]:
@@ -378,6 +378,7 @@ class Spell(Loading):
         way = self.way
         assert way is not None
         since, d = self.t - way.held_at - STRIKE, way.side
+        since = since * WINDS_S / STRIKE if since < 0 else since  # up and down quicker than elsewhere
         air = 1 - ease((self.t - way.out_at) / 0.15) if self.t > way.out_at else 1.0
         return replace(struck(since, self.t, 1 if d > 0 else -1), knees=0.35 * air, left_foot=2.0 * air, right_foot=1.5 * air)
 
