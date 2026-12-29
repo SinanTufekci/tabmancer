@@ -1009,6 +1009,7 @@ class Scenes:
         quiet = first or not self.space.lively() or not self.space.can_move()
         if not self.on:
             self.clear()
+            self.space.snail_goes()
             return
         if self.space.lively():
             self.sand(known, now, quiet)
@@ -1027,6 +1028,7 @@ class Scenes:
         self.kept = {}
         self.tidy(was, now)
         self.wants(now)
+        self.space.snail_goes()
 
     def know_yours(self, unread: Sequence[Unread]) -> None:
         """The notes that wait for you, between two readings: you have just dealt with one, or it is back."""
@@ -1045,6 +1047,24 @@ class Scenes:
         """Where on the screen the notes stand that wait for you."""
         notes = self.stacks.get(YOU)
         return self.shown(notes, self.space.now()).box() if notes is not None else None
+
+    def snail_at(self, x: float, y: float) -> tuple[str, str] | None:
+        """The question whose snail is at that place of the screen, by who asked and whom; none once its answer comes."""
+        best, near = None, math.inf
+        for pair in self.snails:
+            if (box := self.snail_box(pair)) is not None and box.contains(x, y):
+                off = math.hypot(box.center().x() - x, box.center().y() - y)
+                if off < near:
+                    best, near = pair, off
+        return best
+
+    def snail_box(self, pair: tuple[str, str]) -> QRectF | None:
+        """Where on the screen the snail of a question is that still waits."""
+        now, crawl = self.space.now(), self.snails.get(pair)
+        if crawl is None or crawl.answer is not None or crawl.end < math.inf or now < crawl.start or (snail := crawl.at(self.stage)) is None:
+            return None
+        left, top, right, bottom = snail.box(now)
+        return QRectF(left, top, right - left, bottom - top)
 
     def tidy(self, was: dict[Act, Shown], now: float) -> None:
         """What stood and is gone or another now is drawn anew: no frame does it."""
@@ -1135,6 +1155,7 @@ class Scenes:
                 self.space.update(box)
         if not self.busy():
             self.wants(now)
+        self.space.snail_goes()
 
     def begin(self, g: Going, flow: Flow) -> None:
         if g.special == "wakes":

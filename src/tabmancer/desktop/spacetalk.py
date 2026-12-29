@@ -140,6 +140,14 @@ class Who:
     face: Face | None = None  # None: you, or everyone
 
 
+def waits_words(ends: tuple[Who, Who], at: datetime, now: datetime) -> str:
+    """What the snail of a question nobody has answered means: 'tests asked lead 3m ago, no answer yet'."""
+    asker, owing = (f"{who.name} ({who.team})" if who.team else who.name for who in ends)
+    since = max(60.0, now.timestamp() - at.timestamp())
+    return f"{asker} asked {owing} {int(since // 60)}m ago, no answer yet" if since < 3600 else \
+        f"{asker} asked {owing} {int(since // 3600)}h ago, no answer yet"
+
+
 def near_path(point: QPointF, spots: list[QPointF]) -> float:
     """How far a point is from a line through these."""
     best = math.inf
@@ -189,25 +197,28 @@ class TalkNote(QWidget):
         self.when = self.foot = ""
         self.click = True
         self.lines: list[str] = []
+        self.waits: list[str] = []  # over a snail: what it means, in place of who to whom
         self.hide()
 
-    def tell(self, one: Said, ends: tuple[Who, Who], count: int, now: datetime, *, click: bool = True) -> tuple[float, float]:
-        """What it says; the size it needs."""
+    def tell(self, one: Said, ends: tuple[Who, Who], count: int, now: datetime, *, click: bool = True,
+             waits: bool = False) -> tuple[float, float]:
+        """What it says; the size it needs. waits: it is a question that has no answer yet."""
         m = one.message
         self.ends, self.click = ends, click and bool(m.text.split())
         self.when = said_when(m.at, now)
         self.lines = lines_of(gist(m), ui_px(12), NOTE_WIDE - 2 * NOTE_PAD, 3)[0]
-        parts = [length(m), "" if m.delivered else "not read yet", f"the last of {count}" if count > 1 else ""]
+        self.waits = lines_of(waits_words(ends, m.at, now), ui_px(12, True), NOTE_WIDE - 2 * NOTE_PAD, 2)[0] if waits else []
+        parts = [length(m), "" if m.delivered else "not read yet", f"the last of {count}" if count > 1 and not waits else ""]
         self.foot = " · ".join(part for part in parts if part)
         self.update()
-        return NOTE_WIDE, 2 * NOTE_PAD + 18.0 + 16.0 * len(self.lines) + 17.0
+        return NOTE_WIDE, 2 * NOTE_PAD + 2.0 + 16.0 * (max(1, len(self.waits)) + len(self.lines)) + 17.0
 
     def said(self) -> str:
         """All of it as words, for the tests."""
         if self.ends is None:
             return ""
         a, b = (f"{who.name} ({who.team})" if who.team else who.name for who in self.ends)
-        return "\n".join([f"{a} → {b}  {self.when}", *self.lines, self.foot])
+        return "\n".join([" ".join(self.waits) or f"{a} → {b}  {self.when}", *self.lines, self.foot])
 
     def paintEvent(self, event) -> None:
         if self.ends is None:
@@ -218,14 +229,22 @@ class TalkNote(QWidget):
         p.setBrush(look.qcolor(look.CARD))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), look.RADIUS, look.RADIUS)
         left, right, y = NOTE_PAD, self.width() - NOTE_PAD, NOTE_PAD
-        p.setFont(ui_px(11))
-        small = QFontMetricsF(p.font())
-        across = small.horizontalAdvance(self.when)
-        p.setPen(look.qcolor(look.MUTED))
-        p.drawText(QRectF(right - across, y, across + 1, 15), Qt.AlignmentFlag.AlignVCenter, self.when)
-        room = right - left - across - 10.0
-        draw_ends(p, QRectF(left, y, room, 15), self.ends)
-        y += 20.0
+        if self.waits:
+            p.setFont(ui_px(12, True))
+            p.setPen(look.qcolor(look.TEXT))
+            for line in self.waits:
+                p.drawText(QRectF(left, y, right - left + 2, 16), Qt.AlignmentFlag.AlignVCenter, line)
+                y += 16.0
+            y += 4.0
+        else:
+            p.setFont(ui_px(11))
+            small = QFontMetricsF(p.font())
+            across = small.horizontalAdvance(self.when)
+            p.setPen(look.qcolor(look.MUTED))
+            p.drawText(QRectF(right - across, y, across + 1, 15), Qt.AlignmentFlag.AlignVCenter, self.when)
+            room = right - left - across - 10.0
+            draw_ends(p, QRectF(left, y, room, 15), self.ends)
+            y += 20.0
         p.setFont(ui_px(12))
         p.setPen(look.qcolor(look.TEXT))
         for line in self.lines:
