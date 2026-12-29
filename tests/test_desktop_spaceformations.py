@@ -646,3 +646,26 @@ def test_a_teams_name_is_never_far_from_its_team_wherever_it_goes(size):
                     dx, dy = abs(at.x() - box.center().x()) - box.width() / 2, abs(at.y() - box.center().y()) - box.height() / 2
                     off.append(math.hypot(max(0.0, dx), max(0.0, dy)) - n.radius * space.cam.s)
             assert min(off) < 60, (seed, name)
+
+
+@pytest.mark.parametrize("room", [0, 2, 4])
+def test_a_shape_leaves_its_neighbours_the_room_between_teams(room):
+    from tabmancer.desktop.spacewhole import room_between
+
+    dots = [F.Dot(f"{t}{i}", f"m{i}", t, i == 0) for t in "abc" for i in range(4)]
+    every = {d.key: d for d in dots}
+    at = F.lay_out(dots, {}, (1600.0, 900.0))
+    air, apart = room_between(room)
+    new = F.in_shape("grid", "b", at, every, None, air, apart)
+    others = [spot for k, spot in at.items() if every[k].team != "b"]
+    own = max(min(math.dist(a, b) for b in new.values() if b != a) for a in new.values())
+    assert min(math.dist(a, b) for a in new.values() for b in others) >= own * apart * 0.7 - 0.1
+    assert new.keys() == {k for k in at if every[k].team == "b"}  # nobody else moves
+
+
+def test_a_shape_with_no_room_round_it_stands_as_near_as_before():
+    dots = [F.Dot(f"{t}{i}", f"m{i}", t, i == 0) for t in [*(f"o{n}" for n in range(43)), "b", *(f"p{n}" for n in range(43))] for i in range(3)]
+    every = {d.key: d for d in dots}
+    at = {d.key: ((i % 20) * 110.0, (i // 20) * 95.0) for i, d in enumerate(dots)}
+    new = F.in_shape("grid", "b", at, every, None, (90.0, 66.0), 1.6)
+    assert new == F.in_shape("grid", "b", at, every)

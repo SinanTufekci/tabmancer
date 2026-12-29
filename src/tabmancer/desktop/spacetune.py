@@ -113,6 +113,14 @@ def head_button(button: QToolButton) -> None:
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
 
 
+def slider_style(who: str) -> str:
+    """How a slider looks; who: which ones, as a style sheet names them."""
+    return (f"{who}::groove:horizontal {{ height: 3px; background: {look.LIFTED}; border-radius: 1px; }}"
+            f"{who}::sub-page:horizontal {{ background: {look.QUIET}; border-radius: 1px; }}"
+            f"{who}::handle:horizontal {{ background: {look.TEXT}; width: 11px; height: 11px;"
+            f" margin: -4px 0; border-radius: {look.RADIUS}px; }}")
+
+
 class TunePopover(QFrame):
     """The sliders, under the head's button: changed is sent with each move (the space follows it); the
     settings saved, if they changed, SAVE_MS after the last move, when a slider is let go and when it closes."""
@@ -128,10 +136,7 @@ class TunePopover(QFrame):
             f"#spacetune {{ background: {look.RAISED}; border: 1px solid {look.LIFTED}; border-radius: {look.RADIUS}px; }}"
             f"#spacetune QLabel {{ color: {look.MUTED}; }}"
             f"#spacetune QLabel#group {{ color: {look.TEXT}; }}"
-            f"#spacetune QSlider::groove:horizontal {{ height: 3px; background: {look.LIFTED}; border-radius: 1px; }}"
-            f"#spacetune QSlider::sub-page:horizontal {{ background: {look.QUIET}; border-radius: 1px; }}"
-            f"#spacetune QSlider::handle:horizontal {{ background: {look.TEXT}; width: 11px; height: 11px;"
-            f" margin: -4px 0; border-radius: {look.RADIUS}px; }}"
+            f"{slider_style('#spacetune QSlider')}"
             f"#spacetune QPushButton {{ color: {look.TEXT}; background: {look.LIFTED}; border: none;"
             f" border-radius: {look.RADIUS_SMALL}px; padding: 3px 10px; }}"
             f"#spacetune QPushButton:hover {{ background: {look.LINE}; }}")

@@ -123,6 +123,7 @@ from .spacetalk import (
 )
 from .spacetune import BUTTON_TIP, BUTTON_WORDS, TunePopover, Tuning, head_button
 from .spacetune import load as load_tuning
+from .spacewhole import KEPT, room_between, whole
 from .teamgraph import (
     ASK,
     ASK_INK,
@@ -1150,8 +1151,18 @@ class GraphSpace(Flights, Arranged, QWidget):
             del self.space.homes[key]
         if self.space.alive():
             self.arrange(force=True)
+            if new := self.tidied():
+                self.space.put(new)
+                self.laid = self.standing()
+                self.clear_ways()
+                self.tell_homes()
             self.fitting = True
             self.changed()
+
+    def tidied(self) -> dict[str, tuple[float, float]]:
+        """The teams as they stand, near each other and none in among another's heads."""
+        told = self.told()
+        return whole("tight", KEPT, told.at, told.dots, told.talks, told.size, told.ranks, names=told.names, room=self.room, tidy=True)
 
     # --- a team into a shape
 
@@ -1169,7 +1180,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         dots = {n.key: n.dot() for n in self.space.alive()}
         at = {k: spot for k, spot in self.space.spots.items() if k in dots}
         talks = self.space.talks()
-        new = in_shape(shape, team, at, dots, talks) if team else all_in_shape(shape, at, dots, talks)
+        air, apart = room_between(self.room)
+        new = in_shape(shape, team, at, dots, talks, air, apart) if team else all_in_shape(shape, at, dots, talks, air, apart)
         if not new:
             return False
         teams = {dots[k].team for k in new}
@@ -2026,10 +2038,15 @@ class GraphSpace(Flights, Arranged, QWidget):
             p.setOpacity(1.0)
         return spot
 
+    def on_a_name(self, team: str, box: QRectF) -> bool:
+        """Whether a team's name there is on another's, or runs into it."""
+        box = box.adjusted(HALO, HALO, -HALO, -HALO)
+        return any(name != team and other.adjusted(HALO, HALO, -HALO, -HALO).intersects(box) for name, other in self.labels.items())
+
     def name_over(self, team: str, alive: list[Node], half: float = TITLE_HALF) -> QPointF:
         """Where a team's name goes, its top's middle: over its heads, where it covers no head, no words and no other
         name, as near its middle as that leaves; under them where there is no such place. Chosen for where everyone
-        stands and is seen from: again after a zoom only when it covers something there. half: half as wide as it is."""
+        stands and is seen from: again after a zoom only when it covers something there or is under them. half: half as wide as it is."""
         s = max(0.2, self.cam.s)
         settled = abs(self.aim.s / self.cam.s - 1.0) < 0.01 if self.cam.s else True
 
@@ -2066,7 +2083,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             seen = max(0.2, self.aim.s) if kept is None else s
             every = [(*(self.space.place_of(n.key) or (n.x, n.y)), n) for n in self.space.alive()]
             own = [one for one in every if one[2].team == team]
-            if kept is not None and not covers(*spot(own, kept[0], kept[1], seen), every, seen):
+            if kept is not None and not kept[1] and not covers(*spot(own, kept[0], kept[1], seen), every, seen):
                 self.name_at[team] = kept[0], kept[1], seen
             else:
                 middle, highest = sum(x for x, _, _ in own) / len(own), min(y - n.over for _, y, n in own) - TEAM_ABOVE / seen
@@ -2092,8 +2109,14 @@ class GraphSpace(Flights, Arranged, QWidget):
         target = self.space.nodes.get(self.drop_target) if self.dragging and self.drop_target else None
         return target.team if target is not None else ""
 
-    def team_runs(self, team: str, alive: list[Node]) -> tuple:
-        tint, s, size = self.tint(team), self.cam.s, TEAM_PX
+    def name_widths(self, team: str, alive: list[Node]) -> tuple[float, float]:
+        """How wide a team's name is with the words after it, seen from near by and from far out."""
+        ratio = self.devicePixelRatioF()
+        near, far = (sprite(self.team_runs(team, alive, s), ratio).width() / ratio for s in (LABEL_FROM, LABEL_FROM / 2))
+        return near, far
+
+    def team_runs(self, team: str, alive: list[Node], s: float | None = None) -> tuple:
+        tint, s, size = self.tint(team), self.cam.s if s is None else s, TEAM_PX
         counts = {state: sum(1 for n in alive if n.state == state) for state, _, _ in TEAM_WORDS}
         runs = [(team, size, True, False, tint)]
         if s < LABEL_FROM:  # far out: only who asks you ('1 ?') and who needs you, as the cards say it ('2 !'), in red
@@ -2232,7 +2255,11 @@ class GraphSpace(Flights, Arranged, QWidget):
             shade = max(n.shade for n in alive)
             runs = self.team_runs(team, alive)
             half = max(40.0, self.spot_of(runs, QPointF())[0].deviceIndependentSize().width() / 2 - HALO)
-            self.labels[team] = self.put(p, runs, self.name_over(team, alive, half),
+            at = self.name_over(team, alive, half)
+            if self.cam.s >= LABEL_FROM and self.on_a_name(team, self.spot_of(runs, at)[1]):  # as from farther out, then
+                runs = self.team_runs(team, alive, LABEL_FROM / 2)
+                at = self.name_over(team, alive, max(40.0, self.spot_of(runs, QPointF())[0].deviceIndependentSize().width() / 2 - HALO))
+            self.labels[team] = self.put(p, runs, at,
                                          (1.0 if team == held else 0.85) * shade * self.gathered(now)
                                          * min(self.arrivals.words(n.key, now) for n in alive))
         for k in sorted(threads):

@@ -6,9 +6,9 @@ from __future__ import annotations
 
 from functools import partial
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from . import listdraw, look
 from .actmenu import Menu
@@ -17,11 +17,15 @@ from .spacearrange import NAMES, TIPS, Ahead
 from .spaceshapes import BACK_WORDS, PICTURE, shape_icon
 from .spaceshapes import NAMES as SHAPE_NAMES
 from .spaceshapes import TIPS as SHAPE_TIPS
-from .spacewhole import KEPT, SUITS, WHOLE
+from .spacetune import SAVE_MS, slider_style
+from .spacewhole import KEPT, ROOMS, SUITS, WHOLE
 
 WORDS = {SUITS: "As it suits", KEPT: "As it stands"}
 EACH_TIPS = {SUITS: "Each team as this arrangement has it best: a grid of grids, a column of columns; else as it stands",
              KEPT: "Each team keeps the shape it has"}
+ROOM_WORDS, ROOM_ENDS = "Room between teams", ("Closer", "Wider")
+ROOM_TIP = "How far apart the teams stand, in every arrangement: - and + move it too"
+ROOM_NOT_YET = ROOM_TIP + "\nPick an arrangement below; then this moves the teams too"
 BACK_TIP = "Everyone back where they stood before the space was arranged"
 TILE, WORDS_TALL, BETWEEN, COLUMNS = QSize(119, 76), 19, 4, 2
 ROOM = 8.0  # round the small map in its tile
@@ -126,7 +130,7 @@ class Maps(QWidget):
 
     def draw_map(self, p: QPainter, kind: str, room: QRectF) -> None:
         """Where everyone would be, in their colours: empty till it is worked out."""
-        told, new = self.ahead.told, self.ahead.made.get(kind)
+        told, new = self.ahead.told, self.ahead.shown.get(kind)
         if told is None or new is None:
             return
         at = told.at | new
@@ -177,6 +181,8 @@ class ArrangePanel(QWidget):
     looked = Signal(object)  # an arrangement to be shown on the map; None: none any more
     chosen = Signal(str)  # one kept
     back_asked = Signal()
+    roomed = Signal(int)  # the room between the teams, while its slider moves
+    room_kept = Signal()  # and once it is let go
 
     def __init__(self, owner: QWidget, ahead: Ahead, accent: str) -> None:
         super().__init__(owner, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint)
@@ -198,6 +204,8 @@ class ArrangePanel(QWidget):
             line.addStretch(1)
             column.addLayout(line)
         column.addSpacing(3)
+        column.addLayout(self.room_row())
+        column.addSpacing(3)
         column.addWidget(self.words("The whole space", look.QUIET, 8.8))
         self.maps = Maps(ahead, self)
         self.maps.looked.connect(self.looked)
@@ -217,6 +225,40 @@ class ArrangePanel(QWidget):
         last.addWidget(self.back)
         column.addLayout(last)
 
+    def room_row(self) -> QVBoxLayout:
+        made = QVBoxLayout()
+        made.setSpacing(1)
+        self.settling = QTimer(self)  # with the keys it is let go a moment after the last one
+        self.settling.setSingleShot(True)
+        self.settling.setInterval(SAVE_MS)
+        self.settling.timeout.connect(self.keep_room)
+        self.room = QSlider(Qt.Orientation.Horizontal)
+        self.room.setObjectName("canvas-arrange-room")
+        self.room.setRange(0, len(ROOMS) - 1)
+        self.room.setPageStep(1)
+        self.room.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the arrows are the maps'
+        self.room.setStyleSheet(slider_style("#canvas-arrange-room"))
+        self.room.setValue(self.ahead.space.room)
+        self.room.valueChanged.connect(self.move_room)
+        self.room.sliderReleased.connect(self.keep_room)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.room_parts = (self.words(ROOM_ENDS[0], look.MUTED, 9), self.room, self.words(ROOM_ENDS[1], look.MUTED, 9))
+        for part in self.room_parts:
+            row.addWidget(part, 1 if part is self.room else 0)
+        made.addWidget(self.words(ROOM_WORDS, look.QUIET, 8.8))
+        made.addLayout(row)
+        return made
+
+    def move_room(self, room: int) -> None:
+        self.roomed.emit(room)
+        if not self.room.isSliderDown():
+            self.settling.start()
+
+    def keep_room(self) -> None:
+        self.settling.stop()
+        self.room_kept.emit()
+
     @staticmethod
     def words(said: str, colour: str, size: float) -> QLabel:
         label = QLabel(said)
@@ -231,6 +273,11 @@ class ArrangePanel(QWidget):
         self.pins.setVisible(pinned > 0)
         self.back.setEnabled(can_go_back)
         self.show_each()
+        for part in self.room_parts:
+            part.setToolTip(ROOM_TIP if self.ahead.space.arranged_as() else ROOM_NOT_YET)
+        self.room.blockSignals(True)
+        self.room.setValue(self.ahead.space.room)
+        self.room.blockSignals(False)
         self.maps.on = ""
         self.adjustSize()
         screen = self.parentWidget().screen().availableGeometry()
@@ -260,6 +307,8 @@ class ArrangePanel(QWidget):
         way = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}.get(event.key())
         if way is not None:
             self.maps.step(*way)
+        elif event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
+            self.room.setValue(self.room.value() + (-1 if event.key() == Qt.Key.Key_Minus else 1))
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             if self.maps.on:
                 self.keep(self.maps.on)
@@ -270,6 +319,7 @@ class ArrangePanel(QWidget):
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
+        self.keep_room()
         self.maps.look_at("")
 
     def paintEvent(self, _event) -> None:

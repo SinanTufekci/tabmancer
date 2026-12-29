@@ -18,12 +18,13 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen, on any runner
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtGui import QColor, QImage, QKeyEvent, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
-from tabmancer.awaysum import DONE, STUCK, WAITS, Item, Summary
-from tabmancer.desktop import awaycard
+from tabmancer import awaysum
+from tabmancer.awaysum import DONE, STUCK, WAITS, Item, Mark, Summary
+from tabmancer.desktop import awaycard, look
 from tabmancer.desktop.awaycard import AwayCard, Way
 from tabmancer.desktop.panelparts import Face
 
@@ -230,3 +231,26 @@ def test_it_rises_with_motion_and_stands_at_once_without(over):
     assert still.panel.geometry() == still.at and moving.panel.y() > moving.at.y()
     QTest.qWait(awaycard.RISES_MS + 200)
     assert moving.panel.geometry() == moving.at
+
+
+@pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
+def test_what_got_stuck_is_an_open_square_and_what_is_done_a_full_one(ratio):
+    marks = Mark(100.0, "a", "one", "", STUCK), Mark(100.0, "b", "two", "", DONE)
+    strip = awaycard.Strip(awaysum.Strip(1, (awaysum.Column(0.0, HOUR, marks[:1]), awaysum.Column(HOUR, 2 * HOUR, marks[1:]))), {"b": "#4db6ac"})
+    image = QImage(round(200 * ratio), round(60 * ratio), QImage.Format.Format_ARGB32_Premultiplied)
+    image.setDevicePixelRatio(ratio)
+    image.fill(0)
+    p = QPainter(image)
+    strip.draw(p, 200)
+    p.end()
+
+    def at(box, dx, dy):
+        return image.pixelColor(int((box.x() + dx) * ratio), int((box.y() + dy) * ratio))
+
+    (stuck, _), (done, _) = strip.boxes(200)
+    middle = awaycard.SQUARE / 2
+    amber = QColor(look.AMBER).name()
+    assert [at(stuck, *spot).name() for spot in ((1, middle), (10, middle), (middle, 1), (middle, 10))] == [amber] * 4
+    assert at(stuck, middle, middle).alpha() == 0  # the card shows through
+    assert at(stuck, 3.5, 3.5).alpha() == 0 and at(stuck, 7.4, 7.4).alpha() == 0
+    assert at(done, middle, middle).name() == "#4db6ac"

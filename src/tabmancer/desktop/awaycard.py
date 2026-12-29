@@ -33,6 +33,7 @@ PAD, INDENT = 26, 46  # a row's words begin so far right of its face's edge
 RISES_MS, GOES_MS, RISE = 260, 130, 30
 CALM_MS = 350  # a click sooner than this was meant for what was there before the card
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+EDGE = 2  # of the open square
 SQUARE, STEP = 11, 13  # the strip's
 WHOLE = 14  # lines of what your OK is wanted for: all of it
 MOST_HIGH = 6  # squares over one another
@@ -87,8 +88,8 @@ def ago(at: float, now: float) -> str:
 
 
 class Strip(Painted):
-    """The time away in columns: a square for each session that finished something then, in its team's colour; amber for one
-    that got stuck."""
+    """The time away in columns: a square for each session that finished something then, in its team's colour; an open
+    amber one for one that got stuck."""
 
     def __init__(self, strip: awaysum.Strip, tints: dict[str, str]) -> None:
         super().__init__()
@@ -126,7 +127,13 @@ class Strip(Painted):
         wide, ground = width / max(1, len(self.columns)), self.most * STEP + 1
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         for box, mark in self.boxes(width):
-            colour = QColor(look.AMBER if mark.what == awaysum.STUCK else self.tints.get(mark.session, look.MUTED))
+            if mark.what == awaysum.STUCK:  # open inside: told from the full ones by more than its colour
+                x, y, side = box.x(), box.y(), SQUARE - 2 * EDGE
+                for edge in (QRectF(x, y, SQUARE, EDGE), QRectF(x, y + SQUARE - EDGE, SQUARE, EDGE), QRectF(x, y + EDGE, EDGE, side),
+                             QRectF(x + SQUARE - EDGE, y + EDGE, EDGE, side)):
+                    p.fillRect(edge, QColor(look.AMBER))
+                continue
+            colour = QColor(self.tints.get(mark.session, look.MUTED))
             p.fillRect(box, colour)
             p.fillRect(QRectF(box.x(), box.y(), SQUARE, 2), colour.lighter(130))
         for n in range(len(self.columns)):
@@ -407,7 +414,7 @@ class AwayCard(QWidget):
         if not told.items:
             empty = still(NOTHING if told.back else NOT_AWAY, look.ui_font(10), look.QUIET, 3)
             holder = QVBoxLayout()
-            holder.setContentsMargins(PAD, 8, PAD, 4)
+            holder.setContentsMargins(PAD, 18, PAD, 4)  # not on the strip's hours
             holder.addWidget(empty)
             lines.addLayout(holder)
         lines.addStretch(1)
