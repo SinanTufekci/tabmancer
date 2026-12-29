@@ -49,6 +49,7 @@ NAMED = 0.38  # farther out than this no head has words (graphspace.NO_NAMES)
 TELLING = ("waits", "wakes", "runs down", "fetches")  # how things stand: they come whenever it is so (Flows.telling)
 STEP = 25.0  # from one step of it to the next,
 FORGOTTEN = 1800.0  # and after which it is taken off the map
+PILED = 140.0  # pixels from its head: no blocks and no glass are farther
 SNAILS = 5  # at the most, the newest questions'
 
 
@@ -1083,6 +1084,33 @@ class Scenes:
             return None
         left, top, right, bottom = snail.box(now)
         return QRectF(left, top, right - left, bottom - top)
+
+    def pile_at(self, x: float, y: float) -> str | None:
+        """Whose messages not read yet lie at that place of the screen, as blocks or as the sand of its hourglass. Not
+        yours: they have a tip and a click of their own."""
+        best, near = None, math.inf
+        for key in self.stacks.keys() | self.glasses.keys():
+            if (spot := self.stage.spot(key)) is None or math.hypot(spot.x - x, spot.y - y) > PILED:
+                continue
+            if (box := self.pile_box(key)) is not None and box.contains(x, y):
+                off = math.hypot(box.center().x() - x, box.center().y() - y)
+                if off < near:
+                    best, near = key, off
+        return best
+
+    def pile_box(self, key: str) -> QRectF | None:
+        """Where on the screen they are, while there is one it has not read."""
+        glass, stack = self.glasses.get(key), self.stacks.get(key)
+        act = glass if glass is not None and glass.over == math.inf else stack
+        if act is None or key == YOU or not self.known.unread.get(key):
+            return None
+        box = self.shown(act, self.space.now()).box()
+        return QRectF(box) if box is not None else None
+
+    def lifts(self, key: str) -> float | None:
+        """When its limit lifts, in epoch seconds; None: it is at none."""
+        till = self.known.lifts.get(key)
+        return till if till is not None and till - self.ahead > self.space.now() else None
 
     def tidy(self, was: dict[Act, Shown], now: float) -> None:
         """What stood and is gone or another now is drawn anew: no frame does it."""

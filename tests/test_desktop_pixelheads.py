@@ -24,7 +24,7 @@ from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import pixelheads as PH
 from tabmancer.desktop import spacemessages as SM
 from tabmancer.desktop.spacemessages import Spoken, Unread
-from tabmancer.desktop.spacetalk import Said, Who, waits_words
+from tabmancer.desktop.spacetalk import Said, Who, pile_words, waits_words
 from tabmancer.desktop.teamgraph import YOU
 
 look.fonts_for_offscreen()
@@ -272,6 +272,77 @@ def test_where_nothing_moves_there_is_no_snail_to_ask(space, snail):
     space.scenes.know(PH.Known(asked={ASKED: 1.0}), 200.0)
     rest_on(space, snail.center().x(), snail.center().y())
     assert not space.scenes.snails and space.on_snail is None
+
+
+@pytest.fixture
+def pile(space, snail):
+    """What docs has not read, in the snail's world: told(how many, limit in seconds) is where it lies."""
+    def told(many, limit=None, sender="shop/lead", seconds=8):
+        wall = space.clock()
+        unread = [Unread(("lead", f"Message number {n} is this one.", wall - 240 + n), sender, 0.4, wall - 240 + n) for n in range(many)]
+        space.scenes.know(PH.Known(unread={"shop/docs": unread} if many else {}, lifts={"shop/docs": wall + limit} if limit else {}), wall)
+        if seconds:
+            fly(space, seconds)
+        return space.scenes.pile_box("shop/docs")
+    return told
+
+
+def test_the_mouse_on_blocks_not_read_is_told_how_many_and_since_when(space, pile):
+    at = pile(3).center()
+    rest_on(space, at.x(), at.y())
+    assert space.note.isVisible() and " ".join(space.note.waits) == "docs has not read 3 messages, the first 4m ago"
+    assert space.note.lines == ["Message number 0 is this one."] and space.note.foot == "6 words · the first of 3"
+    assert not space.scenes.pile_box("shop/docs").adjusted(2, 2, -2, -2).intersects(space.note.geometry().toRectF())
+    pile(4, seconds=0)  # one more, the mouse stands still
+    assert space.note.isVisible() and "4 messages" in " ".join(space.note.waits)
+    asked = []
+    space.talk_picked.connect(asked.append)
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(space, QMouseEvent(kind, at, space.mapToGlobal(at), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+                                                  Qt.KeyboardModifier.NoModifier))
+    assert [set(pairs[0]) for pairs in asked] == [{"shop/lead", "shop/docs"}]
+    rest_on(space, 3, 3)
+    rest_on(space, at.x(), at.y())
+    assert space.note.isVisible()
+    pile(0, seconds=1)
+    assert space.note.isHidden() and space.on_pile is None
+
+
+def test_the_mouse_on_an_hourglass_is_told_when_the_limit_lifts(space, pile):
+    at = pile(2, limit=3600).center()
+    assert space.scenes.glasses and not space.scenes.stacks
+    rest_on(space, at.x(), at.y())
+    till = datetime.fromtimestamp(space.scenes.known.lifts["shop/docs"])
+    assert " ".join(space.note.waits) == f"docs is at its limit till {till:%H:%M}, 2 messages wait"
+    fly(space, 1)
+    assert space.note.isVisible()  # its sand runs on under it
+    pile(2, seconds=0)  # it lifted
+    assert space.note.isHidden() or "limit" not in " ".join(space.note.waits)
+
+
+def test_blocks_of_one_who_has_no_head_here_have_their_line_too(space, pile):
+    at = pile(1, sender="").center()
+    rest_on(space, at.x(), at.y())
+    assert " ".join(space.note.waits) == "docs has not read a message sent 4m ago" and space.note.foot == "6 words · not read yet"
+    assert not space.on_link  # there is no talk to open
+    rest_on(space, 3, 3)
+    assert space.note.isHidden() and space.on_pile is None
+
+
+def test_the_notes_for_you_keep_their_own_words(space):
+    know(space, unread={YOU: [letter(space)]})
+    fly(space, 8)
+    box = space.scenes.yours()
+    assert box is not None and space.scenes.pile_box(YOU) is None
+    assert space.scenes.pile_at(box.center().x(), box.center().y()) is None
+
+
+def test_the_words_of_blocks_and_glass():
+    now = datetime(2026, 3, 4, 12, 0)
+    ends, at = (Who("lead", "#fff"), Who("api", "#fff")), now - timedelta(hours=2)
+    assert pile_words(ends, at, now, 1) == "api has not read what lead wrote 2h ago"
+    assert pile_words(ends, at, now, 1, now + timedelta(hours=4)) == "api is at its limit till 16:00, 1 message waits"
+    assert pile_words(ends, at, now, 2, now + timedelta(days=2)) == "api is at its limit till Fri 12:00, 2 messages wait"
 
 
 @pytest.mark.parametrize(("seconds", "said"), [(5, "1m"), (200, "3m"), (7300, "2h")])
