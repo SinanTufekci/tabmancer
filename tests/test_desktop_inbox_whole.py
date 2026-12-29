@@ -214,13 +214,14 @@ def test_what_a_turn_ends_with_goes_by_itself_once_you_wrote_in_its_tab(qapp, wi
     session = lone(win, "Rate limiting")
     says(session, "Both ways are tested. Shall I turn the limit on for everybody?", works_on=False)
     read(qapp, win)
-    assert standing(win) == ["Shall I turn the limit on for everybody?"]
+    asked = win.inbox.turn_questions()[session.session_id]  # on its face and in its row, not listed
+    assert asked.words == "Shall I turn the limit on for everybody?" and standing(win) == []
     with open(session.path, "a", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps({"type": "user", "uuid": str(uuid.uuid4()), "sessionId": session.session_id, "cwd": session.cwd,
                                "timestamp": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
                                "message": {"role": "user", "content": "Yes, for everybody."}}, separators=(",", ":")) + "\n")
     read(qapp, win)
-    assert standing(win) == []
+    assert standing(win) == [] and not win.inbox.turn_questions()
 
 
 # --- what comes between -----------------------------------------------------------------------------------------------------

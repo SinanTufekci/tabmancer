@@ -22,8 +22,8 @@
   No model is asked for it ([how](using.md#while-you-were-away)).
 - **Your OK without going to the tab.** A command that waits for it can be allowed or refused from the List and from Space. Off
   until you switch it on, with its risk told first; one request at a time ([how](using.md#allowing-or-refusing-from-the-list-and-space)).
-- **An inbox for what they need of you.** A session that lacks a key, a choice or a file leaves you a short note and works on; one
-  that ends its turn on such a thing has it noted for you. You see the note come to you in Space, answer it there, and the answer
+- **An inbox for what they need of you.** A session that lacks a key, a choice or a file leaves you a short note and works on,
+  apart from what is only to know; a question it ends its turn with stands on its face. You see the note come to you in Space, answer it there, and the answer
   goes to its tab or over its team's bus ([how](using.md#the-inbox)).
 - **A List that tells you what each one is at.** A session is its face, a team one block with its members' faces side
   by side. Under a title stands what is worth a second line: what a session wants your OK for, the question it asks,

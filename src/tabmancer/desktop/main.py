@@ -108,6 +108,7 @@ from .. import (
     errorlog,
     facemarks,
     handoverwords,
+    inbox,
     limitwords,
     marks,
     newforms,
@@ -213,7 +214,7 @@ from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacearrange import NAMES as WHOLE_NAMES
 from .spacearrange import Ahead, RoomSlide, load_room
-from .spacebubble import AnswerCard
+from .spacebubble import AnswerCard, NoteCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .spacemessages import notes_to_you
 from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
@@ -353,6 +354,10 @@ WRAPPED_DAY_TIP = "The day of the week your Wrapped comes; every fourth brings y
 # Settings ▸ While you were away: the summary that opens by itself (awaysum)
 AWAY_TIP = ("After 4 hours away or more, what was finished and who waits for you opens by itself, once; after an hour Tabmancer says a "
             "line. Off: only when you press y")
+# Settings ▸ Questions in the inbox too: inbox.SETTING
+LISTING = "Questions in the inbox too"
+LISTING_TIP = ("What a session asks as its turn ends stands on its face and in its row. On: the inbox lists it as well, "
+               "with the notes sessions leave on purpose")
 # Settings ▸ Special message animations: flowing's special ways
 SPECIALS = "Special message animations"
 SPECIALS_TIP = ("In Space a message now and then becomes something small on its way: a flag for work that is done, a train for a "
@@ -978,6 +983,7 @@ class MainWindow(QMainWindow):
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
         self.raisedesk = RaiseDesk(self, self.teams.space, self.pet, self.in_canvas_space, self.read_now, agy=not self.demo)  # closed ones brought back
+        self.note_card = None
         self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
@@ -988,6 +994,9 @@ class MainWindow(QMainWindow):
         self.canvas.inbox_hud.notes.freed.connect(self.keys_back)
         self.inbox.sent.connect(self.teams.space.shoot_to_session)
         self.inbox.tab_wanted.connect(self.note_to_tab)
+        self.inbox.face_wanted.connect(self.canvas_turn_question)
+        self.inbox.sent.connect(self.note_card_away)
+        self.teams.space.background_clicked.connect(self.note_card_away)
         self.inbox.open_wanted.connect(self.note_to_open)
         self.away = AwayDesk(self)
         self.canvas.preview_closed.connect(self.talk_closed)
@@ -1219,6 +1228,8 @@ class MainWindow(QMainWindow):
                 listed.answer.connect(self.list_answers.give)
                 self.list_answers.changed.connect(again)
             self.table.wants = self.list_answers.wants
+            turns = bitpet.weakly(self.inbox_turns)  # the table holds no window: closed, it goes at once
+            self.table.questions = lambda: asked() if (asked := turns()) is not None else {}
             self.table.decided.connect(self.list_answers.decide)
             self.table.look_asked.connect(self.look_from_row)
             self.table.pressed.connect(self.row_card_away)
@@ -1362,6 +1373,13 @@ class MainWindow(QMainWindow):
         self.away_action.setStatusTip(AWAY_TIP)
         self.away_action.triggered.connect(self.away.switch)
         settings.addAction(self.away_action)
+        self.listing = QAction(LISTING, self)
+        self.listing.setCheckable(True)
+        self.listing.setChecked(inbox.questions_listed())
+        self.listing.setToolTip(LISTING_TIP)
+        self.listing.setStatusTip(LISTING_TIP)
+        self.listing.triggered.connect(self.list_questions)
+        settings.addAction(self.listing)
         self.permitting = QAction(permitswitch.SWITCH, self)
         self.permitting.setCheckable(True)
         self.permitting.setChecked(not self.demo and asking.permits_on())
@@ -3783,9 +3801,50 @@ class MainWindow(QMainWindow):
         """What waits for you in the inbox, beside your ring in the space: each with the session it is of today. None in the
         classic panels, which have no inbox to read it in."""
         if (snap := self.snap) is not None:
+            self.teams.space.set_turn_asks({sid: note.words for sid, note in self.inbox.turn_questions().items()})
             self.teams.space.set_notes(notes_to_you(
                 (note, session.session_id if (session := whose(note, snap).session) is not None else "")
-                for note in (self.inbox.box.notes if self.inbox.seen else ())))
+                for note in (self.inbox.listed() if self.inbox.seen else ())))
+
+    def canvas_turn_question(self, session_id: str, row: QRect | None = None) -> bool:
+        """The question a turn ended with, opened beside its head in Space; beside row (on the screen) in another view."""
+        note = self.inbox.turn_questions().get(session_id)
+        if note is None:
+            return False
+        spot = None if row is not None else self.canvas_answer_spot(session_id)
+        space = self.teams.space
+        if spot is None:  # not in Space just now: beside its row, or in the middle of what is there
+            middle = row or QRect(self.canvas.mapToGlobal(self.canvas.rect().center()), QSize(1, 1))
+            spot = self.canvas_row_spot(middle, self.canvas)
+        if self.note_card is None:
+            self.note_card = NoteCard(self.accent, self.canvas)
+            self.note_card.gone.connect(space.set_opened)
+            self.note_card.note.answered.connect(self.inbox.answer)
+            self.note_card.note.tab_wanted.connect(self.inbox.go)
+            self.note_card.note.away_wanted.connect(self.inbox.put_away)
+            self.note_card.note.away_wanted.connect(self.note_card.hide)
+        in_space = row is None and self.canvas_answer_spot(session_id) is not None
+        taken = [QRect(self.canvas.mapFromGlobal(space.mapToGlobal(one.topLeft())), one.size())
+                 for one in space.head_rects(session_id)] if in_space else []
+        self.note_card.show_for(self.inbox.slip(note), *spot, lively=space.lively(), taken=taken)
+        card = self.note_card.geometry()
+        space.set_opened(session_id, QRect(space.mapFromGlobal(self.canvas.mapToGlobal(card.topLeft())), card.size())
+                         if in_space else None)
+        self.inbox.box.read(note.id)
+        return True
+
+    def note_card_away(self, *_: object) -> None:
+        if self.note_card is not None and not self.note_card.isHidden():
+            self.note_card.hide()
+
+    def list_questions(self, on: bool) -> None:
+        if not self.inbox.list_questions(on):
+            self.say(awaycard.NOT_SAVED, 8)
+        self.listing.setChecked(self.inbox.questions_too)
+        self.notes_to_space()
+
+    def inbox_turns(self) -> dict[str, inbox.Note]:
+        return self.inbox.turn_questions() if hasattr(self, "inbox") else {}
 
     def open_inbox(self) -> None:
         self.inbox.show("")
@@ -4604,6 +4663,7 @@ class MainWindow(QMainWindow):
                 ),
             )
             more = [tv.name for tv in active_teams[2:]]  # after the four: who wants something too
+            turns = self.inbox_turns()
             for s in ordered:
                 if s.session_id in shown_team_sids:
                     continue
@@ -4630,7 +4690,9 @@ class MainWindow(QMainWindow):
                 proj = session_project_name(s.cwd, team_project=tv.project if tv else "",
                                             fallback_title=actions.clip(s.title, 22))
                 title = proj or actions.clip(s.title, 22)
-                sub = f"{clean_st} · {s.title}" if s.title and s.title != title else clean_st
+                turn = turns.get(s.session_id)
+                words = " ".join(turn.words.split()) if turn is not None else s.title
+                sub = f"{clean_st} · {words}" if words and words != title else clean_st
                 tip = "\n".join(p for p in (f"{title} · {clean_st}", s.title, s.cwd) if p)
                 face = next(iter(panelpeople.faces_for(self.teams.space, snap, s.session_id)), None)
                 items.append(ActivityItem(s.session_id, title, sub, col, VM.ago(s.last_active), tooltip=tip, face=face,
@@ -5170,6 +5232,8 @@ class MainWindow(QMainWindow):
         answered from here; else to its tab, as Enter does on its dot, and why."""
         space = self.teams.space
         n = next((n for n in space.space.alive() if n.session == session_id), None)
+        if n is not None and n.state not in ("asks", "needs") and self.canvas_turn_question(session_id):
+            return
         if n is not None and n.state == "needs" and self.look_permit(session_id):
             return
         asked = asking.waiting().get(session_id)
@@ -5210,7 +5274,9 @@ class MainWindow(QMainWindow):
         return QRect(host.mapFromGlobal(row.topLeft()), row.size()), host.rect().adjusted(8, 8, -8, -8)
 
     def look_from_row(self, session_id: str, button: QRect) -> None:
-        """Look in a row of the List: the card beside it, or why there is none."""
+        """Look or Answer in a row of the List: the card beside it, or why there is none."""
+        if self.canvas_turn_question(session_id, button):
+            return
         if not self.look_permit(session_id, button):
             session = self.snap.sessions.get(session_id) if self.snap is not None else None
             waits = session_id in asking.permits_waiting()
@@ -5245,6 +5311,8 @@ class MainWindow(QMainWindow):
 
     def canvas_answer_follow(self, _mode: str = "") -> None:
         """The open question stays by its head while the view moves, and closes with the space."""
+        if _mode:
+            self.note_card_away()
         for card in (self.answer_card, self.permit_card):
             if card.isVisible() and (card is self.answer_card or self.permit_row is None or _mode):
                 spot = self.canvas_answer_spot(card.session) if self.permit_row is None or card is self.answer_card else None

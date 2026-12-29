@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from .teams import TeamState
 
 FOLDER = "inbox"
+SETTING = "inbox_questions"  # config.json: what a turn ended by asking is listed in the inbox too
 NEEDS, TELLS = asks.NEEDS, asks.TELLS  # it needs something of you, or you should know something
 KINDS = (NEEDS, TELLS)
 CACHE_WARM = 3600  # seconds a session's context stays in the prompt cache after its last use, at most
@@ -181,6 +182,16 @@ def _note(path: str, name: str) -> Note | None:
 
 def _is_time(at: float) -> bool:
     return 0 <= at < 1e11  # not milliseconds
+
+
+def questions_listed() -> bool:
+    saved = config.read_json("config.json")
+    return isinstance(saved, dict) and saved.get(SETTING) is True
+
+
+def list_questions(wanted: bool) -> bool:
+    """False when config.json could not be read or saved: it is as it was."""
+    return config.merge_json("config.json", **{SETTING: wanted})
 
 
 # --- leaving one -------------------------------------------------------------------------------------------

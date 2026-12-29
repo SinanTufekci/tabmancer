@@ -679,6 +679,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.zoom_told = 0  # the percent last told (zoom_changed)
         self.many: list[str] = []  # the sessions picked together
         self.bubbles: dict[str, Bubble] = {}  # the questions put to you, where they were drawn last
+        self.tail_to: QRect | None = None  # the card a tail leads to (set_opened)
+        self.turn_asks: dict[str, str] = {}  # by session: what its turn ended by asking (set_turn_asks)
         self.permits: dict[str, str] = {}  # by session: what your OK can be given for from here (set_permits)
         self.opened = ""  # the session whose question is open over the space
         self.said_at: list[QRectF] = []  # the words under the heads, where they were drawn last
@@ -3042,12 +3044,19 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.permits = dict(permits)
         self.redraw()
 
+    def set_turn_asks(self, asked: Mapping[str, str]) -> None:
+        if dict(asked) != self.turn_asks:
+            self.turn_asks = dict(asked)
+            self.redraw()
+
     def wants_ok(self, n: Node) -> bool:
         return n.state == "needs" and n.session in self.permits
 
     def words_of(self, n: Node) -> str:
         """What stands in its bubble."""
-        return self.permits[n.session] if self.wants_ok(n) else question(n.asks)
+        if self.wants_ok(n):
+            return self.permits[n.session]
+        return question(n.asks) if n.asks else self.turn_asks.get(n.session, "")
 
     def place_bubbles(self, words_at: list[QRectF]) -> None:
         """Each question's bubble where it covers no dot, no word and no other bubble: the whole question at one of
@@ -3056,7 +3065,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         before, self.bubbles, self.said_at = self.bubbles, {}, words_at
         self.said_cam = Camera(self.cam.x, self.cam.y, self.cam.s)
         self.let_go(self.now())
-        asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or self.wants_ok(n) or n.key in self.answered)),
+        asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or self.wants_ok(n) or n.session in self.turn_asks
+                                                             or n.key in self.answered)),
                         key=lambda n: n.key)
         if not asking:
             return
@@ -3143,10 +3153,33 @@ class GraphSpace(Flights, Arranged, QWidget):
         """What a session asks you ('' when nothing)."""
         return next((n.asks for n in self.space.alive() if n.session == session and n.state == "asks"), "") if session else ""
 
-    def set_opened(self, session: str = "") -> None:
-        """This session's question is open over the space (spacebubble): its small bubble is not drawn meanwhile."""
-        self.opened = session
+    def set_opened(self, session: str = "", card: QRect | None = None) -> None:
+        """This session's question is open over the space (spacebubble): its small bubble is not drawn meanwhile. card:
+        where it stands, when a tail is to lead there from the head."""
+        self.opened, self.tail_to = session, card
         self.redraw()
+
+    def head_rects(self, but: str = "") -> list[QRect]:
+        """Where the heads stand with their names, you too, on this widget: what a card had better leave free."""
+        out = []
+        for n in self.space.nodes.values():
+            if n.gone is None and not (but and n.session == but):
+                spot, r = self.to_screen(n.x, n.y), (n.radius + 12.0) * self.cam.s
+                wide = max(r, 60.0)  # its name under it is wider than a small head
+                out.append(QRectF(spot.x() - wide, spot.y() - r, 2 * wide, 2 * r + 30.0).toAlignedRect())
+        return out
+
+    def draw_tail(self, p: QPainter) -> None:
+        """From the head whose question is open to its card."""
+        n = next((n for n in self.space.alive() if n.session == self.opened), None) if self.tail_to is not None else None
+        if n is None:
+            return
+        head, card = self.to_screen(n.x, n.y), QRectF(self.tail_to)
+        end = QPointF(clamp_to(head.x(), card.left() + 10, card.right() - 10), clamp_to(head.y(), card.top() + 10, card.bottom() - 10))
+        off, r = math.hypot(end.x() - head.x(), end.y() - head.y()), (n.radius + 5.0) * self.cam.s
+        if off > r:
+            p.setPen(QPen(QColor(ASK), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(head.x() + (end.x() - head.x()) * r / off, head.y() + (end.y() - head.y()) * r / off), end)
 
     def draw_bubbles(self, p: QPainter, now: float) -> None:
         """The questions, over everything: a soft bob each at its own moment (still in calm and no motion)."""
@@ -3222,6 +3255,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         said = [spot for _, _, spot, _ in spots]
         if (self.hovered or self.brought) and not self.held:
             said += self.draw_talk(p, self.hovered or "", said)
+        self.draw_tail(p)
         had = self.bubbles
         self.place_bubbles(said)
         if self.note.isVisible() and any(key not in had or bubble.box != had[key].box for key, bubble in self.bubbles.items()):
