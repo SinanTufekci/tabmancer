@@ -495,6 +495,12 @@ to another lane, it carries a picture of the card from its old place to its new 
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
 stands. Press b until it is away, or turn it off in Settings, and there is no robot in the window.
 
+While the window reads your sessions for the first time, Tabmancer hangs over the empty space and a small spirit for each
+session read goes into the flame of its staff; the top bar says how many are read. When the list is in it comes down on one
+knee and the faces wake from there outward, all of them within a second; then it stands there a moment and flies to its
+place. The window is yours as soon as the list is there: a key, or a drag, and every face is there at once. Over the Table,
+the Board or Live it only flies to its place, and calm, with no motion or with the robot away there is none of this.
+
 Let go of it with a flick and it flies: as fast as your hand was, with a green line behind it, and it brakes on its jetpack
 before the wall and lands on its feet; down from high it lands on one knee and its staff. Flick it straight up and it stays in the air for a while. You can catch it on its way and
 throw it again. Left alone it does tricks of its own now and then: a figure eight, a barrel roll, a loop, a corkscrew across

@@ -151,7 +151,7 @@ from .teamgraph import (
 )
 
 if TYPE_CHECKING:
-    from .loadspell import Gathering
+    from .landing import Wave
 
 FRAME_MS = 16  # 60 a second, only while something moves
 QUICK_MS = 33  # a head's hop, or its going over into another state
@@ -169,7 +169,7 @@ LONE_MOST = 22  # a lone session's title, in characters (its name under the dot)
 RADIUS = {"lead": 18.5, "member": 14.5, YOU: 11.0}  # a head's, in pixels at 1.0: its eyes read
 CLOSED = 0.84  # one whose session is closed is this much smaller
 APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
-GATHER_SECONDS = 1.2  # the first reading's heads home (gather): the view waits for them
+GATHER_SECONDS = 1.2  # the first reading's heads there (gather): the view waits for them
 FADE_SECONDS = 0.18  # hover: the rest fading, the lit coming up
 FADED = 0.16  # what is left of a dot hover leaves out
 GLIDE = 0.17  # a share of its way to its place a head makes each frame
@@ -677,7 +677,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.mode = motion()
         self.space = Space()
         self.cam, self.aim = Camera(), Camera()
-        self.gathered_till = -math.inf  # the first reading's heads on their way home till then (gather)
+        self.gathered_till = -math.inf  # the first reading's heads come till then (gather)
         self.watched: tuple[float, float] | None = None  # where Bit is on its way down, in the world (watch)
         self.canvas_mode = False  # True in Option B full-bleed Canvas Space (spatial dot grid, no legacy foot)
         self.zoom_told = 0  # the percent last told (zoom_changed)
@@ -721,7 +721,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.read = False  # told the teams once: till then it is reading them (never 'no teams yet')
         self.rng = random.Random(7)
         self.arrivals = Arrivals()  # a team just made: its heads on their way here, and dozing till their sessions open
-        self.gathering: Gathering | None = None  # the first reading's heads, drawn while they come together (loadspell)
+        self.gathering: Wave | None = None  # the first reading's heads, drawn while they come together (landing)
         self.raising = Raising(self)  # closed sessions brought back, while they are on their way
         self.last_set: tuple = ([], None, 0, None)  # what set_members was told last
         self.unplaced: set[str] = set()  # new dots with nobody of their team here: at their place once it is known
@@ -1512,10 +1512,9 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     # --- the first reading over it (loading.py) -----------------------------------------------------------
 
-    def gather(self, spots: Mapping[str, QPointF]) -> None:
-        """The first reading shown: each session's head from where its dot was laid (session: where, in this
-        widget), growing on its way home; the others grow in their places. The view is at once where it will be.
-        Once, at the first reading; calm or no motion: all are there already."""
+    def gather(self, wave: Wave | None = None) -> None:
+        """The first reading shown: the heads come together where they belong as the wave passes them; none: each grows in
+        its place. The view is at once where it will be. Once, at the first reading; calm or no motion: all are there already."""
         if not self.lively() or not self.isVisible() or not self.space.alive() or self.gathered_till > -math.inf:
             return
         self.aim_fit()
@@ -1523,28 +1522,19 @@ class GraphSpace(Flights, Arranged, QWidget):
         now = self.now()
         self.gathered_till = now + GATHER_SECONDS
         for n in self.space.alive():
-            if n.key == YOU:
-                continue
-            n.born = now
-            if n.session in spots and not n.pinned:
-                n.x, n.y = self.to_world(spots[n.session])
+            if n.key != YOU:
+                n.born = now if wave is None else -math.inf
         for link in self.space.links.values():
             link.born = now + APPEAR / 2
+        if wave is not None:
+            self.gathering = wave
+            wave.begin(now)
         self.cache = None
         self.wake()
         self.viewport_changed.emit()
 
-    def gather_in_squares(self, gathering: Gathering) -> None:
-        """gather, with the heads made of squares where they belong instead of flying there."""
-        self.gather({})
-        if self.gathered_till > self.now():
-            for n in self.space.alive():
-                n.born = -math.inf
-            self.gathering = gathering
-            gathering.begin(self.now())
-
     def gathered(self, now: float) -> float:
-        """How far the words are up: none while the first heads fly home (gather), then all of them."""
+        """How far the words are up: none while the first heads come (gather), then all of them."""
         return clamp((now - self.gathered_till) / 0.35 + 1.0)
 
     def watch(self, point: QPointF | None) -> None:
@@ -1894,7 +1884,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     def aim_fit(self) -> None:
         """The boxes in view, and room over them for the teams' names (pixels: the same at any zoom); with a
         team in focus or project spotlighted, its own boxes only, nearer."""
-        if self.now() < self.gathered_till:  # they are coming home into the view as it will be (gather)
+        if self.now() < self.gathered_till:  # they come into the view as it will be (gather)
             return
         focus = self.focus_on()
         spot = None if focus is not None else self.spotlight_on()

@@ -9,6 +9,8 @@
   it, and calm, away or with no motion sessions open as before.
 - **The window opens sooner:** with a few busy teams, about two seconds instead of ten. What your teams said is kept between
   two runs, so their transcripts are not read whole each time. The first opening after an update takes longer, and the messages follow a little after the list.
+- **The window opens with a landing.** While your sessions are read, a small spirit for each goes into the flame of Tabmancer's
+  staff; the list in, it lands on one knee and the faces wake around it. Nothing waits for it, and a key or a drag ends it.
 - **Its jetpack burns green, and now and then it rides its staff.** A throw leaves a green line, and a fall from high ends on one
   knee. One of its own tricks in five it does sitting on its staff. **Right-click Tabmancer ▸ Flying trick** (it was *Jetpack
   trick*) asks for one, in turns on its staff and on its jetpack.

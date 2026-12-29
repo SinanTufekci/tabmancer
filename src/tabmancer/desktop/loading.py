@@ -1,7 +1,6 @@
-"""The first reading on the window (Sinan's pick, 2026-12-24: the eight). Bit goes up from its floor and flies a figure
-eight over the empty Space; every session read is left where it is as a dot in its project's colour, and two thin threads
-in those colours trail behind it. The list in, each dot flies to its place and is that session's head (GraphSpace.gather),
-Bit ends the eight it is in and lands; the window is yours from that moment. A key or a drag sends it down at once.
+"""The first reading on the window: Tabmancer hangs over the empty Space, what is read goes into its staff's flame, and the
+list in, it lands and the faces wake (landing.py). The window is yours from that moment; a key or a drag has every face
+there and sends it home at once.
 
 The panels show quiet bars till they know something, the top bar how many transcripts are read. All of it is drawn over
 the window and takes no click; only the few pixels that change are drawn again (the reading's thread shares the GIL with
@@ -11,7 +10,6 @@ A reading that failed: why, and Try again, where Up Next is (Failure). It stays 
 
 from __future__ import annotations
 
-import bisect
 import math
 import time
 import zlib
@@ -19,14 +17,17 @@ from collections import deque
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF, QRegion
+from PySide6.QtGui import QColor, QPainter, QPen, QRegion
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from .. import bitart, bitmoves
 from ..store import SESSIONS_STEP, Read
-from . import bitfine, look, teamgraph
+from . import bitfine, landing, look, teamgraph
+from .bitbody import DT, Body
 from .graphspace import LONE_TINT, LONE_TINTS
-from .paint import clamp, tinted
+from .landing import Dive, Spot, Wave, ease, mix, share, soul
+from .paint import clamp, mixed, tinted
+from .stafflight import HIT, LIT, Thrown, _box
 
 if TYPE_CHECKING:
     from .main import MainWindow
@@ -39,19 +40,15 @@ READING = "Reading…"
 FRAME_MS = 33
 LONGEST_FRAME = 0.05  # seconds: the thread held up longer than this, the flight goes on from where it was, no leap
 WAKING = 0.23  # on its floor, waking up, before it goes up
-LAP = 2.5  # seconds for one eight
-WIDE, TALL = 330.0, 150.0  # the eight's half width and half height, where there is room...
-LEAST_WIDE, LEAST_TALL = 120.0, 52.0  # ...and the least it is flown in
+WIDE, TALL = 330.0, 150.0  # half the width and height of the room the scene takes, where there is so much...
+LEAST_WIDE, LEAST_TALL = 120.0, 52.0  # ...and the least it is played in
 BIG = 1.35  # Bit's size in the air
 BODY = 22.0  # from its feet to its middle, at size 1
-UP_SECONDS = 0.62
-HANG = 5200.0  # its weight, against which it leans into a turn
-TRAIL_SECONDS = 2.1
-QUICK = 1.0  # a reading shorter than this lays no dots: the heads grow at their places
-LAY_EVERY = 0.10  # seconds between two open sessions' dots, for those read before it was up
-DUST_APART, DUST_MOST = 5.0, 160  # the other transcripts' dots: none on another, and no more than this
-HUE_LASTS = 0.22  # seconds a colour stays in the threads, however fast the files go by
-HEADS_IN = 0.60  # seconds after the list is in: the heads at their places
+SMOOTH = 16  # ms a frame from the list in till it is over
+CIRCLES = 9  # open sessions' spirits that go round the flame before they are drawn in
+COMING_MOST = 70  # spirits on their way at once: of more, the closed ones are in the flame at once
+FILLS = 70.0  # spirits in the flame, and it is some two thirds as large as it gets
+HEADS_IN = 0.60  # seconds after the list is in: the bars are gone
 BAR, BAR_LIGHT = "#1e1e24", "#26262d"
 
 
@@ -59,149 +56,9 @@ def transcripts_words(done: int, of: int) -> str:
     return f"{done} of {of} transcripts" if of else "Scanning your agent workspaces…"
 
 
-def ease(t: float) -> float:
-    t = clamp(t)
-    return t * t * (3 - 2 * t)
-
-
-def back(t: float) -> float:
-    """Over its size a little, then back to it."""
-    t = clamp(t) - 1
-    return 1 + 2.2 * t ** 3 + 1.2 * t ** 2
-
-
-def mix(a: float, b: float, t: float) -> float:
-    return a + (b - a) * t
-
-
 def hue_of(project: str) -> str:
     """A project's colour, as Space has it for a session of no team."""
     return LONE_TINTS[zlib.crc32(project.encode("utf-8", "surrogatepass")) % len(LONE_TINTS)] if project else LONE_TINT
-
-
-Spot = tuple[float, float]
-
-
-def curve(p0: Spot, v0: Spot, p1: Spot, v1: Spot, took: float, u: float) -> Spot:
-    """From p0 to p1 in `took` seconds, leaving at the speed v0 and coming in at v1 (a cubic Hermite)."""
-    a, b, c, d = 2 * u ** 3 - 3 * u ** 2 + 1, u ** 3 - 2 * u ** 2 + u, -2 * u ** 3 + 3 * u ** 2, u ** 3 - u ** 2
-    return (a * p0[0] + b * took * v0[0] + c * p1[0] + d * took * v1[0],
-            a * p0[1] + b * took * v0[1] + c * p1[1] + d * took * v1[1])
-
-
-class Way:
-    """Where Bit is at each moment: up from its floor, eights, home. It leaves the eight only at its far end on the
-    floor's side, on the way up: so the eight it is in when the list comes is always ended, and none after it begun."""
-
-    STEPS = 720
-
-    def __init__(self, home: Spot, middle: Spot, wide: float, tall: float, start: float) -> None:
-        self.middle, self.wide, self.tall = middle, wide, tall
-        self.side = 1.0 if home[0] <= middle[0] else -1.0  # its floor at the right: the eight the other way round
-        n = self.STEPS
-        steps = [math.hypot(*self.slope(math.tau * i / n)) * math.tau / n / self.pace(math.tau * i / n)
-                 for i in range(n)]
-        self.speed = sum(steps) / LAP  # pixels a second, at pace 1
-        self.when = [0.0]
-        for step in steps:
-            self.when.append(self.when[-1] + step / self.speed)
-        self.start, self.home = start, home
-        self.in_at = start + UP_SECONDS  # in the eight from here on
-        self.out_at = self.down_at = math.inf  # out of it, and on its floor: known once it is told to land
-        self.out_from: tuple[Spot, Spot] = ((0.0, 0.0), (0.0, 0.0))
-        self.floor = home
-
-    @staticmethod
-    def pace(f: float) -> float:
-        """Slower over the tops, faster through the middle and falling: it has weight."""
-        return (1.0 - 0.34 * math.exp(-((math.sin(2 * f) + 1) / 0.55) ** 2)
-                + 0.20 * math.exp(-(math.sin(f) / 0.45) ** 2) + 0.12 * max(0.0, math.sin(2 * f)))
-
-    def place(self, f: float) -> Spot:
-        return self.middle[0] + self.side * self.wide * math.sin(f), self.middle[1] + self.tall * math.sin(2 * f)
-
-    def slope(self, f: float) -> Spot:
-        return self.side * self.wide * math.cos(f), 2 * self.tall * math.cos(2 * f)
-
-    def moving(self, f: float) -> Spot:
-        x, y = self.slope(f)
-        v = self.speed * self.pace(f) / max(1e-6, math.hypot(x, y))
-        return x * v, y * v
-
-    def time_of(self, f: float) -> float:
-        """Seconds into a lap it is at this phase."""
-        return self.when[int(f / math.tau * self.STEPS)]
-
-    def phase(self, t: float) -> float:
-        t = (t - self.in_at) % LAP
-        i = max(0, min(self.STEPS - 1, bisect.bisect_right(self.when, t) - 1))
-        a, b = self.when[i], self.when[i + 1]
-        return math.tau * (i + (t - a) / max(1e-9, b - a)) / self.STEPS
-
-    def at(self, t: float) -> Spot:
-        if t >= self.down_at:
-            return self.floor
-        if t >= self.out_at:
-            took = self.down_at - self.out_at
-            (x, y), v = self.out_from
-            return curve((x, y), v, self.floor, (-self.side * 120.0, 190.0), took, (t - self.out_at) / took)
-        if t < self.in_at:
-            return curve(self.home, (self.side * 260.0, -120.0), self.place(0.0), self.moving(0.0), UP_SECONDS,
-                         clamp((t - self.start) / UP_SECONDS))
-        return self.place(self.phase(t))
-
-    def velocity(self, t: float, over: float = 0.058) -> Spot:
-        (ax, ay), (bx, by) = self.at(t - over), self.at(t + over)
-        return (bx - ax) / (2 * over), (by - ay) / (2 * over)
-
-    def push(self, t: float, over: float = 0.058) -> Spot:
-        """Its acceleration, a moment's mean."""
-        (ax, ay), (x, y), (bx, by) = self.at(t - over), self.at(t), self.at(t + over)
-        return (ax - 2 * x + bx) / over ** 2, (ay - 2 * y + by) / over ** 2
-
-    def finish(self, t: float, floor: Spot) -> None:
-        """The list is in: home at the end of the eight it is in."""
-        if self.out_at < math.inf:
-            return
-        out = 1.5 * math.pi - 0.04
-        lap = max(0, math.ceil((t - self.in_at - self.time_of(out)) / LAP))
-        self.leave(self.in_at + lap * LAP + self.time_of(out), floor, self.place(out), self.moving(out))
-
-    def land(self, t: float, floor: Spot) -> None:
-        """Home now, from wherever it is."""
-        if t < self.out_at:
-            self.leave(t, floor, self.at(t), self.velocity(t, 0.01))
-
-    def leave(self, t: float, floor: Spot, spot: Spot, moving: Spot) -> None:
-        self.out_at, self.out_from = t, (spot, moving)
-        self.aim(floor)
-
-    def aim(self, floor: Spot) -> None:
-        """Its floor, moved or known at last: down there from where it leaves the eight."""
-        self.floor = floor
-        self.down_at = self.out_at + max(0.62, min(0.95, math.dist(self.out_from[0], floor) / 840.0))
-
-    def trick(self, t: float) -> tuple[str, float]:
-        """What it does for show at t, and how far into it: through the crossing a roll, over the far loop a flip, a
-        wave on the way; one an eight, never the same twice running."""
-        lap = math.floor((t - self.in_at) / LAP)
-        if lap < 0:
-            return "", 0.0
-        what = ("roll", "flip", "wave")[lap % 3]
-        a, b = {"roll": (0.80, 1.24), "flip": (0.60, 0.92), "wave": (0.30, 0.62)}[what]
-        begins, ends = (self.in_at + lap * LAP + self.time_of(x * math.pi) for x in (a, b))
-        if begins <= t <= ends and begins < self.out_at:
-            return what, (t - begins) / (ends - begins)
-        return "", 0.0
-
-
-def flying(turn: float, ahead: float, down: float, eyes: str, arms: int) -> bitart.Frame:
-    """Bit in the air, on its way ahead and down (each -1 to 1). arms: how far out they hang, -1 one waving."""
-    return bitart.Frame(bitart.Pose(
-        lift=9.5, squash=1.04, turn=turn % 360, tilt=ahead * 5.0, tucked=True, left_foot=2.4, right_foot=1.8,
-        left=bitart.Arm("raise", -24.0) if arms < 0 else bitart.Arm("hang", float(arms)),
-        right=bitart.Arm("hang", 36.0 if arms < 0 else float(arms)),
-        eyes=eyes, look=(ahead * 1.8, down), antenna=-ahead * 12.0, beacon=1.0, chest=1.0))
 
 
 def on_floor(action: str, beat: int) -> bitart.Frame:
@@ -231,17 +88,17 @@ class Loading(QWidget):
         self.moves = teamgraph.motion() == "full"
         self.t = 0.0
         self.last: float | None = None
-        self.way: Way | None = None
+        self.way: Dive | None = None
         self.down = False  # landed told
-        self.lean = 0.0  # degrees off upright, going into a turn
-        self.trail: deque[tuple[float, Spot, Spot, str]] = deque()  # (when, left and right flame, colour)
-        self.first_read: float | None = None
-        self.unlaid: deque[Read] = deque()  # read, no dot yet: Bit is not in the eight
-        self.dots: list[tuple[float, float, float, float, str]] = []  # (when, x, y, size, colour)
-        self.spots: dict[str, Spot] = {}  # a session's dot: where its head comes from
-        self.last_dot = (-1e9, (-1e9, -1e9))
-        self.hues: list[str] = []  # the projects read, the last one last
-        self.hue, self.hue_since = LONE_TINT, -1e9
+        self.body, self.owed = Body(), 0.0  # its weight, and the time its body is behind
+        self.pose = bitfine.Fine()
+        self.unlaid: deque[Read] = deque()  # read, no spirit yet: Bit is not on its way up
+        self.souls: list[tuple[float, float, float, str, bool, str]] = []  # when, from where, the project's colour, open, whose
+        self.fed, self.full, self.fed_at = 0, 0.0, -math.inf  # spirits in the flame, how large it is for them, the last one
+        self.flame: Spot = (0.0, 0.0)
+        self.blow: tuple[float, float, float] | None = None  # its staff's foot on the floor: when, where
+        self.thrown = Thrown(1.1)
+        self.wave: Wave | None = None
         self.in_at: float | None = None  # when the list was in
         self.drawn = QRegion()  # what the last frame drew that moves
         self.pressed: QPoint | None = None
@@ -268,13 +125,8 @@ class Loading(QWidget):
         if step == SESSIONS_STEP:
             self.done_files, self.of = done, of
         self.step = step
-        if self.first_read is None:
-            self.first_read = time.monotonic()
         if read is not None and self.flies and not self.error and not self.down:
             self.unlaid.append(read)
-            hue = hue_of(read.project)
-            if not self.hues or self.hues[-1] != hue:
-                self.hues.append(hue)
         if not self.timer.isActive():
             self.say_words()
 
@@ -291,8 +143,7 @@ class Loading(QWidget):
         """The reading failed: why, and Try again. A later one failing too: the same panel, its words anew."""
         self.error = error
         self.unlaid.clear()
-        self.dots.clear()
-        self.spots.clear()
+        self.souls.clear()
         canvas = self.win().canvas
         if self.failure is None and canvas.activity_hud.isVisible() and not canvas.activity_hud.collapsed:
             self.win().pet.wait_on(canvas.activity_hud, 0.85)  # on the panel that says why
@@ -324,24 +175,26 @@ class Loading(QWidget):
         self.error = ""
 
     def list_shown(self) -> None:
-        """The window shows the list: the dots go home as its heads, Bit ends its eight (over a list you read: it
-        comes down at once), the quiet bars go."""
+        """The window shows the list: Bit lands and the faces wake (over a list you read, or not up yet: it goes home at
+        once), the quiet bars go."""
         self.in_at = self.t
         win = self.win()
         if not self.isVisible() or not self.moves:
             self.skip()
             return
-        space = win.teams.space
+        space, way = win.teams.space, self.way
+        if way is not None and self.over_space() and self.t > way.start + 0.12:
+            at = space.mapFrom(win, QPointF(*way.middle))
+            self.wave = Wave(space, QPointF(at.x(), at.y() + 20))
         if space.isVisible():
-            quick = self.first_read is None or time.monotonic() - self.first_read < QUICK
-            space.gather({} if quick else {sid: space.mapFrom(win, QPointF(*spot)) for sid, spot in self.spots.items()})
-        if self.over_space():
-            self.finish()
+            space.gather(self.wave)
+        if self.wave is not None and (self.wave.heads or not space.space.alive()):
+            foot = space.mapTo(win, self.wave.foot)
+            way.dive(self.t, (foot.x(), foot.y() - (BODY - 1) * BIG), self.floor() or way.home)
         else:
             self.come_down()
         self.unlaid.clear()
-        if not self.timer.isActive():
-            self.timer.start()
+        self.timer.start(SMOOTH)
         self.update()
 
     def over_space(self) -> bool:
@@ -351,7 +204,7 @@ class Loading(QWidget):
     # --- up, round and down ----------------------------------------------------------------------------------
 
     def sky(self) -> tuple[Spot, float, float] | None:
-        """The eight's middle, half width and half height in the room there is; None where there is too little."""
+        """The scene's middle, half its width and half its height in the room there is; None where there is too little."""
         win = self.win()
         if win.workspace_mode == "canvas":
             canvas = win.canvas
@@ -376,14 +229,12 @@ class Loading(QWidget):
         feet = self.win().pet.rest_spot()
         return None if feet is None else (feet.x(), feet.y() - BODY)
 
-    def finish(self) -> None:
-        home = self.floor()
-        if self.way is not None and home is not None:
-            self.way.finish(self.t, home)
-        elif not self.down:
-            self.touch_down()
-
     def come_down(self) -> None:
+        """Home now; every face is there."""
+        if self.wave is not None and self.wave.space.gathering is self.wave:
+            self.wave.over()
+            self.wave.space.gathered_till = self.wave.space.now()
+        self.souls.clear()
         home = self.floor()
         if self.way is not None and home is not None and self.t > self.way.start:
             self.way.land(self.t, home)
@@ -393,7 +244,7 @@ class Loading(QWidget):
     def touch_down(self) -> None:
         self.way, self.flies, self.down = None, False, True
         self.win().teams.space.watch(None)
-        self.trail.clear()
+        self.souls.clear()
         self.update(self.drawn)
         self.landed.emit()
 
@@ -425,7 +276,7 @@ class Loading(QWidget):
         if self.way is not None:
             moved = self.fly(dt)
         since = self.t - self.in_at if self.in_at is not None else -1.0
-        if self.in_at is not None and since - dt < HEADS_IN:  # the bars, the dots and the top bar going
+        if self.in_at is not None and since - dt < HEADS_IN:  # the bars and the top bar going
             for rect in self.fading():
                 moved += rect
         self.update(self.drawn + moved)
@@ -441,7 +292,7 @@ class Loading(QWidget):
             if self.t > 0.5 or sky is None:
                 self.touch_down()
             return
-        self.way = Way(home, *sky, self.t + WAKING)
+        self.way = Dive(home, *sky, self.t + WAKING)
         window = self.win().windowHandle()
         if window is not None:  # a key, a drag: heard where the window system tells them, so nothing else is looked at
             self.listening = window
@@ -454,41 +305,52 @@ class Loading(QWidget):
             self.touch_down()
             return QRegion()
         if t - dt < way.out_at <= t and (home := self.floor()) is not None:
-            way.aim(home)  # its floor may have moved while it flew the rest of the eight
-        if way.start <= t < way.down_at:
-            (ax, ay), vx = way.push(t), way.velocity(t)[0]
-            want = math.degrees(math.atan2(ax * 0.55 + vx * 2.0, max(900.0, HANG - ay * 0.55)))
-            was, self.lean = self.lean, max(-62.0, min(62.0, mix(self.lean, want, 1 - math.exp(-dt / 0.067))))
-            edge = min(1.0, (t - way.start) / 0.16, (way.down_at - t) / 0.16)
-            if t > way.start + 0.05:
-                for part in (0.5, 1.0):
-                    self.trail.append((t - dt * (1 - part), *self.flames(t - dt * (1 - part), mix(was, self.lean, part) * edge),
-                                       self.hue_now()))
-            self.lay()
-        while self.trail and self.t - self.trail[0][0] > TRAIL_SECONDS:
-            self.trail.popleft()
+            way.aim(home)  # its floor may have moved while it stood there
+        if t >= way.start:
+            self.hold_itself(dt)
+            self.flame = self.at_its(0)
+            self.take_in()
+            self.draw_in(dt)
+        if self.blow is None and way.held_at + landing.DIVES <= t < way.out_at:
+            self.blow = (t, *self.at_its(1))
         if self.in_at is not None and self.over_space():
             space = self.win().teams.space
             space.watch(space.mapFrom(self.win(), QPointF(*way.at(t))) if t < way.down_at - 0.1 else None)
         return self.reach()
 
+    def hold_itself(self, dt: float) -> None:
+        """Its body after the pose it is to have, as everywhere else (bitbody)."""
+        assert self.way is not None
+        self.owed += dt
+        fed = max(0.0, 1 - (self.t - self.fed_at) / 0.2)
+        wanted, wind, hard = landing.pose(self.way, self.t, self.full, fed)
+        while self.owed >= DT - 1e-6:
+            self.owed -= DT
+            self.body.step(wanted, hard=hard, wind=wind)
+        self.pose = self.body.show(wanted)
+
+    def at_its(self, end: int) -> Spot:
+        """Where its staff's flame (0) or its foot (1) is."""
+        assert self.way is not None
+        (x, y), k = self.way.at(self.t), self.scale(self.t)
+        at = bitfine.staff_ends(self.pose)[end]
+        return x + (at.x() - bitfine.BOX[0] / 2) * k, y + (BODY - 1) * k + (at.y() - bitfine.BOX[1] + 1) * k
+
     def reach(self) -> QRegion:
-        """Where the threads, Bit and the dots just laid are."""
-        found = QRegion()
-        points = [(a, b) for _, a, b, _ in self.trail]
-        for i in range(0, len(points), 8):
-            some = [p for pair in points[i:i + 9] for p in pair]
-            xs, ys = [x for x, _ in some], [y for _, y in some]
-            found += QRect(math.floor(min(xs)) - 4, math.floor(min(ys)) - 4,
-                           math.ceil(max(xs) - min(xs)) + 9, math.ceil(max(ys) - min(ys)) + 9)
-        if self.way is not None:
-            x, y = self.way.at(self.t)
-            r = math.ceil(46 * self.scale(self.t))
-            found += QRect(round(x) - r, round(y) - r, 2 * r, 2 * r)
-        for when, x, y, size, _ in reversed(self.dots):
-            if self.t - when > 0.4:
-                break
-            found += QRect(round(x - size) - 3, round(y - size) - 3, round(2 * size) + 6, round(2 * size) + 6)
+        """Where Bit, the spirits and what jumps off the floor are."""
+        found, way = QRegion(), self.way
+        if way is None:
+            return found
+        (x, y), r = way.at(self.t), math.ceil(46 * self.scale(self.t))
+        found += QRect(round(x) - r, round(y) - r, 2 * r, 2 * r)
+        if way.start <= self.t < way.held_at + 0.6:  # its flame, larger than elsewhere
+            x, y = self.flame
+            found += QRect(round(x) - 44, round(y) - 44, 88, 72)
+        for i in range(len(self.souls)):
+            x, y = self.soul_at(i)
+            found += QRect(round(x) - 9, round(y) - 9, 18, 18)
+        if self.blow is not None and self.t < self.blow[0] + HIT + 0.05:
+            found += self.thrown.area(*self.blow[1:])
         return found
 
     def scale(self, t: float) -> float:
@@ -499,60 +361,57 @@ class Loading(QWidget):
             return mix(BIG, 1.0, ease((t - way.out_at) / (way.down_at - way.out_at)))
         return mix(1.0, BIG, ease((t - way.start) / 0.4))
 
-    def turned(self, t: float) -> float:
-        """Its yaw: toward where it goes, all the way round in a roll."""
-        assert self.way is not None
-        vx, _ = self.way.velocity(t)
-        what, u = self.way.trick(t)
-        turn = max(-46.0, min(46.0, vx * 0.075))
-        return turn + (math.copysign(360 * ease(u), vx) if what == "roll" else 0.0)
-
-    def flames(self, t: float, lean: float) -> tuple[Spot, Spot]:
-        """Where its two flames end: where the threads begin."""
-        assert self.way is not None
-        (x, y), k = self.way.at(t), self.scale(t)
-        what, u = self.way.trick(t)
-        flip = what == "flip"
-        wide = 6.5 * k * math.cos(math.radians(self.turned(t)))
-        far = 13 * k * (1 - math.sin(math.pi * u) if flip else 1.0)  # head over heels: through its middle, no bump
-        up, a = math.radians(lean), math.radians(lean - (360 * ease(u) if flip else 0.0))
-        cx, cy = x - math.sin(up) * far, y + math.cos(up) * far
-        return (cx - math.cos(a) * wide, cy - math.sin(a) * wide), (cx + math.cos(a) * wide, cy + math.sin(a) * wide)
-
     # --- what was read -------------------------------------------------------------------------------------
 
-    def hue_now(self) -> str:
-        """The threads' colour: the project being read; the list in, through the last ones once more."""
-        if self.hues and self.t - self.hue_since >= HUE_LASTS:
-            self.hue_since = self.t
-            if self.in_at is None:
-                self.hue = self.hues[-1]
-            else:
-                self.hues.insert(0, self.hues.pop())
-                self.hue = self.hues[-1]
-        return self.hue
-
-    def lay(self) -> None:
-        """A dot for each session read, where Bit is: an open one's larger, the others' as dust, some of them."""
-        way = self.way
-        if way is None or self.t < way.in_at - 0.12 or self.t > way.out_at or self.in_at is not None:
+    def take_in(self) -> None:
+        """A spirit for each session read, up off the floor under it."""
+        if self.way is None or self.in_at is not None or self.t >= self.way.out_at:
             return
-        x, y = self.way.at(self.t)
+        (x, y), wide, tall = self.way.middle, self.way.wide, self.way.tall
+        late = 0.5 if len(self.unlaid) > 8 else 0.0  # many at once (read before it was up): one after the other
         while self.unlaid:
-            read = self.unlaid[0]
-            when, spot = self.last_dot
-            if read.open and self.t - when < LAY_EVERY:
-                return
-            self.unlaid.popleft()
-            r = zlib.crc32(read.session.encode("utf-8"))
-            at = (x + r % 9 - 4, y + 13 * BIG + r // 9 % 9 - 4)
-            self.spots[read.session] = at
-            if read.open:
-                self.dots.append((self.t, *at, 5.0, hue_of(read.project)))
-                self.last_dot = (self.t, at)
-            elif len(self.dots) < DUST_MOST and math.dist(at, spot) > DUST_APART:
-                self.dots.append((self.t, *at, 1.5, hue_of(read.project)))
-                self.last_dot = (when, at)
+            read = self.unlaid.popleft()
+            if len(self.souls) >= COMING_MOST and not read.open or len(self.souls) >= 2 * COMING_MOST:
+                self.fed += 1
+                continue
+            side = 1 if share(read.session, 2) < 0.5 else -1
+            at = x + side * wide * (0.04 + 1.1 * share(read.session)), y + tall * (0.2 + 0.85 * share(read.session, 1))
+            self.souls.append((self.t + late * share(read.session, 3), *at, hue_of(read.project), read.open, read.session))
+
+    def takes(self, i: int) -> float:
+        """Seconds it is on its way."""
+        return 0.75 + 0.55 * share(self.souls[i][5], 2)
+
+    def draw_in(self, dt: float) -> None:
+        """Those that are there go into the flame; of the open ones a few go round it first."""
+        if self.in_at is None:
+            kept, opened = [], sum(1 for one in self.souls if one[4])
+            for i, one in enumerate(self.souls):
+                if self.t >= one[0] + self.takes(i) and (not one[4] or opened > CIRCLES):
+                    opened -= one[4]
+                    self.fed += 1
+                    self.fed_at = self.t
+                else:
+                    kept.append(one)
+            self.souls = kept
+        elif self.t - self.in_at > 0.14:
+            self.souls.clear()
+        self.full = mix(self.full, 1 - math.exp(-self.fed / FILLS), 1 - math.exp(-dt * 6))
+
+    def soul_at(self, i: int) -> Spot:
+        """On its way round into the flame; the list in, all of them at once."""
+        when, x0, y0, _, is_open, whose = self.souls[i]
+        fx, fy = self.flame
+        u = clamp((self.t - when) / self.takes(i))
+        v = u * u * (2.2 - 1.2 * u)
+        turn = 1.9 * v * (1 if x0 < fx else -1)
+        dx, dy = (x0 - fx) * (1 - v), (y0 - fy) * (1 - v)
+        x, y = dx * math.cos(turn) - dy * math.sin(turn), dx * math.sin(turn) + dy * math.cos(turn)
+        if is_open:
+            wide, a = 34 + 16 * share(whose, 1), math.tau * share(whose) + self.t * 2.6
+            x, y = x + v * wide * math.cos(a), y + v * wide * 0.45 * math.sin(a)
+        left = 1.0 if self.in_at is None else 1 - ease((self.t - self.in_at) / 0.13)
+        return fx + x * left, fy + y * left
 
     # --- the window under it -------------------------------------------------------------------------------
 
@@ -569,10 +428,7 @@ class Loading(QWidget):
                 for hud, title in ((canvas.left_hud, "PROJECTS"), (canvas.activity_hud, "UP NEXT")) if hud.isVisible()]
 
     def fading(self) -> list[QRect]:
-        out = [rect for rect, _, _ in self.quiet()]
-        out += [QRect(round(x - s) - 3, round(y - s) - 3, round(2 * s) + 6, round(2 * s) + 6)
-                for _, x, y, s, _ in self.dots]
-        return out
+        return [rect for rect, _, _ in self.quiet()]
 
     def place(self) -> None:
         self.setGeometry(self.win().rect())
@@ -606,18 +462,17 @@ class Loading(QWidget):
         return False
 
     def resized(self) -> None:
-        """Another size: the eight in the room there is now, from the same place in it; the threads anew."""
+        """Another size: it hangs in the room there is now, what is on its way there comes anew; landed already: home."""
         self.place()
         way, sky, home = self.way, self.sky(), self.floor()
         if way is not None and self.t < way.out_at:
             if sky is None or home is None:
                 self.touch_down()
+            elif self.in_at is not None:
+                self.come_down()
             else:
-                self.way = Way(home, *sky, way.start)
-                if self.in_at is not None:
-                    self.way.finish(self.t, home)
-            self.trail.clear()
-            self.dots.clear()
+                self.way = Dive(home, *sky, way.start)
+                self.souls.clear()
         self.update()
 
     def showEvent(self, event) -> None:
@@ -647,8 +502,7 @@ class Loading(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         since = self.t - self.in_at if self.in_at is not None else -1.0
         self.draw_quiet(p, event.region(), since)
-        self.draw_dots(p, event.region(), since)
-        self.draw_trail(p)
+        self.draw_souls(p)
         self.draw_bit(p)
 
     def draw_quiet(self, p: QPainter, region: QRegion, since: float) -> None:
@@ -699,38 +553,19 @@ class Loading(QWidget):
             p.drawRoundedRect(QRectF(box.left(), box.top() + i * step, wide, 8), 2, 2)
             i += 1
 
-    def draw_dots(self, p: QPainter, region: QRegion, since: float) -> None:
-        gone = 1 - ease(since / 0.12) if since >= 0 else 1.0  # the heads are there from the first frame on, growing
-        dust = 1 - ease(since / 0.30)
-        if dust <= 0:
+    def draw_souls(self, p: QPainter) -> None:
+        if self.way is None or not self.souls:
             return
-        p.setPen(Qt.PenStyle.NoPen)
-        box = QRectF(region.boundingRect()).adjusted(-8, -8, 8, 8)
-        for when, x, y, size, hue in self.dots:
-            seen = 255 * gone if size > 2 else 165 * dust
-            if seen > 1 and box.contains(x, y):
-                r = size * back((self.t - when) / 0.30)
-                p.setBrush(tinted(hue, seen))
-                p.drawEllipse(QPointF(x, y), r, r)
-
-    def draw_trail(self, p: QPainter) -> None:
-        """Two thin threads, one from each flame, thinner and fainter the longer ago; they cross where it rolled."""
-        points = list(self.trail)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        i = len(points) - 1
-        while i > 0:
-            j = i - 1  # a run of the same colour, three steps at the most
-            while j > 0 and i - j < 3 and points[j][3] == points[i][3]:
-                j -= 1
-            left = 1 - (self.t - points[i][0]) / TRAIL_SECONDS
-            colour = tinted(points[i][3], 235 * max(0.0, left) ** 1.1)
-            if colour.alpha() > 3:
-                pen = QPen(colour, 0.6 + 2.5 * left ** 1.5)
-                pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-                p.setPen(pen)
-                for side in (1, 2):
-                    p.drawPolyline(QPolygonF([QPointF(*points[n][side]) for n in range(j, i + 1)]))
-            i = j
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        for i, (when, _, _, hue, is_open, _) in enumerate(self.souls):
+            (x, y), age = self.soul_at(i), self.t - when
+            if age < 0:
+                continue
+            if is_open:
+                soul(p, x, y, 1 if age < 0.09 else 2, QColor(mixed(hue, LIT.name(), 0.2)), int(self.t * 8 + i) % 2)
+            else:
+                _box(p, x, y, 5 if age < 0.12 else mix(4.5, 3, clamp(age / self.takes(i))), LIT if age < 0.12 else QColor(mixed(hue, LIT.name(), 0.15)))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     def draw_bit(self, p: QPainter) -> None:
         way, t = self.way, self.t
@@ -742,20 +577,13 @@ class Loading(QWidget):
                 touched_down("worried" if self.error else "happy"))
             self.put(p, frame, x, y, 0.0, 1.0)
             return
-        (x, y), (vx, vy) = way.at(t), way.velocity(t + 0.14)
-        far = math.hypot(vx, vy) or 1.0
-        what, u = way.trick(t)
-        turn = self.turned(t)
-        if what == "wave":
-            turn *= 1 - math.sin(math.pi * u)
-        ahead, down = vx / far, vy / far
-        eyes = "star" if what in ("roll", "flip") else "happy" if what == "wave" else "open"
-        arms = -1 if what == "wave" else 62 if what else 40
-        calm = 1 - math.sin(math.pi * u) if what == "roll" else 1.0  # it looks ahead of it, but for a roll
-        frame = flying(turn, ahead * calm, down * calm, eyes, arms)
-        edge = min(1.0, (t - way.start) / 0.16, (way.down_at - t) / 0.16)
-        spin = -360 * ease(u) if what == "flip" else 0.0
-        self.put(p, frame, x, y, self.lean * edge + spin, self.scale(t), (1.0, int(t * 30), 1))
+        x, y = way.at(t)
+        burns = t < way.held_at or t >= way.out_at
+        self.put(p, bitart.Frame(self.pose), x, y, 0.0, self.scale(t), (0.8, int(t * 30), 1) if burns else None)
+        if self.blow is not None and t < self.blow[0] + HIT:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+            self.thrown.draw(p, self.blow[1], self.blow[2], t - self.blow[0])
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
     @staticmethod
     def put(p: QPainter, frame: bitart.Frame, x: float, y: float, angle: float, k: float,
