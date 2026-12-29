@@ -41,6 +41,7 @@ class Away(World):
 
 @pytest.fixture
 def world(tmp_path):
+    config.write_json(awaysum.FILE, {"shown": 0.0})  # it has run here before
     return Away(tmp_path)
 
 
@@ -74,7 +75,9 @@ def test_under_four_hours_it_is_a_line_and_switched_off_or_watching_nothing(worl
     world.reader.acts = False
     assert watch.look(world.snap()) == ("", None)
     world.reader.acts = True
-    assert watch.look(world.snap())[0] == awaysum.LINE
+    assert watch.look(world.snap()) == ("", None)  # it was off while that passed
+    config.write_json(awaysum.FILE, {"shown": 0.0})
+    assert awaysum.Watch(world.reader).look(world.snap())[0] == awaysum.LINE
 
 
 def test_back_in_a_terminal_it_waits_for_the_window_and_tells_of_the_time_away(night):
@@ -109,6 +112,84 @@ def test_nothing_came_of_it_or_nobody_knows_when_you_were_there(world):
     assert watch.look(world.snap()) == ("", None)
     told = watch.latest(world.snap())
     assert not told.items and told.back == world.now
+
+
+def touch(world, *minutes):
+    now = world.now
+    for ago in minutes:
+        world.now = now - ago * 60
+        world.reader.touched()
+    world.now = now
+    return world
+
+
+def left(world, told):
+    return round((world.now - told.start) / 60)
+
+
+@pytest.mark.parametrize("asleep", [False, True])
+def test_the_window_left_in_front_overnight_is_no_presence(world, asleep):
+    world.one("api", asked(10 * H), reply(6 * H, use("a", "make")), gave(5.1 * H, "a", "ok"), ends(5 * H), live="idle", since=local(5 * H), prompted=10 * H)
+    world.front(11 * H)
+    touch(world, 11 * H, 10 * H + 55, 10 * H + 45, 9 * H + 15, 9 * H)
+    now, watch = world.now, awaysum.Watch(world.reader)
+    for ago in [*(s / 60 for s in range(9 * H * 60, int(8.5 * H * 60) if asleep else 60, -25)), 1]:  # asleep: nobody looked in between
+        world.now = now - ago * 60
+        world.reader.look(world.snap())
+        assert watch.look(world.snap()) == ("", None), ago  # nobody is there to see it
+    world.now = now
+    touch(world, 0)
+    how, told = watch.look(world.snap())
+    assert how == awaysum.OPEN and left(world, told) == 8 * H + 45 and told.back == now  # a quarter after the last touch
+    world.reader.look(world.snap())
+    world.reader.close()  # and all of it is known to the next window
+    world.reader = lasthour.Reader(clock=lambda: world.now)
+    assert left(world, awaysum.Watch(world.reader).latest(world.snap())) == 8 * H + 45
+    kept = config.read_json("hours.json")
+    assert set(kept) == {"format", "looked", "front", "waits", "touches", "since"}
+
+
+def test_reading_for_fifty_minutes_is_no_time_away(world):
+    world.one("api", asked(3 * H), ends(30), live="idle", since=local(30), prompted=3 * H).front(2 * H)
+    touch(world, 2 * H, 50, 0)
+    assert awaysum.Watch(world.reader).look(world.snap()) == ("", None)
+
+
+def test_notes_from_before_touches_were_known_count_as_before(world):
+    world.front(9 * H, 3 * H).front(2.5 * H)  # by an older version, six hours in front
+    touch(world, 60, 0)
+    spans, there = world.reader.fronts()
+    assert there and [[round((world.now - at) / 60) for at in span] for span in spans] == [[9 * H, 3 * H], [150, 45], [0, 0]]
+
+
+def test_a_move_over_the_window_behind_others_is_no_touch(world):
+    world.front(9 * H, 8 * H)
+    touch(world, 7 * H, 6 * H)
+    assert world.reader.fronts()[1] is False and world.reader._notes.touches == []
+
+
+def test_the_first_time_it_runs_it_tells_nothing_of_before(night):
+    config.write_json(awaysum.FILE, {})
+    night.front(0)
+    watch = awaysum.Watch(night.reader)
+    assert watch.look(night.snap()) == ("", None) and config.read_json(awaysum.FILE) == {"shown": night.now}
+    assert watch.latest(night.snap()).items  # the key does
+
+
+def test_switched_on_again_it_does_not_open_what_passed_meanwhile(night):
+    night.front(0)
+    watch = awaysum.Watch(night.reader)
+    assert watch.look(night.snap())[0] == awaysum.OPEN
+    awaysum.set_on(False)
+    assert watch.look(night.snap()) == ("", None)
+    awaysum.set_on(True)
+    assert watch.look(night.snap()) == ("", None)
+    config.write_json(awaysum.FILE, {"shown": 0.0})
+    awaysum.set_on(True)  # it was on: nothing changes
+    assert config.read_json(awaysum.FILE) == {"shown": 0.0}
+    awaysum.set_on(False)
+    awaysum.set_on(True)  # with no window to see it
+    assert config.read_json(awaysum.FILE)["shown"] > night.now - 86400
 
 
 def test_two_days_away_are_known_after_the_notes_were_saved_again(world):

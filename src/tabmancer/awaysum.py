@@ -12,6 +12,7 @@ import itertools
 import shutil
 import subprocess
 import threading
+import time
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -22,7 +23,7 @@ from typing import TYPE_CHECKING
 
 from . import hourtrace, lasthour
 from .config import merge_json, read_json, write_json
-from .lasthour import LIMIT, WORKING
+from .lasthour import WORKING
 from .sessions import Exit, Session, Status, folder_key
 from .viewmodel import at_limit, lifts, needs_attention
 
@@ -86,8 +87,13 @@ def on() -> bool:
 
 
 def set_on(wanted: bool) -> bool:
-    """False when config.json could not be read or saved: it is as it was."""
-    return merge_json("config.json", **{SETTING: wanted})
+    """False when config.json could not be read or saved: it is as it was. Switched on, it tells of what comes from now on."""
+    was = on()
+    if not merge_json("config.json", **{SETTING: wanted}):
+        return False
+    if wanted and not was:
+        _keep_shown(time.time())
+    return True
 
 
 def due(start: float, back: float, *, shown: float = 0.0, on: bool = True) -> str:
@@ -116,15 +122,23 @@ class Watch:
         self._pending: tuple[str, Summary] | None = None
         saved = read_json(FILE)
         shown = saved.get("shown") if isinstance(saved, dict) else None
-        self._shown = float(shown) if isinstance(shown, (int, float)) else 0.0
+        # Nothing kept: the first time this runs. What was before it you have seen without it.
+        self._shown = float(shown) if isinstance(shown, (int, float)) else None
+        self._off = False
 
     def look(self, snap: DashSnapshot) -> tuple[str, Summary | None]:
         """(what is due now, what it tells), after each reading of the store. The same again until shown() is called."""
         fronts, front = self.reader.fronts()
-        if not front or not self.reader.acts or not on():
+        if not self.reader.acts:
             return "", None
         with self._lock:
             now = self.reader.clock()
+            off = not on()
+            if off != self._off or self._shown is None:
+                self._off, self._pending = off, None
+                self._note(now)  # what passed while it was off is not told once it is on
+            if off or not front:
+                return "", None
             if self._pending is not None:
                 return self._pending
             if not _away(snap, fronts, now, self._shown, deep=False):
@@ -155,10 +169,15 @@ class Watch:
 
     def _note(self, now: float) -> None:
         self._shown = now
-        try:
-            write_json(FILE, {"shown": now}, indent=None)
-        except OSError:
-            pass  # said again by the next window at worst
+        _keep_shown(now)
+
+
+def _keep_shown(now: float) -> None:
+    try:
+        write_json(FILE, {"shown": now}, indent=None)
+    except OSError:
+        pass  # said again by the next window at worst
+
 
 def _away(snap: DashSnapshot, fronts: list[list[float]], now: float, shown: float | None = None, deep: bool = True) -> tuple[float, float] | None:
     """The last time away. With `shown`: of those that ended after it, the last one of OPEN_FROM or longer, else the last.
@@ -209,7 +228,6 @@ class _Did:
 
     session: Session
     ends: tuple[float, ...] = ()  # when it finished something
-    halts: tuple[float, ...] = ()  # when the usage limit or an error of the API stopped it, gone on since or not
     worked: float = 0.0
     fault: float = 0.0  # when such an error stopped it, with nothing after; 0.0: none did
     committed: tuple[tuple[float, float], ...] = ()  # from when to when it ran a git commit
@@ -245,11 +263,9 @@ def _did(session: Session, start: float, end: float) -> _Did:
     # A turn that only answered another session's message finished nothing: one you asked for did, and one that called for
     # something. began: where it stopped halfway and went on (the limit, a silence), the turn's first part.
     counts, worked, began = sorted((*trace.you, *trace.works())), 0.0, None
-    ends, halts = [], {at for at in trace.faults if start <= at <= end}
+    ends = []
     for n, turn in enumerate(trace.turns):
         if turn.state != WORKING:
-            if turn.state == LIMIT and start <= turn.start <= end:
-                halts.add(turn.start)
             continue
         till = turn.end if turn.end is not None else end if lasthour.state_now(session) == WORKING else trace.last
         worked += max(0.0, min(till, end) - max(turn.start, start))
@@ -262,7 +278,7 @@ def _did(session: Session, start: float, end: float) -> _Did:
             began = None
     last = trace.turns[-1] if trace.turns else None
     fault = last.end if last is not None and last.end in trace.faults and start <= last.end <= end else 0.0
-    return _Did(session, tuple(ends), tuple(sorted(halts)), worked, fault, tuple((a, b) for a, b in trace.committed() if start <= b <= end))
+    return _Did(session, tuple(ends), worked, fault, tuple((a, b) for a, b in trace.committed() if start <= b <= end))
 
 
 def _waits(session: Session, start: float) -> tuple[float, str] | None:
@@ -345,12 +361,15 @@ def summary(snap: DashSnapshot, start: float, end: float, back: float = 0.0, *, 
         items += _team(name, members, whose, start, end, armed)
     rank = {WAITS: 0, DONE: 1, STUCK: 2}
     items.sort(key=lambda i: (rank[i.what], -i.at if i.what == DONE else i.at, i.name))
+    # A mark has its line below: none for one that stopped and went on, or finished something and is at work again.
+    told = {what: {sid for i in items if i.what == what for sid in i.sessions} for what in (DONE, STUCK)}
+    current = {s.session_id for state in snap.team_states.values() for s in state.sessions.values() if s is not None}
     marks = []
     for sid, one in did.items():
         team = whose[sid][0].team.name if sid in whose else ""
-        stuck = _stuck(one, start, armed) if not one.halts else None  # closed under its work: no turn of it tells
-        halts = one.halts if stuck is None else (stuck[0],)
-        marks += [Mark(at, sid, team or one.session.title, team, what) for what, ats in ((DONE, one.ends), (STUCK, halts)) for at in ats]
+        halt = _stuck(one, start, armed) if sid in told[STUCK] and (sid not in whose or sid in current) else None
+        marks += [Mark(at, sid, team or one.session.title, team, DONE) for at in one.ends if sid in told[DONE]]
+        marks += [Mark(halt[0], sid, team or one.session.title, team, STUCK)] if halt is not None else []
     marks.sort(key=lambda m: (m.at, m.session, m.what))
     return Summary(start, end, tuple(items), sum(i.what == DONE and not i.working for i in items),
                    sum(one.worked for one in did.values()), back, tuple(marks))
