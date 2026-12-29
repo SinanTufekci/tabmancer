@@ -442,7 +442,7 @@ def struck(since: float, t: float, way: int) -> Fine:
     burst = max(0.0, 1 - since / 0.22)
     waits = math.sin(t * TAU * 0.7)
     pose = raising(0.0, t)
-    return replace(pose, right=at_foot(pose.right, 5 * max(0.0, flat)), squash=1 - 0.2 * flat, head_y=4.5 * flat, lean=2.0 * (1 - up_), turn=13.0 * way, body=9.0 * way,
+    return replace(pose, right=at_foot(pose.right, 5 * max(0.0, flat)), squash=1 - 0.19 * flat, head_y=4.5 * flat, lean=2.0 * (1 - up_), turn=13.0 * way, body=9.0 * way,
                    left=hang(mix(66, 14 + 2 * waits, ease((since - 0.05) / 0.35))), blown=(0.0, 0.5 * burst - 0.02),
                    lids=eyes("squint") if since < 0.14 else eyes("focused" if since < 1.2 else "open"), look=(2.4 * way * up_, 1.6 * (1 - up_) + 0.4),
                    flare=2.1 * burst + 0.55 + 0.45 * ease((since - 0.25) / 0.35), beacon=1.0, chest=1.0)
