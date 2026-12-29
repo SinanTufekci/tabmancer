@@ -97,3 +97,26 @@ def test_a_file_that_needs_an_extra_steps_aside_without_it(extra):
                 bare.append(file.name)
                 break
     assert not bare
+
+
+def test_what_saves_itself_as_the_run_ends_writes_the_runs_own_folders_never_yours(tmp_path):
+    """A save at exit comes after every test's own folder is gone: conftest's run-wide folders still stand then."""
+    yours = tmp_path / "yours"
+    yours.mkdir()
+    code = ("import atexit, sys\n"
+            "from pathlib import Path\n"
+            "def save():\n"
+            "    from tabmancer import config\n"
+            "    config.config_dir().mkdir(parents=True, exist_ok=True)\n"
+            "    (config.config_dir() / 'tokens.json').write_text('{}')\n"
+            "    Path(sys.argv[1]).write_text(str(config.config_dir()))\n"
+            "import tests.conftest\n"
+            "atexit.register(save)\n")
+    env = {name: value for name, value in os.environ.items() if not name.startswith("TABMANCER_")}
+    env.update(APPDATA=str(yours), XDG_CONFIG_HOME=str(yours))
+    said = tmp_path / "said"
+    root = Path(tabmancer.__file__).resolve().parents[2]
+    subprocess.run([sys.executable, "-c", code, str(said)], cwd=root, env=env, check=True, timeout=120)
+    saved = Path(said.read_text())
+    assert yours not in saved.parents and not list(yours.iterdir())
+    assert not saved.exists()  # and the run's folders are taken away again
