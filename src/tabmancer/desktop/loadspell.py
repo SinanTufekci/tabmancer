@@ -40,12 +40,13 @@ from .loading import (
     mix,
 )
 from .paint import clamp, mixed
-from .stafflight import EYE, HIT, LIGHT, LIT, SHADES, SOUL, Thrown, _box
+from .stafflight import HIT, LIGHT, LIT, SHADES, Thrown, _box
 
 if TYPE_CHECKING:
     from .graphspace import GraphSpace, Node
     from .main import MainWindow
 
+SOUL, EYE = (".###.", "#####", "#o#o#", "#####", "#.#.#"), QColor(14, 17, 23)
 LOOK = "eight"  # "eight", "spell" or "call"
 STRIKE = 0.32  # seconds from the list in to the blow
 LEAVES = 0.62  # and to its way home
