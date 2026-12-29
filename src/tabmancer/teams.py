@@ -179,8 +179,7 @@ class Team:
     def member_of(self, session_name: str) -> str:
         """A session name back to the member's name; other sessions keep their own name."""
         prefix = f"{self.name}-"
-        names = {m.name for m in self.members}
-        if session_name.startswith(prefix) and session_name[len(prefix):] in names:
+        if session_name.startswith(prefix) and any(m.name == session_name[len(prefix):] for m in self.members):
             return session_name[len(prefix):]
         return session_name
 
@@ -2095,6 +2094,9 @@ def _events(path: Path, last: int = 0) -> list[dict]:
         return found
     if not key.endswith(ENDED):
         _unsaved += max(0, offset - before)
+    if not wanted and offset >= before:  # nothing new for the list: the same one, not a copy
+        _cache[key] = offset, found
+        return found
     found = list(found)
     taken = {event.get("id") for event in found if event.get("id")}  # messages received, by id
     for raw in wanted:
@@ -2201,31 +2203,48 @@ def _prompted(event: dict, sender: str, member: str, text: str) -> Message:
                    letters=long if long > PROMPT_SHOWN else 0)
 
 
+_talks: dict[str, tuple[tuple, list[Message]]] = {}  # team -> what conversation() made its messages of, the messages
+
+
 def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str, dict] | None = None, last: int = 0) -> list[Message]:
     """Everything said in the team, oldest first: your prompts, messages read, messages on their way. last: only so many
-    bytes from the end of a transcript not read yet (0: all of it)."""
+    bytes from the end of a transcript not read yet (0: all of it). While nothing new is said they are the messages of the
+    last time: to be read, not changed."""
     live = live_names() if live is None else live
     heard = {member: _events(s.path, last) for member, s in sessions.items()
              if s is not None and s.path is not None and s.cli not in ("agy", "codex")}
-    pipes = _pipes(live, (event for events in heard.values() for event in events))
-    received: list[Message] = []
-    sent: list[Message] = []
+    prompts: dict[str, list[dict]] = {}  # agy's members'; a Codex one's words are on the bus, not in a transcript of Claude's
     for member, session in sessions.items():
-        if session is None:
-            continue
-        if session.cli == "codex":
-            continue  # not a Claude transcript: what it was sent is on the bus, read below
-        if session.cli == "agy":
+        if session is not None and session.cli == "agy":
             from . import agy
 
             tpath = (session.path if session.path is not None and session.path.suffix == ".jsonl"
                      else agy.transcript_path(session.session_id))
             if tpath is not None:
-                for event in agy.user_events(tpath):
-                    sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
-                    received.append(_prompted(event, sender, member, _strip_team_tag(event["text"])))
-            continue
-        for event in heard.get(member, ()):
+                prompts[member] = agy.user_events(tpath)
+    rows = (teambus.messages(team.name, since=_made(team.created))
+            if team.uses_bus or (teambus.team_dir(team.name) / "messages.jsonl").is_file() else [])
+    # Copies: a list may grow, or a team change, where it stands. Its events do not.
+    made_of = ([(member, list(events)) for member, events in heard.items()],
+               [(member, list(events)) for member, events in prompts.items()],
+               _pipes(live, (event for events in heard.values() for event in events)), rows,
+               (team.created, team.goal, [replace(member) for member in team.members]))
+    known = _talks.get(team.name)
+    if known is None or known[0] != made_of:
+        known = _talks[team.name] = made_of, _conversed(team, heard, prompts, made_of[2], rows)
+    return list(known[1])
+
+
+def _conversed(team: Team, heard: dict[str, list[dict]], prompts: dict[str, list[dict]], pipes: dict[str, str],
+               rows: list[dict]) -> list[Message]:
+    received: list[Message] = []
+    sent: list[Message] = []
+    for member, events in prompts.items():
+        for event in events:
+            sender = TABMANCER if from_tabmancer(team, event["text"]) else YOU
+            received.append(_prompted(event, sender, member, _strip_team_tag(event["text"])))
+    for member, events in heard.items():
+        for event in events:
             if event["kind"] == "in":
                 received.append(Message(event["at"], team.member_of(event["from"]), member, event["text"]))
             elif event["kind"] == "you":
@@ -2235,9 +2254,9 @@ def conversation(team: Team, sessions: dict[str, Session | None], live: dict[str
                 to = team.member_of(pipes.get(event["to"].removeprefix("uds:"), event["to"]))
                 sent.append(Message(event["at"], member, to, event["text"], event["summary"], delivered=False))
     combined = _paired(received, sent)
-    if team.uses_bus or (teambus.team_dir(team.name) / "messages.jsonl").is_file():
+    if rows:
         known = Counter((m.sender, m.receiver, m.text) for m in combined)  # in a transcript too: once
-        for row in teambus.messages(team.name, since=_made(team.created)):
+        for row in rows:
             sender = team.member_of(row["from"])
             receiver = team.member_of(row["to"])
             if known[(sender, receiver, row["text"])] > 0:

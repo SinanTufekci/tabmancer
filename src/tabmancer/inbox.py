@@ -290,11 +290,24 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
             _done.add((here, key))
 
 
-def now_at(note: Note, sessions: Mapping[str, Session], team_states: Mapping[str, TeamState]) -> Session | None:
+def went_on(sessions: Iterable[Session]) -> dict[str, list[Session]]:
+    """The sessions begun by a handover, under the one each took over from."""
+    from . import handover
+
+    after: dict[str, list[Session]] = {}
+    for session in sessions:
+        if session.first_prompt and (old := handover.before(session)):
+            after.setdefault(old, []).append(session)
+    return after
+
+
+def now_at(note: Note, sessions: Mapping[str, Session], team_states: Mapping[str, TeamState],
+           after: Mapping[str, list[Session]] | None = None) -> Session | None:
     """The session that answers for a note today: the one that left it; when its team was handed over since, the fresh
     member of the same name; when it was handed over itself, the one that took over, however often. None: the fresh team
-    has no such member, or the member has not started, or its transcript is gone."""
-    from . import handover, teams  # they build on this module
+    has no such member, or the member has not started, or its transcript is gone. after: went_on() of these sessions,
+    where many notes are asked about."""
+    from . import teams  # it builds on this module
 
     found = sessions.get(note.session_id)
     state = team_states.get(note.team) if note.team else None
@@ -305,10 +318,7 @@ def now_at(note: Note, sessions: Mapping[str, Session], team_states: Mapping[str
             found = playing
     if found is None:
         return None
-    after: dict[str, list[Session]] = {}
-    for session in sessions.values():
-        if session.first_prompt and (old := handover.before(session)):
-            after.setdefault(old, []).append(session)
+    after = went_on(sessions.values()) if after is None else after
     line, seen = [found], {found.session_id}
     while fresh := [one for one in after.get(line[-1].session_id, ()) if one.session_id not in seen]:
         line.append(max(fresh, key=lambda one: (one.exit.value == "running", one.last_active)))  # a fork begins as it did

@@ -232,7 +232,7 @@ def hop(on: str, x: float, seconds: float) -> Callable[[Performer], None]:
 
 
 def trail(steps: list[Step], clock: Clock) -> str:
-    """The line its two flames leave in the air: hot, and cooling behind it."""
+    """The line its two flames leave in the air: pale, and darker and thinner behind it."""
     ends: list[list[tuple[float, float]] | None] = []
     for step in steps:
         if step.seen.jet is None or step.seen.jet < 0.9 or not step.seen.shown or step.clear < 0.3:
@@ -254,7 +254,7 @@ def trail(steps: list[Step], clock: Clock) -> str:
         when = ";".join(num(v, 4) for v in (0, a, a + 0.0004, a + lasts * 0.35, a + lasts, 1) if v <= 1)
         n = when.count(";") + 1
         shown = ";".join(["0", "0", ".9", ".5", "0", "0"][:n])
-        tones = ";".join(["#ffe08a", "#ffe08a", "#ffd070", "#ff8a3c", "#c8402c", "#c8402c"][:n])
+        tones = ";".join(["#e8fff6", "#e8fff6", "#96facd", "#5ae2ac", "#1e9678", "#1e9678"][:n])
         thin = ";".join(num(v, 1) for v in (wide, wide, wide, wide * 0.7, wide * 0.25, wide * 0.25)[:n])
         out.append(f'<path d="{line}" opacity="0"><animate attributeName="opacity" values="{shown}" keyTimes="{when}" {clock.tail()}/>'
                    f'<animate attributeName="stroke" values="{tones}" keyTimes="{when}" {clock.tail()}/>'

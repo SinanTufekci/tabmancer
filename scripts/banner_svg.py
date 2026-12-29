@@ -1,7 +1,7 @@
 """docs/banner.svg: the banner of the README and the GitHub profile, 1720x340 (the height of a row of the profile's
 two-column project table at full width), a loop of 27.5 seconds. Bit comes flying from far away on its jetpack, lands,
 goes through what it does on its floor, and is off again: a figure eight in the air with its flames' line behind it, and
-away. Beside it the Sessions list (Claude Code, Antigravity and Codex), a team in Space with its messages and yours, and
+away. Its little ghost is with it as it dances. Beside it the Sessions list (Claude Code, Antigravity and Codex), a team in Space with its messages and yours, and
 14 days of tokens.
 
 Bit is the window's own (desktop/bitfine.py, moved by desktop/bitpet.py's Life and bitbody.py), as vectors
@@ -60,6 +60,7 @@ STAGE = LEDGE_Y - MIDDLE
 COMES: list[Spot] = [(0.0, 34, 40, 0.10), (0.55, 92, 74, 0.26), (1.1, 196, 112, 0.50), (1.65, 268, 98, 0.74), (2.2, 226, 128, 0.94),
                      (2.93, HOME_X, STAGE, 1.0)]
 LANDS, OFF, GONE = 2.93, 20.2, 26.7
+HAUNTED = (15.6, 18.9)  # from when to when its little ghost is with it: as it dances
 
 
 def goes() -> list[Spot]:
@@ -116,7 +117,8 @@ def performance() -> list[Step]:
         life.fx_events = []
         frame = life.picture(ACCENT)
         x = HOME_X + (life.seen() - from_x) * bitpet.OCTANT * K
-        out[i] = Step(Seen(bitfine.fine(frame.pose), frame.effects), x, STAGE, 1.0, 1.0)
+        pose = replace(bitfine.fine(frame.pose), ghost=ease((i / FPS - HAUNTED[0]) / 0.8) * (1 - ease((i / FPS - HAUNTED[1]) / 0.8)))
+        out[i] = Step(Seen(pose, frame.effects), x, STAGE, 1.0, 1.0)
 
     spots = [(t, sx + (x - HOME_X) * (1 - ease((t - OFF) / 1.3)), y, size) for t, sx, y, size in goes()]
     for i in range(last, round(GONE * FPS)):

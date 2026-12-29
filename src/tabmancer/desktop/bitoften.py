@@ -10,6 +10,7 @@ import random
 # the air for a while; the rest are its tricks (bitstunts), never the same one twice on end, "show": two or three of them in
 # a row and a bow. No flight comes right after another: a move on the floor is always between them.
 FLIGHTS = {"figure8": 4, "barrel": 4, "loop": 4, "cork": 3, "dive": 3, "cut": 3, "show": 1, "float": 10, "across": 19}
+ON_STAFF = 0.2  # of its tricks, how many it does sitting on its staff; all the rest, and every other flight, on its jetpack
 # On the floor, with nobody at work...
 ABOUT = {"walk": 54, "idle": 26, "look": 18, "sit": 20, "dangle": 7, "jump": 4, "coffee": 5, "tap": 4, "wave": 4, "whistle": 4,
          "skip": 4, "stretch": 4}

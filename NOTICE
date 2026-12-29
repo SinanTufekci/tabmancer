@@ -6,6 +6,14 @@ This product includes software developed by Sinan Tüfekci
 Version 2.0 (LICENSE). Keep this notice with any copy or work based on it, and
 credit "tabmancer by Sinan Tüfekci" wherever your work lists the work of others.
 
-Tabmancer, the robot (called Bit until 0.8.0), was created by Sinan Tüfekci. Its
-design and pictures are licensed under CC BY 4.0 (LICENSE-BIT): wherever you use
-the robot, credit "Tabmancer, the robot, by Sinan Tüfekci".
+The Apache License covers the program's code, not all of its robot.
+
+Tabmancer, the robot as it looks from 0.9.0 on, was created by Sinan Tüfekci.
+All rights reserved: LICENSE-ROBOT says what you may do without asking. That
+covers its drawing data in src/tabmancer/desktop/bitfine.py and
+src/tabmancer/bithead.py and the pictures in src/tabmancer/icons/, which are not
+under the Apache License.
+
+The robot's first look, with a helmet (called Bit until 0.8.0), is licensed
+under CC BY 4.0 (LICENSE-BIT): wherever you use it, credit "Bit by Sinan
+Tüfekci".

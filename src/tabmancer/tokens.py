@@ -26,6 +26,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from functools import cached_property
+from operator import attrgetter
 from pathlib import Path
 
 from .config import config_dir, read_json, write_text
@@ -768,7 +769,48 @@ def _agy_family(entries: dict[str, dict]) -> dict[str, tuple[str, str]]:
         return {}
 
 
+@dataclass
+class _Part:
+    """What one transcript adds to a report, kept from one count to the next: made anew only when it grew, or when
+    what other transcripts told before it did."""
+
+    size: int
+    mtime: int
+    session: str
+    ids: frozenset[str]  # the replies in it
+    without: frozenset[str]  # those another transcript told already (a fork's copies): not in the rest
+    events: list[Event]  # oldest first
+    cells: dict[int, Tokens]  # the days
+    models: dict[tuple[int, str], Tokens]  # each day's, by model
+
+
+_parts: dict[str, _Part] = {}  # of the last count, by transcript
+
+
+def _part(entry: dict, sid: str, known: _Part | None, seen: set[str]) -> _Part:
+    same = known is not None and (known.size, known.mtime, known.session) == (entry["size"], entry["mtime"], sid)
+    ids = known.ids if known is not None and same else frozenset(row[0] for row in entry["rows"])
+    without = ids & seen
+    if known is not None and same and known.without == without:
+        return known
+    part = _Part(entry["size"], entry["mtime"], sid, ids, without, [], {}, {})
+    here = set(without)
+    for message_id, at, model, *rest in entry["rows"]:
+        if message_id in here:
+            continue
+        here.add(message_id)
+        use = Tokens(*rest[:4])
+        if use.total:
+            day = date.fromtimestamp(at).toordinal()
+            part.cells.setdefault(day, Tokens()).add(use)
+            part.models.setdefault((day, model), Tokens()).add(use)
+        part.events.append(Event(sid, at, model, use, rest[4], rest[5]))
+    part.events.sort(key=attrgetter("at"))
+    return part
+
+
 def _collect(days: float) -> Report:
+    global _parts
     span = max(1, math.ceil(days))
     first = date.today() - timedelta(days=span - 1)
     cutoff = datetime.combine(first, time.min).timestamp()
@@ -806,7 +848,8 @@ def _collect(days: float) -> Report:
     report = Report(first=first, days=span)
     seen: set[str] = set()
     family = _agy_family(fresh)
-    for _, entry in sorted(fresh.items(), key=lambda item: (item[1].get("born", 0), item[0])):
+    parts: dict[str, _Part] = {}
+    for key, entry in sorted(fresh.items(), key=lambda item: (item[1].get("born", 0), item[0])):
         sid = entry["session"]
         folder = entry.get("cwd") or ""
         if entry.get("cli") == "agy" and sid in family:
@@ -814,18 +857,16 @@ def _collect(days: float) -> Report:
         report.clis[sid] = entry.get("cli", "claude")
         if folder and (entry.get("main") or sid not in report.folders):
             report.folders[sid] = folder  # a subagent's folder only stands in for a missing one
-        for message_id, at, model, *rest in entry["rows"]:
-            if message_id in seen:
-                continue
-            seen.add(message_id)
-            use = Tokens(*rest[:4])
-            day = date.fromtimestamp(at).toordinal()
-            if use.total:
-                report.cells.setdefault((sid, day), Tokens()).add(use)
-                if report.in_window(day):
-                    report.models.setdefault(model, Tokens()).add(use)
-            report.events.append(Event(sid, at, model, use, rest[4], rest[5]))
-    report.events.sort(key=lambda e: e.at)
+        part = parts[key] = _part(entry, sid, _parts.get(key), seen)
+        seen |= part.ids
+        for day, use in part.cells.items():
+            report.cells.setdefault((sid, day), Tokens()).add(use)
+        for (day, model), use in part.models.items():
+            if report.in_window(day):
+                report.models.setdefault(model, Tokens()).add(use)
+        report.events += part.events
+    _parts = parts
+    report.events.sort(key=attrgetter("at"))  # each part's are in order: quick
     from . import history  # its days are made from a count: imported here, not at the top
 
     try:

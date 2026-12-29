@@ -298,6 +298,7 @@ def isolated(monkeypatch, tmp_path):
     from tabmancer import agy
 
     monkeypatch.setattr(agy, "home", lambda: tmp_path / "no-agy-home")
+    monkeypatch.setattr(agy, "_exe", "")  # looked for anew in each test
     # Bit in block characters, whatever terminal runs the tests: a test that wants real pixels says so.
     from tabmancer import sixel
 
