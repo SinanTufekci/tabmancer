@@ -12,6 +12,8 @@
   gives a CLI that is nearly out small work only.
 - Improve and Route pressed together wait for each other, so no answer is thrown away. A text too long for one rewrite is left as it
   is; before, its end was gone.
+- **In Space, rest the mouse on a member's unread stack or its hourglass** and it says what it is: *api has not read 3 messages, the
+  first 4m ago*, or *docs is at its limit till 16:00, 2 messages wait*, with the first message under it. A click opens that talk.
 - Space: an answer said to the whole team ends its question's snail too. On a small map the snail is as small as the rest and keeps
   off the heads it passes. A team's name no longer goes under the line at the foot.
 - **Two members that write at the very same moment are both heard.** On Windows one of the two messages could be gone, though both
