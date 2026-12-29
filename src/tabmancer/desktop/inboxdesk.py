@@ -71,6 +71,7 @@ class InboxDesk(QObject):
     changed = Signal()  # who calls is another now
     said = Signal(str, float, str)  # words, seconds, severity: for the window to say
     sent = Signal(str, str)  # session id, words: an answer is out
+    refused = Signal(str)  # a note's id: its answer did not go out, said tells why
     tab_wanted = Signal(object)  # the open session whose tab is asked for
     open_wanted = Signal(object)  # the closed one that is to open
     typed = Signal(str, str, object, str, str)  # from the thread that types: note, who, session, words, why not
@@ -256,4 +257,5 @@ class InboxDesk(QObject):
 
     def refuse(self, one: str, why: str) -> None:
         self.panel.notes.refused(one)
+        self.refused.emit(one)
         self.said.emit(why, 8, "warning")
