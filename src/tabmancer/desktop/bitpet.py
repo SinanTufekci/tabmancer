@@ -3831,6 +3831,13 @@ class Pet(QWidget):
                 return True
         return False
 
+    def drawn(self) -> bitart.Frame:
+        """It as it is seen now. While it speaks its ! and ? stay away: they would be under the tail of its words, which say it."""
+        frame = self.life.picture(self.accent)
+        if self.speech is None:
+            return frame
+        return bitart.Frame(frame.pose, [one for one in frame.effects if one.kind not in ("bang", "ask")])
+
     def asked_spell(self) -> None:
         """From its menu: one, or a word on why there is none."""
         if not self.command("spell") and self.may_cast():
@@ -4476,7 +4483,7 @@ class Pet(QWidget):
         if stage is not None and self.way != "away" and self.isVisible() and self.settle_in() is not None:
             jet = self.life.jetpack_state()
             key, pixmap = self.sprites.get(
-                self.life.picture(self.accent),
+                self.drawn(),
                 jetpack=None if jet is None else (jet[0], self.life.beat, jet[2]),  # flames flicker by the frame
                 airborne=self.life.action in AIR,
                 ratio=stage.window().devicePixelRatioF(),
