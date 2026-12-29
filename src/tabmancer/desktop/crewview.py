@@ -182,7 +182,7 @@ class Word(Painted):
         self.spots["do"] = r
         if self.hot:
             box(p, r, look.LIFTED, "", 3)
-        x = 9 + say(p, 9, r.center().y(), self.words_, look.TEXT, 9)
+        x = 9 + say(p, 9, r.center().y(), self.words_, look.TEXT, 9, room=r.width() - 23 - width(self.key, 8.6))
         say(p, x + 7, r.center().y(), self.key, look.DIM, 8.6)
 
 
@@ -509,8 +509,9 @@ class ProjectsCard(Painted):
 
 class GoalCard(Painted):
     """The box for the prompt or the goal; at its right Bit, on the two buttons that read it; under it, what they
-    found (told)."""
+    found (told), and under a plan the two ways on from it: the other one it could be, and back."""
 
+    WAYS = 24
     SIDE = 168  # Bit's and the buttons' room
     TWO = 2 * Told.LINE + 9  # the strip with two lines told
 
@@ -520,14 +521,31 @@ class GoalCard(Painted):
         self.aside: tuple[str, str] = ("", look.QUIET)
         self.prompt, self.improve, self.route = prompt, improve, route
         self.told = Told(parent=self)
+        self.other = Word("", "Ctrl+J", "The other way it could be done; the first one stays a click away")
+        self.undo = Word("Undo Route", "Ctrl+Shift+R", "Session or Team, the CLI, the model and the members as they were before "
+                                                       "the plan; what you wrote in the box stays")
         self.bit = house.Bit("idle")
+        for part in (self.other, self.undo):
+            part.setParent(self)
+            part.hide()
         for part in (prompt, improve, route, self.bit):
             part.setParent(self)
 
     def strip(self, wide: int) -> int:
         """How high what is told under the box stands, at this width."""
         high = self.told.high(wide - 2 * PAD - 2)
-        return high + 9 if high else 0
+        return high + 9 + (self.WAYS if self.on_from() else 0) if high else 0
+
+    def on_from(self) -> list[Word]:
+        """What stands under the plan."""
+        return [part for part in (self.other, self.undo) if not part.isHidden()]
+
+    def offer(self, other: str, undo: bool) -> None:
+        """other: the other way, '' for none."""
+        if other != self.other.text():
+            self.other.setText(other)
+        self.other.setVisible(bool(other))
+        self.undo.setVisible(undo)
 
     def asks(self, wide: int) -> tuple[int, int]:
         """The least it needs, and what it takes where there is room."""
@@ -551,7 +569,15 @@ class GoalCard(Painted):
             self.bit.SIZE = size
             self.bit.setFixedSize(round(74 * size), round(56 * size))
         self.bit.move(x + (wide - self.bit.width()) // 2, above - self.bit.height() + 2)
-        self.told.setGeometry(PAD + 1, foot + 9, w - 2 * PAD - 2, max(0, strip - 9))
+        ways = self.on_from() if strip else []
+        self.told.setGeometry(PAD + 1, foot + 9, w - 2 * PAD - 2, max(0, strip - 9 - (self.WAYS if ways else 0)))
+        x, room = PAD - 8, w - 2 * PAD + 16
+        for part in reversed(ways):  # the last one whole, the other way cut where there is no room
+            room -= (wide := min(part.wide(), room))
+            part.resize(wide, self.WAYS - 2)
+        for part in ways:
+            part.move(x, h - PAD - self.WAYS + 4)
+            x += part.width()
         self.told.setVisible(bool(strip))
         self.update()
 

@@ -1361,3 +1361,155 @@ def test_two_long_questions_and_a_plan_have_room_in_the_smallest_window(qapp, wo
     dialog.prompt.clear()
     qapp.processEvents()
     assert dialog.scroll.verticalScrollBar().maximum() == 0
+
+
+# --- the other way, and back to before Route -------------------------------------------------------------
+
+ONE = unirouter.Plan(kind=unirouter.SINGLE, why="One small thing", cli="claude", pick=picks.Pick("opus", "high", "400k"))
+OTHER, BACK = Qt.Key.Key_J, (Qt.Key.Key_R, CTRL | Qt.KeyboardModifier.ShiftModifier)
+
+
+def two_ways(plan, other):
+    """A plan with its other way (unirouter.Plan.other)."""
+    plan = replace(plan)
+    object.__setattr__(plan, "other", other)
+    return plan
+
+
+def routed(qapp, world, opened, plan, **how):
+    dialog = opened.make(**{"ticked": {folder_key(world.shop)}, **how})
+    dialog.prompt.setPlainText(FIRST)
+    world.plan = plan
+    return dialog
+
+
+def ask_route(qapp, dialog) -> None:
+    key(dialog.prompt, Qt.Key.Key_R, CTRL)
+    until(qapp, lambda: not dialog.routing and dialog.last_plan is not None)
+
+
+def fields(dialog) -> dict:
+    return dialog.state()
+
+
+def test_undo_route_brings_all_back_at_once_and_leaves_the_words(qapp, world, opened):
+    dialog = routed(qapp, world, opened, world.plan)
+    dialog.rows["effort"].pick("max")
+    was = fields(dialog)
+    assert dialog.goal.undo.isHidden()
+    ask_route(qapp, dialog)
+    assert dialog.mode == unifiednew.TEAM_MODE and dialog.goal.undo.isVisible() and dialog.goal.other.isHidden()
+    world.asks = ASKS[:1]
+    key(dialog.prompt, Qt.Key.Key_E, CTRL)
+    until(qapp, lambda: dialog.improving is None)
+    click(dialog.goal.undo)
+    assert fields(dialog) == was and dialog.prompt.toPlainText() == world.better
+    assert dialog.goal.undo.isHidden() and len(asked(dialog)) == 1 and dialog.last_plan is None
+    dialog.prompt.undo()
+    assert dialog.prompt.toPlainText() == FIRST and fields(dialog) == was
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == was and "no plan" in noted(dialog)
+
+
+def click(word) -> None:
+    QTest.mouseClick(word, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, word.rect().center())
+
+
+def test_undo_route_from_one_session_to_the_team_as_it_was(qapp, world, opened):
+    dialog = routed(qapp, world, opened, replace(ONE, cli="codex", pick=picks.Pick("gpt-5.4", "", "")), mode=unifiednew.TEAM_MODE)
+    dialog.team_name.setText("mine")
+    dialog.members.setPlainText("lead: lead\nqa: tests")
+    was = fields(dialog)
+    ask_route(qapp, dialog)
+    assert dialog.mode == unifiednew.SESSION_MODE and dialog.session_form.cli == "codex"
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == was
+
+
+def test_undo_route_says_what_of_his_goes_along_before_it_goes(qapp, world, opened):
+    dialog = routed(qapp, world, opened, world.plan)
+    was = fields(dialog)
+    ask_route(qapp, dialog)
+    dialog.members.setPlainText(dialog.members.toPlainText().replace("checks diffs", "checks everything"))
+    dialog.toggle_worktrees()
+    changed = fields(dialog)
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == changed and noted(dialog) == ("You changed the members after the plan: Ctrl+Shift+R again takes "
+                                                           "that back too.")
+    dialog.members.setPlainText(dialog.members.toPlainText().replace("everything", "it all"))
+    key(dialog.prompt, *BACK)
+    assert "checks it all" in dialog.members.toPlainText()  # another change since: said again
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == was and dialog.team_form.worktrees  # Route had not set that one: it stays his
+    dialog.set_mode(unifiednew.TEAM_MODE)
+    dialog.members.undo()
+    assert "checks it all" in dialog.members.toPlainText()  # and even so it is not lost
+
+
+def test_the_other_way_is_a_click_there_and_back_and_undo_goes_before_both(qapp, world, opened):
+    dialog = routed(qapp, world, opened, two_ways(world.plan, ONE))
+    was = fields(dialog)
+    ask_route(qapp, dialog)
+    assert dialog.goal.other.text() == "or one session: Claude Code · opus · high · 400k context"
+    dialog.members.setPlainText(dialog.members.toPlainText().replace("checks diffs", "checks everything"))
+    click(dialog.goal.other)
+    assert dialog.mode == unifiednew.SESSION_MODE and dialog.rows["model"].value == "opus"
+    assert told(dialog) == ["One session: Claude Code · opus · high · 400k context. One small thing."]
+    assert dialog.goal.other.text() == "or a team: a lead and 3 members"
+    dialog.rows["model"].pick("sonnet")
+    key(dialog.prompt, OTHER, CTRL)
+    assert dialog.mode == unifiednew.TEAM_MODE and "checks everything" in dialog.members.toPlainText()  # as he left it
+    key(dialog.prompt, OTHER, CTRL)
+    assert dialog.mode == unifiednew.SESSION_MODE and dialog.rows["model"].value == "sonnet"
+    key(dialog.prompt, *BACK)
+    assert noted(dialog).startswith("You changed the model and the members after the plan")
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == was and dialog.goal.other.isHidden()
+    assert dialog.prompt.toPlainText() == FIRST
+
+
+def test_the_other_way_beside_a_team_at_work(qapp, world, opened):
+    shop_team = teams.new_team("shop", world.shop, "Storefront", teams.parse_members("lead: lead\napi: api", lead_ok=True))
+    adds = unirouter.Plan(kind=unirouter.ADD_TO, why="It adds to it", lines="tests: checkout tests", count=1, team="shop",
+                          to="shop-lead", message="Tests joins.")
+    dialog = routed(qapp, world, opened, two_ways(ONE, adds), working=[(shop_team, {"lead", "api"})])
+    was = fields(dialog)
+    ask_route(qapp, dialog)
+    assert dialog.goal.other.text() == "or for shop, at work here: more members"
+    click(dialog.goal.other)
+    assert dialog.team_form.toward is not None and dialog.members.toPlainText() == "tests: checkout tests"
+    dialog.members.setPlainText("tests: all tests")
+    click(dialog.goal.other)
+    assert dialog.team_form.toward is None and dialog.mode == unifiednew.SESSION_MODE
+    click(dialog.goal.other)
+    assert dialog.team_form.toward is not None and dialog.members.toPlainText() == "tests: all tests"
+    key(dialog.prompt, *BACK)
+    key(dialog.prompt, *BACK)
+    assert fields(dialog) == was
+
+
+def test_no_other_way_no_word_of_it_and_none_for_another_project(qapp, world, opened):
+    dialog = routed(qapp, world, opened, two_ways(world.plan, ONE), mode=unifiednew.TEAM_MODE)
+    ask_route(qapp, dialog)
+    dialog.toggle_folder(folder_key(world.api))
+    assert dialog.goal.other.isHidden() and dialog.goal.undo.isHidden()
+    key(dialog.prompt, OTHER, CTRL)
+    assert dialog.mode == unifiednew.TEAM_MODE  # nothing to go to
+    assert {"Ctrl+J", "Ctrl+Shift+R"} <= {one for one, _does in unifiednew.KEYS}
+
+
+@pytest.mark.parametrize("size", [(1460, 880), (1060, 600)])
+def test_questions_a_plan_and_its_ways_have_room_together(qapp, world, opened, size):
+    long = replace(ONE, cli="agy", pick=picks.Pick("gemini-4-neon-high", "", ""))
+    dialog = routed(qapp, world, opened, two_ways(replace(world.plan, why="They can run in parallel. " * 9), long))
+    ask_route(qapp, dialog)
+    dialog.resize(*size)
+    dialog.improved(FIRST, world.better, "", tuple("Which of the screens is the slow one, and when? " * 6 for _ in range(2)))
+    qapp.processEvents()
+    goal = dialog.goal
+    spots = [part.geometry() for part in (goal.prompt, goal.told, goal.other, goal.undo)]
+    for i, one in enumerate(spots):
+        assert goal.rect().contains(one) and not any(one.intersects(two) for two in spots[i + 1:])
+    assert goal.other.width() == goal.other.wide() and goal.undo.width() == goal.undo.wide()
+    assert goal.geometry().bottom() < dialog.stage.geometry().top() and dialog.stage.height() >= 251
+    assert dialog.scroll.horizontalScrollBar().maximum() == 0
