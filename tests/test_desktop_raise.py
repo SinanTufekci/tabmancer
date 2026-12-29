@@ -21,7 +21,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # no window on the screen
 from PySide6.QtCore import QObject, QPointF
 from PySide6.QtWidgets import QApplication
 
-from tabmancer import sessions
+from tabmancer import launch, sessions, teams
 from tabmancer.desktop import bitpet, frame, look, main, opening, raisedesk, spaceraise
 from tabmancer.desktop import graphspace as G
 from tabmancer.sessions import Status
@@ -235,7 +235,7 @@ def snap(**status):
 
 def desk_of(space, pet, in_space=True, reads=None):
     owner = QObject()
-    made = raisedesk.RaiseDesk(owner, space.space, pet, lambda: in_space, reads or (lambda: True))
+    made = raisedesk.RaiseDesk(owner, space.space, pet, lambda: in_space, reads or (lambda others=False: True))
     made.owner = owner
     return made
 
@@ -250,7 +250,7 @@ def test_the_disk_is_read_on_a_thread_of_its_own_and_only_till_they_are_there(sp
     monkeypatch.setattr(sessions, "_registry_sessions", registry)
     monkeypatch.setattr(raisedesk, "LOOK_S", 0.01)
     pet = FakePet()
-    desk = desk_of(space, pet, reads=lambda: reads.append(1) or len(reads) > 1)
+    desk = desk_of(space, pet, reads=lambda others: reads.append(1) or len(reads) > 1)
     desk.begin({"api-id", "ui-id", "not-known"}, snap(api_id=Status.DONE, ui_id=Status.RUNNING))
     assert pet.calls == [("api-id",)] and space.raising.busy()
     till = time.monotonic() + 10
@@ -436,3 +436,95 @@ def test_on_the_table_only_its_staff_goes_up(qapp, window, monkeypatch):
     window.opener.open([window.snap.sessions["pcb-router"]], window.snap)
     until(qapp, lambda: window.pet.life.action == "conjure", 5)
     assert not window.teams.space.raising.busy()
+
+
+def test_esc_ends_it_before_it_closes_the_window(qapp, window, monkeypatch):
+    raising, closed = window.teams.space.raising, []
+    monkeypatch.setattr(opening, "open_tabs", lambda launches: [])
+    window.opener.open([window.snap.sessions["pcb-router"]], window.snap)
+    until(qapp, lambda: raising.busy())
+    with monkeypatch.context() as patched:  # the window itself is to be closed after the test
+        patched.setattr(window, "close", lambda: closed.append(1))
+        for _ in range(6):  # a preview or a focus first
+            if not raising.busy():
+                break
+            window.back()
+        assert not raising.busy() and not closed and not window.pet.life.at_rite()
+        window.back()
+    assert closed == [1]
+
+
+def test_with_a_card_to_read_it_stays_where_it_is(qapp, window, monkeypatch):
+    monkeypatch.setattr(window.pet, "nothing_over", lambda: False)
+    window.pet.life.rest()
+    assert window.pet.raise_up(["pcb-router"]) == bitpet.CONJURE_S and window.pet.life.action == "conjure"
+
+
+def test_members_started_in_the_background_come_back_once_they_are_up(qapp, window, monkeypatch):
+    raising, ran = window.teams.space.raising, []
+
+    def run(one):
+        ran.append((one.session_id, raising.busy()))
+        if one.session_id == "docs":
+            raise OSError("no")
+        return "started"
+
+    monkeypatch.setattr(launch, "run_in_background", run)
+    monkeypatch.setattr(teams, "background_start", lambda team, one: one)
+    made = [SimpleNamespace(session_id=sid, title=f"shop: {sid}") for sid in ("pcb-router", "docs")]
+    window.front.start_in_background(SimpleNamespace(name="shop"), made, [])
+    until(qapp, lambda: raising.busy())
+    assert ran == [("pcb-router", False), ("docs", False)] and list(raising.rising) == ["pcb-router"]
+    until(qapp, lambda: not raising.busy())
+    assert raising.node("pcb-router").live
+
+
+def test_the_words_under_it_change_with_its_face(space):
+    raising = space.raising
+    space.members = [replace(m, model="closed", mark="▲") for m in space.members]
+    space.space.set_members(space.members)
+    raising.begin(["api-id", "ui-id"], 0.1)
+    space.members = [replace(m, live=True, model="opus 5.6", mark="") if m.session == "api-id" else m for m in space.members]
+    space.space.set_members(space.members)  # a reading has it open, its squares are not in yet
+    assert raising.node("api-id").model == "closed"
+    raising.came(["ui-id"])
+    space.go(2.5)
+    api, ui = raising.node("api-id"), raising.node("ui-id")
+    assert api.live and api.model == "opus 5.6"
+    assert ui.live and (ui.model, ui.mark) == (spaceraise.OPEN, "")  # no reading yet: not "closed" with its eyes open
+
+
+def test_antigravitys_are_seen_open_by_their_commands_and_codexs_wake_as_ever(space, qapp, monkeypatch):
+    reads = []
+    monkeypatch.setattr(raisedesk.sys, "platform", "win32")
+    monkeypatch.setattr(sessions, "_registry_sessions", list)
+    monkeypatch.setattr(raisedesk.agy, "_running_agys", lambda: ["", "api-id"])
+    monkeypatch.setattr(raisedesk, "LOOK_S", 0.01)
+    owner = QObject()
+    desk = raisedesk.RaiseDesk(owner, space.space, FakePet(), lambda: True, lambda others: reads.append(others) or True, agy=True)
+    known = snap(api_id=Status.DONE, ui_id=Status.DONE)
+    known.sessions["api-id"].cli, known.sessions["ui-id"].cli = "agy", "codex"
+    desk.begin({"api-id", "ui-id"}, known)
+    assert list(space.raising.rising) == ["api-id"]
+    until(qapp, lambda: reads)
+    assert reads == [True] and not desk.others  # the other CLIs' sessions are listed again
+    desk.settle(5)
+
+
+def test_one_of_another_accounts_folder_is_seen_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(sessions, "_alive", lambda info: True)
+    monkeypatch.setattr(sessions, "claude_dirs", lambda: [(tmp_path / "a", "Home"), (tmp_path / "b", "Work")])
+    (tmp_path / "b" / "sessions").mkdir(parents=True)
+    (tmp_path / "b" / "sessions" / "1.json").write_text('{"sessionId": "api-id", "pid": 1}', encoding="utf-8")
+    assert [one["sessionId"] for one in sessions._registry_sessions()] == ["api-id"]
+
+
+def test_thrown_from_its_place_it_is_not_at_it_and_lands():
+    b = life()
+    b.start_rite(400.0, 200.0, (250.0, 60.0), 1)
+    fly(b, 1.5)
+    b.lift()
+    b.fling(6.0, -4.0)
+    assert not b.at_rite()
+    fly(b, 8)
+    assert b.action != "rite"
