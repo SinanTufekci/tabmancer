@@ -1,5 +1,12 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.7.2
+- Improve (Ctrl+E) knows your project now, and asks you when something it cannot guess is missing.
+- Route (Ctrl+R) shows the other way too, one session or a team, and Undo Route puts all back as it was.
+- Bit's bubble stays where it opened instead of jumping about, and the unread blocks in Space keep off the names.
+- In Space, rest the mouse on an unread stack or an hourglass: it says what waits there, and since when.
+- Two members that write at the very same moment are both heard; on Windows one of the messages could be lost.
+
 ## 0.7.1
 - A snail in Space is a question nobody has answered yet. Rest the mouse on it: it says who asked whom, and since when.
 

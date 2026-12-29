@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.7.2
 
 - **Improve (`Ctrl+E` in New) knows your project.** It sees the project's files and names the one your words speak of. Where the work
   cannot start well without something you left out, it asks instead of guessing: *Bit asks: Which screen is slow, and when?* The
@@ -16,8 +16,10 @@
   is; before, its end was gone.
 - **In Space, rest the mouse on a member's unread stack or its hourglass** and it says what it is: *api has not read 3 messages, the
   first 4m ago*, or *docs is at its limit till 16:00, 2 messages wait*, with the first message under it. A click opens that talk.
-- Bit's bubble stays where it opened: only its tail follows as Bit stirs, and it glides after Bit when Bit leaves. It no longer jumps from side to side.
-- In a crowded Space the blocks of what a member has not read keep off the names beside it: they go to its other side, or over its head.
+- **Bit's bubble stays where it opened.** Only its tail follows as Bit stirs, and it glides after Bit when Bit leaves; it no longer
+  jumps from side to side.
+- In a crowded Space the blocks of what a member has not read keep off the names beside it: they go to its other side, or over its
+  head.
 - Space: an answer said to the whole team ends its question's snail too. On a small map the snail is as small as the rest and keeps
   off the heads it passes. A team's name no longer goes under the line at the foot.
 - **Two members that write at the very same moment are both heard.** On Windows one of the two messages could be gone, though both
