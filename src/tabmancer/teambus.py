@@ -666,9 +666,32 @@ def mark_delivered(team: str, member: str, message_ids: list[str]) -> None:
 ack = mark_delivered  # what a listener calls once the messages are out
 
 
+def _logs_now(team: str) -> tuple:
+    """The team's logs as they are now: each file's size and time."""
+    out: list[tuple[int, int] | None] = []
+    for path in (*_log_files(_messages_path(team)), *_log_files(_receipts_path(team))):
+        try:
+            found = path.stat()
+            out.append((found.st_size, found.st_mtime_ns))
+        except OSError:
+            out.append(None)
+    return tuple(out)
+
+
+_told: dict[tuple[str, datetime | None], tuple[tuple, list[dict]]] = {}  # (bus folder, since) -> its logs then, what messages() gave
+
+
 def messages(team: str, since: datetime | None = None) -> list[dict]:
     """Every bus message for this team still kept (optionally since a team generation's creation
-    time), each annotated with `delivered: bool` and `when: datetime` (local naive)."""
+    time), each annotated with `delivered: bool` and `when: datetime` (local naive). While its logs do not change the
+    same rows are given again: they are to be read, not changed."""
+    key, logs = (str(team_dir(team)), since), _logs_now(team)  # looked at first: what is written meanwhile is read next time
+    if (told := _told.get(key)) is None or told[0] != logs:
+        told = _told[key] = logs, _messages(team, since)
+    return list(told[1])
+
+
+def _messages(team: str, since: datetime | None) -> list[dict]:
     receipts = _read_receipts(team)
     since_aware = (since if since.tzinfo else since.astimezone()) - SKEW if since is not None else None
     out: list[dict] = []

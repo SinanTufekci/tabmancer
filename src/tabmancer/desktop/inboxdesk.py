@@ -49,8 +49,14 @@ class Whose:
     member: str = ""
 
 
+_went_on: tuple[DashSnapshot | None, dict[str, list[Session]]] = (None, {})  # inbox.went_on of the last snapshot asked about
+
+
 def whose(note: inbox.Note, snap: DashSnapshot) -> Whose:
-    session, state = inbox.now_at(note, snap.sessions, snap.team_states), snap.team_states.get(note.team) if note.team else None
+    global _went_on
+    if _went_on[0] is not snap:  # asked about each note, some times over, at each reading
+        _went_on = snap, inbox.went_on(snap.sessions.values())
+    session, state = inbox.now_at(note, snap.sessions, snap.team_states, _went_on[1]), snap.team_states.get(note.team) if note.team else None
     if state is not None:
         for name, playing in state.sessions.items():
             if session is not None and playing is not None and playing.session_id == session.session_id:
