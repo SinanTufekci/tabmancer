@@ -665,7 +665,7 @@ class Bit(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.translate(self.width() / 2, self.height() - 2)
         beat = int((time.monotonic() - self.began) * 30) if self.clock.isActive() else 0
-        bitfine.paint(p, bitmoves.frame(self.move_of, bitmoves.Context(beat)), self.SIZE, shadow=False)
+        bitfine.paint(p, bitmoves.frame(self.move_of, bitmoves.Context(beat)), self.SIZE, shadow=False, beat=beat)
         p.end()
 
 

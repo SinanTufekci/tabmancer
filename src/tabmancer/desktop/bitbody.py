@@ -36,6 +36,8 @@ CLOSE = {"turn": 0.4, "body": 0.4, "tilt": 0.2, "lean": 0.2, "left": 0.7, "right
          "knees": 0.01, "lamps": 0.02}  # nearer than this, and as slow, is there (the others: NEAR)
 NEAR = 0.06
 TWIST = 38.0  # degrees the body may be behind the head
+CAPE = (1.5, 0.45)  # its cape: how often a second it would swing, and how soon that dies down
+STAFF, GHOSTLY = 0.32, 0.9  # seconds its staff, and its ghost, takes to come or go
 SAT = 3.0 + bitfine.UP  # how much lower the body is, sitting (bitfine.Drawing)
 ANTENNA = (3.0, 0.26)
 BLINK = 6  # frames: shut quickly, open again a little slower
@@ -195,6 +197,10 @@ class Body:
         self.held: str | None = None  # what it holds is seen, once its hands are there
         self.reached = 0
         self.settled = False
+        self.staff = 1.0  # how much of its staff is there: it comes and goes by growing, never at once
+        self.cape = [0.0, 0.0]  # blown across and down, on springs of their own: the cloth is behind the rest of it
+        self.cape_speed = [0.0, 0.0]
+        self.wave = self.ghost = 0.0
 
     # --- what is wanted ---
 
@@ -220,13 +226,17 @@ class Body:
         self.antenna, self.antenna_speed, self.was = pose.antenna, 0.0, None
         self.legs, self.gait = Step(), Gait()
         self.blinked, self.held = self.beat - BLINK, pose.prop
+        self.staff, self.cape, self.cape_speed, self.wave = bitfine.staff_of(pose), [0.0, 0.0], [0.0, 0.0], 0.0
+        self.ghost = getattr(pose, "ghost", 0.0)
         self.settled = True
 
     # --- a frame ---
 
-    def step(self, pose: Pose, gone: float = 0.0, quick: float = 1.0, hard: tuple[str, ...] = (), dt: float = DT) -> None:
+    def step(self, pose: Pose, gone: float = 0.0, quick: float = 1.0, hard: tuple[str, ...] = (), dt: float = DT,
+             wind: tuple[float, float] = (0.0, 0.0)) -> None:
         """A frame on towards this pose. gone: design pixels it was seen to go along its floor; quick: how much
-        quicker it answers (thrown, falling); hard: the parts that are there at once (its body as it lands); dt: how long the frame is."""
+        quicker it answers (thrown, falling); hard: the parts that are there at once (its body as it lands); dt: how long the frame is; wind: what
+        blows its cape besides its own walk, across and down, each -1 to 1."""
         wanted = fine(pose)
         if not self.now:
             self.snap(pose)
@@ -277,11 +287,34 @@ class Body:
             self.now["body"][0] = self.now["turn"][0] + math.copysign(TWIST, behind)
         there = self.sway(wanted, gone) and there
         self.hold(wanted, goals)
+        there = self.dress(wanted, gone, wind, dt) and there
         self.settled = there and self.legs.walking == 0 and self.beat - self.blinked >= BLINK
         if self.settled:
             blinked, beat = self.blinked, self.beat
             self.snap(pose)
             self.blinked, self.beat = blinked, beat
+
+    def dress(self, wanted: Fine, gone: float, wind: tuple[float, float], dt: float) -> bool:
+        """Its cape after it, its staff grown or gone, its ghost come or gone; whether all of that is over."""
+        on, bob = self.legs.walking, self.legs.bob
+        across = wind[0] - max(-0.6, min(0.6, gone * 0.1)) + wanted.blown[0]
+        down = wind[1] + 0.05 * bob * on + wanted.blown[1]
+        down -= 0.25 * max(-1.0, min(1.0, self.speed["lift"][0] * DT * 0.4))
+        turning = self.speed["body"][0] * DT
+        across -= max(-0.4, min(0.4, turning * 0.02))
+        stiff, still = TAU * CAPE[0], True
+        for i, target in enumerate((max(-1.0, min(1.0, across)), max(-1.0, min(1.0, down)))):
+            h = dt / PARTS
+            for _ in range(PARTS):
+                self.cape_speed[i] = (self.cape_speed[i] + stiff * stiff * (target - self.cape[i]) * h) / (1 + 2 * CAPE[1] * stiff * h)
+                self.cape[i] += self.cape_speed[i] * h
+            still = still and abs(target) < 0.02 and abs(self.cape[i]) < 0.02 and abs(self.cape_speed[i]) * dt < 0.02
+        self.wave = (self.wave + dt * (4.0 + 9.0 * min(1.0, math.hypot(*self.cape)))) % TAU
+        goal = bitfine.staff_of(wanted)
+        busy = goal > self.staff and self.held is not None  # not out while something is still in its hands
+        self.staff += 0.0 if busy else max(-dt / STAFF, min(dt / STAFF, goal - self.staff))
+        self.ghost += max(-dt / GHOSTLY, min(dt / GHOSTLY, wanted.ghost - self.ghost))
+        return still and abs(goal - self.staff) < 1e-6 and abs(wanted.ghost - self.ghost) < 1e-6
 
     def round_by(self, name: str, goal: Numbers) -> Numbers:
         """An arm folded up to its face: up from its side it comes across the body, but down from over the head past the
@@ -382,4 +415,5 @@ class Body:
             pitch=(wanted.pitch[0] + legs.pitch[0], wanted.pitch[1] + legs.pitch[1]), knees=max(0.0, now["knees"][0]),
             tucked=False, left=left, right=right, eyes=wanted.eyes if signs else "open", lids=None if signs else lids,
             look=(now["look"][0], now["look"][1]), beacon=now["lamps"][0], chest=now["lamps"][1],
-            prop=wanted.prop if wanted.prop == self.held else None, prop_at=at)
+            prop=wanted.prop if wanted.prop == self.held else None, prop_at=at, staff=smooth(self.staff),
+            blown=(max(-1.0, min(1.0, self.cape[0])), max(-1.0, min(1.0, self.cape[1]))), wave=self.wave, ghost=smooth(self.ghost))

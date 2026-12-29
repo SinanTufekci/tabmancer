@@ -236,6 +236,8 @@ CONJURE_S = 0.45  # its staff is up where it stands
 CALLING = ("call", "ask", "alarm")  # it wants you
 ERRANDS = ("carry", "catch", "drop")  # its hands are full
 RAISE_S, RITE_S = 0.40, 14.0  # its staff goes up in so many seconds; it stands there at the longest
+FLAME_MS = 260  # still: this often its staff's flame is another
+CURSOR = (True,) * 4 + (False,) * 4 + (True,) * 4 + (False,)
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
 QUICK = {"held": 1.5, "fall": 1.7, "fling": 3.2, "stunt": 3.2, "rite": 2.6, "hop": 1.25, "hover": 1.15}  # how much quicker its parts follow (bitbody)
@@ -451,6 +453,9 @@ class Life:
         self.clicks: list[float] = []
         self.posed: bitart.Pose | None = None
         self.body = Body()  # the weight between the pose a move wants and the one seen
+        self.flame = 0  # its staff's flame flickers with these, by the frame as it moves and now and then as it is still
+        self.blinks = 0
+        self.cursor = 0  # frames left of its eyes going off and on, as a terminal's cursor does
         self.glide = Glide()  # a walk seen setting off and stopping
         self.side = 0  # the way it looks about, taken as the move starts
         self.stance = 0  # standing: its weight on one foot (-1, 1) or both
@@ -985,7 +990,7 @@ class Life:
         elif now.act == "raise":
             self.direction = self.rite_side
         self.antenna = self.antenna_speed = 0.0
-        self.body.step(self.wanted().pose, 0.0, QUICK[self.action], dt=dt)
+        self.body.step(self.wanted().pose, 0.0, QUICK[self.action], dt=dt, wind=self.wind())
         if flight.over():
             self.flown(wide, high)
 
@@ -1089,7 +1094,7 @@ class Life:
         """Whether the next frame can differ: a move under way, a part not yet where it is wanted, off the
         ground, a blink, landing bounce, or the antenna still swinging."""
         return (self.action not in STILL or not self.body.settled or self.glide.off != 0 or self.height > 0
-                or self.velocity != 0 or self.eyes_left > 0 or self.fidget_for > 0 or self.land_bounce > 0
+                or self.velocity != 0 or self.eyes_left > 0 or self.cursor > 0 or self.fidget_for > 0 or self.land_bounce > 0
                 or abs(self.antenna) > 0.5 or abs(self.antenna_speed) > 0.5)
 
     def holding(self) -> bool:
@@ -1182,7 +1187,11 @@ class Life:
         self.stir()
 
     def blink(self) -> None:
-        self.look("blink", 3)
+        self.blinks += 1
+        if self.blinks % 3 == 0 and not self.calm:  # now and then as a cursor: off, on, off
+            self.cursor = len(CURSOR)
+        else:
+            self.look("blink", 3)
 
     def stir(self) -> None:
         """Something about it changed: its parts are on their way there from the next frame on."""
@@ -1793,7 +1802,24 @@ class Life:
         if (self.action == "spin" and self.beat > 4 or self.hover_spin > 0
                 or self.action == "hop" and self.jetpack and self.jet_style == "loop" and self.beat > self.hop_for * 0.3):
             hard += ("turn", "body")  # a whole turn as the move has it: its parts, a little behind, would take the short way
-        self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard)
+        self.cursor = max(0, self.cursor - 1)
+        self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard, wind=self.wind())
+
+    def wind(self) -> tuple[float, float]:
+        """What blows its cape as it goes through the air, as its body has it: across and down, each -1 to 1."""
+        if self.calm:
+            return 0.0, 0.0
+        if self.action == "held":  # it swings from the hand that has it
+            return -self.drag_swing / 22, -self.drag_lift / 26
+        if self.action not in AIR:
+            return 0.0, self.velocity * 0.5
+        x, y = -self.vel_x, -self.vel_y
+        speed = math.hypot(x, y)
+        if speed < 0.05:
+            return 0.0, 0.0
+        over = math.radians((self.flight.roll if self.flight is not None else 0.0) + (self.posed.lean if self.posed is not None else 0.0))
+        share = 1 / (speed + 0.9)  # the faster the further out, and never past the end of the cloth
+        return ((x * math.cos(over) + y * math.sin(over)) * share, (y * math.cos(over) - x * math.sin(over)) * share)
 
     def seen(self) -> float:
         """Where along it is seen: a little behind where it is as it walks."""
@@ -1876,7 +1902,10 @@ class Life:
     def picture(self, accent: bitart.Colour) -> bitart.Frame:
         """Bit as it is seen this frame: what its move wants (wanted), each part on its way there (bitbody)."""
         made = self.wanted(accent)
-        self.posed = self.body.show(made.pose)
+        shown = self.body.show(made.pose)
+        flicker = 0 if self.calm else bitfine.FLICKER[(self.flame + self.beat // 4 * (not self.resting())) % len(bitfine.FLICKER)]
+        self.posed = dataclasses.replace(shown, flicker=flicker, bob=0.0 if self.calm or not getattr(shown, "ghost", 0.0) else self.flame * 0.5 % math.tau,
+                                         off=self.cursor > 0 and CURSOR[-self.cursor])
         return bitart.Frame(self.posed, made.effects)
 
     def walking(self, pose: bitart.Pose) -> bitart.Pose:
@@ -2015,7 +2044,11 @@ class Life:
                 chest=max(0.4, min(1.0, 0.62 + breath * 0.22)),
             ))
         if self.holding():
-            pose = dataclasses.replace(pose, prop=None)  # the card's picture in its hands, not the box
+            pose = dataclasses.replace(bitfine.fine(pose), prop=None, staff=0.0)  # the card's picture in its hands, not the box
+        elif self.slim() and self.action not in AIR:  # no room for it there
+            pose = dataclasses.replace(bitfine.fine(pose), staff=0.0, snug=True)
+        if bitfine.GHOST == "sometimes" and self.action in ("sleep", "rite"):
+            pose = dataclasses.replace(bitfine.fine(pose), ghost=1.0)
         return bitart.Frame(pose, effects)
 
 
@@ -2051,16 +2084,17 @@ class Sprites:
         pixmap = self.kept.get(key)
         if pixmap is not None:
             return key, pixmap
-        base = self.bases.get((frame.pose, ratio))
+        core = bitfine.fine(frame.pose).core()  # its flame or its cape alone moved: the same figure
+        base = self.bases.get((core, ratio))
         if base is None:
             if len(self.bases) >= self.most:
                 del self.bases[next(iter(self.bases))]
-            base = self.bases[frame.pose, ratio] = bitfine.Sprite(frame.pose, ratio)
+            base = self.bases[core, ratio] = bitfine.Sprite(core, ratio)
         if len(self.kept) >= self.most:
             old = next(iter(self.kept))
             del self.kept[old]
             self.masks.pop(old, None)
-        pixmap = self.kept[key] = base.picture(frame.effects, jetpack, not hide_shadow)
+        pixmap = self.kept[key] = base.picture(frame.effects, jetpack, not hide_shadow, frame.pose)
         self.masks[key] = base.own.translated(-bitfine.OVER[0], -bitfine.OVER[1])
         return key, pixmap
 
@@ -2913,6 +2947,7 @@ class Pet(QWidget):
         self.caller = single(self, self.call)
         self.dozer = single(self, self.doze)
         self.breather = single(self, self.breathe)
+        self.candle = single(self, self.flicker)
         self.aimer = single(self, self.aim)
         self.aimer.setInterval(0)
         self.mails: list[tuple[str, str, str, Callable[[], QPoint | None], Callable[[], QPoint | None]]] = []
@@ -2939,7 +2974,7 @@ class Pet(QWidget):
         self.mail_eyes = QTimer(self)
         self.mail_eyes.setInterval(MAIL_EYES_MS)
         self.mail_eyes.timeout.connect(self.watch_mail)
-        self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.aimer,
+        self.timers = (self.ticker, self.blinker, self.mover, self.caller, self.dozer, self.breather, self.candle, self.aimer,
                        self.sorter, self.mail_eyes, self.asker, self.guide)
 
     # --- what it says ----------------------------------------------------------------------------
@@ -3906,6 +3941,8 @@ class Pet(QWidget):
             once(self.dozer, DOZE_MS)
         if asleep and not life.calm:
             once(self.breather, SLEEP_MS)
+        if not life.calm:
+            once(self.candle, FLAME_MS)
 
     def pause(self) -> None:
         for timer in self.timers:
@@ -4028,6 +4065,14 @@ class Pet(QWidget):
         if self.life.resting():
             self.life.blink()
             self.life.stand_about()
+        self.go()
+
+    def flicker(self) -> None:
+        """Still: its staff's flame is another, and its ghost a little on, while the window is the one worked in. The figure
+        itself is not drawn again."""
+        if self.stage is not None and self.stage.window().isActiveWindow():
+            self.life.flame += 1
+            self.draw()
         self.go()
 
     def stroll(self) -> None:

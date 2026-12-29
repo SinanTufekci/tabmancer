@@ -861,7 +861,7 @@ class Peek(QWidget):
         else:
             p.setClipRect(QRectF(0, 0, 2 * wide, over))
             p.translate(wide, over + UP - 1 - self.high)
-            bitfine.paint(p, frame, 1.0, shadow=self.high > UP - 2)
+            bitfine.paint(p, frame, 1.0, shadow=self.high > UP - 2, beat=0 if self.calm() else round(self.time() * bitpet.FPS))
         p.restore()
         if self.flight is None:
             self.draw_hands(p, ease((41 - self.high) / 9) if self.high > 12 else 0.0)
