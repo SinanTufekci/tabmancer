@@ -232,10 +232,11 @@ PER_FRAME = OCTANT * FPS  # pixels a second in an octant pixel a frame
 AGAIN = 0.35  # of its landings after a throw, how often it asks for more
 SHOWS = 0.12  # of the tricks you ask for, how often it makes a show of it
 TRAIL = 24.0  # pixels a frame (1,500 a second) from which the line behind a throw thins out sooner
-CONJURE_S = 0.45  # its staff is up where it stands
 CALLING = ("call", "ask", "alarm")  # it wants you
 ERRANDS = ("carry", "catch", "drop")  # its hands are full
-RAISE_S, RITE_S = 0.40, 14.0  # its staff goes up in so many seconds; it stands there at the longest
+RITE_S = 14.0  # it stands there with its staff at the longest
+REARS, STANDS = 9.0, 0.6  # pixels it goes up by before that; seconds it stands on what it struck, before its jetpack holds it again
+STRUCK = ("right", "left", "squash", "head_y", "lean", "lift")
 REST = "rest"  # standing still: the idle pose at its first frame, the same picture until something happens
 STILL = (REST, "sleep")
 QUICK = {"held": 1.5, "fall": 1.7, "fling": 3.2, "stunt": 3.2, "rite": 2.6, "hop": 1.25, "hover": 1.15}  # how much quicker its parts follow (bitbody)
@@ -905,17 +906,31 @@ class Life:
         speed = (self.vel_x * PER_FRAME, self.vel_y * PER_FRAME) if self.action == "hover" else (0.0, 0.0)
         climb = max(0.5, min(0.95, 0.42 + math.dist(at, to) / 1300))
         plan = Plan(at, speed).to(to, (0.0, 0.0), climb, "climb", lambda now: max(-28.0, min(28.0, now.speed[0] * 0.045)))
-        plan.to(to, (0.0, 0.0), RAISE_S, "raise", upright).to(to, (0.0, 0.0), RITE_S, "stand", upright)
-        plan.pieces[-1].jet = False
+        down = bitacts.FALLS_S
+        plan.to((to[0], to[1] - REARS), (0.0, 0.0), bitacts.RAISE_S - down, "raise", upright)
+        plan.to(to, (0.0, 1.7 * REARS / down), down, "strike", upright).speed = (0.0, 0.0)  # and there it stops at once
+        plan.to(to, (0.0, 0.0), STANDS, "stand", upright).pieces[-1].jet = False
+        plan.pieces[-2].jet = False
+        plan.to(to, (0.0, 0.0), RITE_S, "wait", upright)
         self.start("rite", RUN)
         self.on = None
         self.set_flying(plan, None, wide, high)
         self.rite_side, self.at_it = side, True
-        return climb + RAISE_S
+        return climb + bitacts.RAISE_S
 
     def at_rite(self) -> bool:
         """On its way there or standing there, its staff in its hand."""
         return self.action == "rite" and self.at_it
+
+    def struck(self) -> tuple[str, ...]:
+        """What of it is where the pose has it at once, with no spring between: a strike is over in a few frames."""
+        if self.action == "conjure":
+            since = self.beat / FPS - bitacts.CONJURE_S
+        elif self.action == "rite" and self.now is not None and self.now.act in ("raise", "strike", "stand"):
+            since = self.now.since if self.now.act == "stand" else -0.01 if self.now.act == "strike" else -1.0
+        else:
+            return ()
+        return STRUCK if -bitacts.FALLS_S <= since < 0.3 else ()
 
     def end_rite(self) -> None:
         """They are back: down onto the floor under it."""
@@ -980,12 +995,12 @@ class Life:
         x, y = self.off_middle(now.at)
         self.x, self.y = clamp(x, wide), clamp(y, high)
         self.vel_x, self.vel_y = (one * self.pace_of / PER_FRAME for one in now.speed)
-        if abs(self.vel_x) > 0.3 and now.act not in ("raise", "stand"):
+        if abs(self.vel_x) > 0.3 and now.act not in ("raise", "strike", "stand", "wait"):
             self.face(self.vel_x)
         elif now.act == "raise":
             self.direction = self.rite_side
         self.antenna = self.antenna_speed = 0.0
-        self.body.step(self.wanted().pose, 0.0, QUICK[self.action], dt=dt)
+        self.body.step(self.wanted().pose, 0.0, QUICK[self.action], self.struck(), dt=dt)
         if flight.over():
             self.flown(wide, high)
 
@@ -1793,6 +1808,7 @@ class Life:
         if (self.action == "spin" and self.beat > 4 or self.hover_spin > 0
                 or self.action == "hop" and self.jetpack and self.jet_style == "loop" and self.beat > self.hop_for * 0.3):
             hard += ("turn", "body")  # a whole turn as the move has it: its parts, a little behind, would take the short way
+        hard += self.struck()
         self.body.step(pose, self.glide.step(gone) / (OCTANT * 2) * 12 / 1.08, QUICK.get(self.action, 1.0), hard)
 
     def seen(self) -> float:
@@ -3436,7 +3452,7 @@ class Pet(QWidget):
                     self.go()
                     return after
                 break
-        return CONJURE_S if self.conjure() else None
+        return bitacts.CONJURE_S if self.conjure() else None
 
     def conjure(self) -> bool:
         """Its staff up for a moment, where it stands; not while it has better to do."""
@@ -3451,12 +3467,16 @@ class Pet(QWidget):
         self.go()
         return True
 
-    def stands_at(self, space: QWidget) -> QPointF | None:
-        """Where its feet are while it brings them back, in the space; None: it is not at it any more."""
+    def staff_at(self, space: QWidget) -> tuple[QPointF, QPointF] | None:
+        """Its staff's flame and foot while it brings them back, in the space; None: it is not at it any more."""
         life = self.life
         if self.stage is None or self.at.isNull() or not (life.at_rite() or life.action == "conjure"):
             return None
-        return QPointF(space.mapFromGlobal(self.stage.window().mapToGlobal(QPoint(self.at.center().x(), self.at.bottom() + 1))))
+        if life.posed is None:
+            return None
+        corner = QPointF(space.mapFromGlobal(self.stage.window().mapToGlobal(self.at.topLeft())))
+        flame, foot = bitfine.staff_ends(life.posed)
+        return corner + flame, corner + foot
 
     def raised(self) -> None:
         """All of them are back, or will not come."""

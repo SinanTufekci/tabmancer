@@ -9,9 +9,25 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..bitart import PINK, RED, Arm, Effect, Frame
-from .bitacts import PIXELS, TAU, breath, during, dust, ease, eyes, hang, mix, reach, up
+from .bitacts import (
+    FALLS_S,
+    PIXELS,
+    RAISE_S,
+    TAU,
+    WINDS_S,
+    breath,
+    during,
+    dust,
+    ease,
+    eyes,
+    hang,
+    mix,
+    reach,
+    struck,
+    up,
+)
 from .bitfine import Fine, Mark
-from .bitlooks import holding, raising
+from .bitlooks import holding
 
 if TYPE_CHECKING:
     from .bitpet import Life
@@ -157,26 +173,27 @@ def flown(b: Life) -> Frame:
 
 
 def rite(b: Life) -> Frame:
-    """Bringing sessions back: it flies there with its staff, raises it, and strikes; then it stands on its light and waits."""
+    """Bringing sessions back: it flies there with its staff, raises it as it arrives, and strikes; then it waits by them.
+    Its lamps are the spirits' meanwhile, whoever waits for you: its flame is what they come back by."""
     n, t = b.now, b.air
-    if n is None or n.act not in ("climb", "raise", "stand"):
+    if n is None or n.act not in ("climb", "raise", "strike", "stand", "wait"):
         made = flown(b)
         return replace(made, pose=holding(made.pose))
-    d, wave_ = b.direction, math.sin(t * TAU * 1.1)
-    if n.act == "climb":
-        flutter = math.sin(t * TAU * 4)
-        return Frame(holding(base(b, lift=6.0, squash=1.03, turn=20.0 * d, body=11.0 * d, left=hang(26 + 3 * flutter), right=hang(26),
-                                  steps=(1.3 * flutter, -1.3 * flutter), left_foot=2.0, right_foot=1.5, lids=eyes("focused"), look=(2.0 * d, -1.0))))
-    since = n.since if n.act == "stand" else 0.0
-    up_, down = (ease(n.done / 0.6), 0.0) if n.act == "raise" else (1.0, ease(since / 0.07))
-    high, hit = up_ * (1 - down), down * (1 - ease((since - 0.4) / 0.3))
-    pose = raising(high, t)
-    arm = replace(pose.right, to=(pose.right.to[0] - 2 * hit, pose.right.to[1] + 5 * hit))
-    red = {"beacon_colour": RED} if b.waiting else {}
-    return Frame(replace(pose, right=arm, left=hang(mix(26, 48, up_) * (1 - down) + (13 + 2 * wave_) * down), lift=mix(6.0, 3.0, down),
-                         squash=1 + 0.05 * high - 0.11 * math.sin(math.pi * min(1.0, since / 0.24)), turn=12.0 * d, body=8.0 * d,
-                         knees=0.35 * (1 - down), left_foot=2 * (1 - down), right_foot=1.6 * (1 - down),
-                         lids=eyes("focused" if since < 1.2 else "open"), look=(2.4 * d * down, -2.4 * high + 0.6 * down), antenna=6 * wave_, **red))
+    d, flutter = b.direction, math.sin(t * TAU * 4)
+    if n.act == "wait":
+        ride = math.sin(t * TAU * 0.7)
+        rides = ease(n.since / 0.4)
+        return Frame(replace(struck(9.0, t, d), lift=mix(0.0, 4.0 + 1.2 * ride, rides), knees=0.3 * rides, left_foot=1.6 * rides, right_foot=1.2 * rides))
+    since = n.since - {"raise": RAISE_S, "strike": FALLS_S}.get(n.act, 0.0)
+    if n.act != "climb":
+        return Frame(struck(since, t, d))
+    going = holding(base(b, lift=6.0, squash=1.03, turn=20.0 * d, body=11.0 * d, left=hang(26 + 3 * flutter), right=hang(26),
+                         steps=(1.3 * flutter, -1.3 * flutter), left_foot=2.0, right_foot=1.5, lids=eyes("focused"), look=(2.0 * d, -1.0)))
+    since = -RAISE_S - (n.since / n.done - n.since if n.done > 0 else 1.0)
+    if since < -WINDS_S:
+        return Frame(going)
+    pose = struck(since, t, d)  # up it goes already
+    return Frame(replace(pose, knees=0.35, left_foot=2.0, right_foot=1.5, steps=going.steps))
 
 
 def landed(b: Life, frames: int) -> tuple[dict, list[Effect]]:
