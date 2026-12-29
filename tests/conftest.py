@@ -1,13 +1,26 @@
+import atexit
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
+
+# The whole run has settings folders of its own, set before anything of tabmancer is loaded and kept till the process
+# ends: what saves itself at exit comes after every test's own folder has been put back, and would write yours
+# (test_space_end_to_end wrote its few records over the real tokens.json, 2026-12-29). Registered first, the folder's
+# removal runs last.
+RUN_HOME = Path(tempfile.mkdtemp(prefix="tabmancer-tests-"))
+atexit.register(shutil.rmtree, RUN_HOME, ignore_errors=True)
+for name, folder in (("APPDATA", "appdata"), ("XDG_CONFIG_HOME", "config"), ("TABMANCER_CONFIG_DIR", "tabmancer"),
+                     ("TABMANCER_BUS_DIR", "bus")):
+    os.environ[name] = str(RUN_HOME / folder)
 
 from tabmancer import launch, sessions
 
