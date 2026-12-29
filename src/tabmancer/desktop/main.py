@@ -208,6 +208,7 @@ from .opening import Opener
 from .panelparts import CutLabel
 from .permitcard import PermitCard
 from .rail import Rail, TokensPanel
+from .raisedesk import RaiseDesk
 from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacearrange import NAMES as WHOLE_NAMES
@@ -976,6 +977,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_motion(teamgraph.motion())
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
+        self.raisedesk = RaiseDesk(self, self.teams.space, self.pet, self.in_canvas_space, self.read_now)  # closed ones brought back
         self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
@@ -1438,6 +1440,12 @@ class MainWindow(QMainWindow):
 
     # --- reading ----------------------------------------------------------------------------------
 
+    def read_now(self) -> bool:
+        """Read again; whether that began: not while a reading is under way."""
+        began = not self.waiting
+        self.poll()
+        return began
+
     def poll(self) -> None:
         """Read the dashboard on a thread of its own (one read at a time): the window never waits on it."""
         if self.waiting:
@@ -1460,6 +1468,7 @@ class MainWindow(QMainWindow):
         self.jobs.settle(seconds)
         self.signin.settle(seconds)
         self.asker.settle(seconds)
+        self.raisedesk.settle(seconds)
         self.front.settle(seconds)
         for shown in [*self.findChildren(StatsDialog), *self.findChildren(WrappedDialog)]:
             shown.worker.settle(seconds)  # u's and W's counting, on threads of their own
@@ -3364,6 +3373,7 @@ class MainWindow(QMainWindow):
             self.say_note(note.words, note.seconds or 4, note.severity)
         if opened.opened or opened.skipped:
             self.after_open.start(AFTER_OPEN_MS)
+        self.raisedesk.begin(opened.resumed_ids, self.snap)
 
     def cycle_mode(self) -> None:
         """m: how the picked session opens next (resume, auto-continue, fork, new), as its preview and the

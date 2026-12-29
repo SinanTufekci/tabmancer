@@ -23,7 +23,7 @@ from PySide6.QtWidgets import QApplication, QDialog
 from tabmancer import demo, inbox, teams
 from tabmancer import viewmodel as VM
 from tabmancer.desktop import frame, look, main
-from tabmancer.sessions import Exit
+from tabmancer.sessions import Exit, Status
 
 look.fonts_for_offscreen()
 FRONT = "Nothing opens in the demo. For real, this brings the tab of {} to the front."
@@ -120,14 +120,16 @@ def test_enter_on_one_in_the_background_would_attach_to_it(window):
     assert "claude attach nightly" in window.told[0] and not window.words_said
 
 
-def test_a_closed_one_opens_as_often_as_you_like(window):
-    for _ in range(2):
-        press(window, "pcb-router", "Enter")
-        until(lambda: window.told)
-        window.opener.settle()
-        QApplication.processEvents()
-        assert "claude --resume pcb-router" in window.told[0] and not window.words_said
+def test_a_closed_one_is_open_from_then_on(window):
+    press(window, "pcb-router", "Enter")
+    until(lambda: window.told)
+    window.opener.settle()
+    assert "claude --resume pcb-router" in window.told[0] and not window.words_said
+    until(lambda: window.snap.sessions["pcb-router"].status is Status.RUNNING)
     assert window.opener.openings.due(window.snap.sessions) is None
+    press(window, "pcb-router", "Enter")
+    until(lambda: window.words_said)
+    assert window.words_said == [FRONT.format("pcb-router")]
 
 
 @pytest.mark.parametrize(("session", "key", "said"), [

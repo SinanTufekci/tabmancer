@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 from ..bitart import PINK, RED, Arm, Effect, Frame
 from .bitacts import PIXELS, TAU, breath, during, dust, ease, eyes, hang, mix, reach, up
 from .bitfine import Fine, Mark
+from .bitlooks import holding, raising
 
 if TYPE_CHECKING:
     from .bitpet import Life
@@ -153,6 +154,29 @@ def flown(b: Life) -> Frame:
     return Frame(base(b, lift=mix(8.0, 1.0, ease((k - 0.7) / 0.3)), squash=1.02, turn=10 * (1 - k), left=hang(out), right=hang(out),
                       left_foot=2.5 * (1 - k), right_foot=1.8 * (1 - k), steps=(1.5 * ride * (1 - k), -1.5 * ride * (1 - k)), lids=eyes("happy"),
                       look=(0.0, 2.2 if k > 0.35 else 0.0), antenna=-8 * ride))
+
+
+def rite(b: Life) -> Frame:
+    """Bringing sessions back: it flies there with its staff, raises it, and strikes; then it stands on its light and waits."""
+    n, t = b.now, b.air
+    if n is None or n.act not in ("climb", "raise", "stand"):
+        made = flown(b)
+        return replace(made, pose=holding(made.pose))
+    d, wave_ = b.direction, math.sin(t * TAU * 1.1)
+    if n.act == "climb":
+        flutter = math.sin(t * TAU * 4)
+        return Frame(holding(base(b, lift=6.0, squash=1.03, turn=20.0 * d, body=11.0 * d, left=hang(26 + 3 * flutter), right=hang(26),
+                                  steps=(1.3 * flutter, -1.3 * flutter), left_foot=2.0, right_foot=1.5, lids=eyes("focused"), look=(2.0 * d, -1.0))))
+    since = n.since if n.act == "stand" else 0.0
+    up_, down = (ease(n.done / 0.6), 0.0) if n.act == "raise" else (1.0, ease(since / 0.07))
+    high, hit = up_ * (1 - down), down * (1 - ease((since - 0.4) / 0.3))
+    pose = raising(high, t)
+    arm = replace(pose.right, to=(pose.right.to[0] - 2 * hit, pose.right.to[1] + 5 * hit))
+    red = {"beacon_colour": RED} if b.waiting else {}
+    return Frame(replace(pose, right=arm, left=hang(mix(26, 48, up_) * (1 - down) + (13 + 2 * wave_) * down), lift=mix(6.0, 3.0, down),
+                         squash=1 + 0.05 * high - 0.11 * math.sin(math.pi * min(1.0, since / 0.24)), turn=12.0 * d, body=8.0 * d,
+                         knees=0.35 * (1 - down), left_foot=2 * (1 - down), right_foot=1.6 * (1 - down),
+                         lids=eyes("focused" if since < 1.2 else "open"), look=(2.4 * d * down, -2.4 * high + 0.6 * down), antenna=6 * wave_, **red))
 
 
 def landed(b: Life, frames: int) -> tuple[dict, list[Effect]]:
