@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 0.8.0
 
 - **While you were away.** Come back after an hour or more and Bit says in one line what became of your sessions; a click shows it
   all. After four hours a summary opens once by itself: who waits for you, answered right there, what was finished, with its
@@ -14,6 +14,7 @@
 - **Arrange the space leaves room between the teams, and how much is yours to set.** *Room between teams* in its panel, or `-` and
   `+`: the teams keep their places and only draw closer or apart, and it is remembered. Their names no longer run into each other,
   and *Tidy up* no longer puts one team into another.
+- The window no longer stops for a quarter of a second now and then when you have many sessions.
 - Bit no longer stands in front of the quick tour's card.
 
 ## 0.7.2
