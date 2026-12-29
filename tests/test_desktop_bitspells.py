@@ -132,3 +132,15 @@ def test_a_few_an_hour_and_never_one_soon_after_another(working):
             assert since >= bitoften.SPELLS_APART_S
             since, times = 0.0, times + 1
     assert abs(times / 200 - bitoften.SPELLS) < 0.4
+
+
+def test_asked_for_where_there_is_no_room_it_says_so(ready, monkeypatch):
+    monkeypatch.setattr(ready, "room_for", lambda *size: None)
+    menu = ready.build_menu()
+    next(action for action in menu.actions() if action.text() == "Cast a spell").trigger()
+    assert ready.speech is not None and ready.speech[0] == "No room for a spell here." and ready.life.resting()
+    ready.hush()
+    ready.set_mood(0, 1)
+    ready.asked_spell()  # somebody waits: not a word about spells
+    assert ready.speech is None or "spell" not in ready.speech[0]
+    menu.deleteLater()
