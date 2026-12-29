@@ -97,7 +97,7 @@ def world(tmp_path, monkeypatch):
     def better(text, folders, team=False):
         kept.improves.append((text, list(folders), threading.current_thread(), team))
         wait()
-        return SimpleNamespace(text=kept.better or text, asks=kept.asks)
+        return improve.Better(kept.better or text, kept.asks)
 
     def refresh_quota(timeout=25, now=None):
         kept.quotas.append(threading.current_thread())
@@ -107,7 +107,7 @@ def world(tmp_path, monkeypatch):
         return (model if model in agy.DEFAULT_CHAIN else NEON), ""
 
     monkeypatch.setattr(unirouter, "suggest_plan", suggest_plan)
-    monkeypatch.setattr(improve, "better", better, raising=False)
+    monkeypatch.setattr(improve, "better", better)
     monkeypatch.setattr(agy, "refresh_quota", refresh_quota)
     monkeypatch.setattr(agy, "resolve", resolve)
     return kept
@@ -1369,13 +1369,6 @@ ONE = unirouter.Plan(kind=unirouter.SINGLE, why="One small thing", cli="claude",
 OTHER, BACK = Qt.Key.Key_J, (Qt.Key.Key_R, CTRL | Qt.KeyboardModifier.ShiftModifier)
 
 
-def two_ways(plan, other):
-    """A plan with its other way (unirouter.Plan.other)."""
-    plan = replace(plan)
-    object.__setattr__(plan, "other", other)
-    return plan
-
-
 def routed(qapp, world, opened, plan, **how):
     dialog = opened.make(**{"ticked": {folder_key(world.shop)}, **how})
     dialog.prompt.setPlainText(FIRST)
@@ -1447,7 +1440,7 @@ def test_undo_route_says_what_of_his_goes_along_before_it_goes(qapp, world, open
 
 
 def test_the_other_way_is_a_click_there_and_back_and_undo_goes_before_both(qapp, world, opened):
-    dialog = routed(qapp, world, opened, two_ways(world.plan, ONE))
+    dialog = routed(qapp, world, opened, replace(world.plan, other=ONE))
     was = fields(dialog)
     ask_route(qapp, dialog)
     assert dialog.goal.other.text() == "or one session: Claude Code · opus · high · 400k context"
@@ -1472,7 +1465,7 @@ def test_the_other_way_beside_a_team_at_work(qapp, world, opened):
     shop_team = teams.new_team("shop", world.shop, "Storefront", teams.parse_members("lead: lead\napi: api", lead_ok=True))
     adds = unirouter.Plan(kind=unirouter.ADD_TO, why="It adds to it", lines="tests: checkout tests", count=1, team="shop",
                           to="shop-lead", message="Tests joins.")
-    dialog = routed(qapp, world, opened, two_ways(ONE, adds), working=[(shop_team, {"lead", "api"})])
+    dialog = routed(qapp, world, opened, replace(ONE, other=adds), working=[(shop_team, {"lead", "api"})])
     was = fields(dialog)
     ask_route(qapp, dialog)
     assert dialog.goal.other.text() == "or for shop, at work here: more members"
@@ -1489,7 +1482,7 @@ def test_the_other_way_beside_a_team_at_work(qapp, world, opened):
 
 
 def test_no_other_way_no_word_of_it_and_none_for_another_project(qapp, world, opened):
-    dialog = routed(qapp, world, opened, two_ways(world.plan, ONE), mode=unifiednew.TEAM_MODE)
+    dialog = routed(qapp, world, opened, replace(world.plan, other=ONE), mode=unifiednew.TEAM_MODE)
     ask_route(qapp, dialog)
     dialog.toggle_folder(folder_key(world.api))
     assert dialog.goal.other.isHidden() and dialog.goal.undo.isHidden()
@@ -1501,7 +1494,7 @@ def test_no_other_way_no_word_of_it_and_none_for_another_project(qapp, world, op
 @pytest.mark.parametrize("size", [(1460, 880), (1060, 600)])
 def test_questions_a_plan_and_its_ways_have_room_together(qapp, world, opened, size):
     long = replace(ONE, cli="agy", pick=picks.Pick("gemini-4-neon-high", "", ""))
-    dialog = routed(qapp, world, opened, two_ways(replace(world.plan, why="They can run in parallel. " * 9), long))
+    dialog = routed(qapp, world, opened, replace(world.plan, why="They can run in parallel. " * 9, other=long))
     ask_route(qapp, dialog)
     dialog.resize(*size)
     dialog.improved(FIRST, world.better, "", tuple("Which of the screens is the slow one, and when? " * 6 for _ in range(2)))

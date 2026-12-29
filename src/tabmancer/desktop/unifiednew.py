@@ -1597,8 +1597,7 @@ class UnifiedNewDialog(House):
             self.say(Note("You picked another project meanwhile, so the plan for the first was not used: Ctrl+R asks again.",
                           "warning", 8))
         else:
-            other = getattr(plan, "other", None)
-            self.ways = (plan,) if other is None else (plan, other)
+            self.ways = (plan,) if plan.other is None else (plan, plan.other)
             self.gone_to, self.left_toward = [], {}
             self.crew.stop_writing(keep=True)  # what is being typed on a card is his, from before the plan
             self.before, self.laid = self.state(), {}
