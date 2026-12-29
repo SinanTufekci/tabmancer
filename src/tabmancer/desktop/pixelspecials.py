@@ -88,6 +88,12 @@ class Snail:
         done, at = self._step(now)
         return now < self.end and (now - self.start < self.WAKES or self.answer is not None or (done < self.STEPS and at < self.STEP))
 
+    def box(self, now: float) -> tuple[float, float, float, float]:
+        """Where it is as it goes or waits: left, top, right, bottom."""
+        x, y = self.line.at(self._walked(now))[:2]
+        left, top, right, bottom = self.BOX
+        return x + left, y + top, x + right, y + bottom
+
     def squares(self, now: float, ratio: float = 1.0) -> list[Square]:
         if not self.start <= now <= self.end:
             return []

@@ -14,6 +14,8 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import teams
@@ -22,6 +24,7 @@ from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import pixelheads as PH
 from tabmancer.desktop import spacemessages as SM
 from tabmancer.desktop.spacemessages import Spoken, Unread
+from tabmancer.desktop.spacetalk import Said, Who, waits_words
 from tabmancer.desktop.teamgraph import YOU
 
 look.fonts_for_offscreen()
@@ -197,6 +200,85 @@ def test_a_question_sends_a_snail_and_its_answer_takes_it_along(space):
     fly(space, 1)
     know(space)
     assert snail.answer is not None and quiet(space, 15) and not space.scenes.snails
+
+
+ASKED = ("shop/lead", "shop/api")
+
+
+def rest_on(space, x, y):
+    """The mouse there, for as long as a note takes to come."""
+    at = QPointF(x, y)
+    QApplication.sendEvent(space, QMouseEvent(QEvent.Type.MouseMove, at, space.mapToGlobal(at), Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                                              Qt.KeyboardModifier.NoModifier))
+    if space.noting.isActive():
+        space.noting.stop()
+        space.show_note()
+
+
+@pytest.fixture
+def snail(space):
+    """A question three minutes old, and what those two said since: where its snail is."""
+    at, wall = space.clock.at - 180, datetime(2026, 3, 4, 12, 0)
+    space.scenes.clear()
+    space.talk_of = lambda pairs: [
+        Said("shop/lead", "shop/api", teams.Message(wall + timedelta(seconds=60), "lead", "api", "And have a look at the docs.")),
+        Said("shop/lead", "shop/api", teams.Message(wall, "lead", "api", "Does the webhook need a key?", delivered=False))] \
+        if {frozenset(p) for p in pairs} == {frozenset(ASKED)} else []
+    space.clock_was, space.clock = space.clock, type("Both", (), {"at": space.clock.at, "__call__": lambda self: wall.timestamp() + 180})()
+    space.now = lambda: space.clock.at
+    space.scenes.know(PH.Known(asked={ASKED: wall.timestamp()}), wall.timestamp() + 180)
+    assert space.clock.at - at == 180
+    fly(space, 3)
+    return space.scenes.snail_box(ASKED)
+
+
+def test_the_mouse_on_a_snail_is_told_who_waits_for_whom_and_since_when(space, snail):
+    rest_on(space, snail.center().x(), snail.center().y())
+    assert space.note.isVisible() and space.note.waits == ["lead asked api 3m ago, no answer yet"]
+    assert space.note.lines == ["Does the webhook need a key?"]  # the question, not what was said after it
+    assert space.note.foot == "6 words · not read yet" and not space.toolTip()  # one thing at a time
+    assert not snail.adjusted(2, 2, -2, -2).intersects(space.note.geometry().toRectF()) and not space.note.grab().isNull()
+    asked = []
+    space.talk_picked.connect(asked.append)
+    at = snail.center()
+    for kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease):
+        QApplication.sendEvent(space, QMouseEvent(kind, at, space.mapToGlobal(at), Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton,
+                                                  Qt.KeyboardModifier.NoModifier))
+    assert [set(pairs[0]) for pairs in asked] == [set(ASKED)]  # a click opens their talk, as on a link
+
+
+def test_the_words_go_when_the_snail_goes_on_or_its_answer_is_there(space, snail):
+    rest_on(space, snail.right() - 3, snail.center().y())  # at its tail: it goes to the left
+    assert space.note.isVisible()
+    fly(space, PH.STEP + 2)  # the mouse stands still
+    assert space.scenes.snail_box(ASKED) != snail and space.note.isHidden() and space.on_snail is None
+    now = space.scenes.snail_box(ASKED)
+    rest_on(space, now.center().x(), now.center().y())
+    assert space.note.isVisible()
+    space.scenes.know(PH.Known(), space.clock.at + space.scenes.ahead)
+    assert space.note.isHidden() and space.scenes.snail_at(now.center().x(), now.center().y()) is None
+
+
+def test_a_head_the_snail_is_at_keeps_the_mouse(space, snail):
+    n = space.space.nodes["shop/api"]
+    at = space.to_screen(n.x, n.y)
+    space.scenes.snail_at = lambda x, y: ASKED
+    rest_on(space, at.x(), at.y())
+    assert space.hovered == "shop/api" and space.on_snail is None
+
+
+def test_where_nothing_moves_there_is_no_snail_to_ask(space, snail):
+    space.set_motion("calm")
+    space.scenes.know(PH.Known(asked={ASKED: 1.0}), 200.0)
+    rest_on(space, snail.center().x(), snail.center().y())
+    assert not space.scenes.snails and space.on_snail is None
+
+
+@pytest.mark.parametrize(("seconds", "said"), [(5, "1m"), (200, "3m"), (7300, "2h")])
+def test_the_words_of_a_snail(seconds, said):
+    now = datetime(2026, 3, 4, 12, 0)
+    ends = Who("tests", "#fff"), Who("lead", "#fff", "docs")
+    assert waits_words(ends, now - timedelta(seconds=seconds), now) == f"tests asked lead (docs) {said} ago, no answer yet"
 
 
 def test_a_snail_never_rests_on_the_words_under_a_head(space):
