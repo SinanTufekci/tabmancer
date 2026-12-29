@@ -213,6 +213,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `f` | pin the ticked sessions, or the highlighted one, above the rest; again unpins |
 | `u` | stats: a timeline of your teams, the teams as a picture that plays, tokens, when you work, tools and files, plan limits, a written report; `5` all time, `p` one project, `b` by team or by project |
 | `W` | Wrapped: your finished week as a film, a different one each week; click it on, `S` saves, `P` shares ([stats](stats.md#tabmancer-wrapped)) |
+| `y` | in the window: [while you were away](#while-you-were-away): who waits for you, what was finished, what is stuck |
 | `B` | background sessions: attach, stop, remove, clean up |
 | `A` | your Claude accounts, their plans and limits: sign in with another ([above](#another-account)) |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
@@ -473,6 +474,14 @@ to another lane, it carries a picture of the card from its old place to its new 
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
 stands. Press b until it is away, or turn it off in Settings, and there is no Bit in the window.
 
+Let go of it with a flick and it flies: as fast as your hand was, with a line behind it, and it brakes on its jetpack before
+the wall and lands on its feet. Flick it really hard and it goes once round first; straight up, and it stays in the air for a
+while. You can catch it on its way and throw it again. Left alone it does tricks of its own now and then: a figure eight, a
+barrel roll, a loop, a corkscrew across the window, a dive that ends just over the floor, and one with its jetpack off at the
+top; about once an hour two or three in a row, with a bow. **Right-click Bit ▸ Jetpack trick** asks for one at full speed. By
+itself it does none while it says something, somebody waits for you or something is open for you to read, and it keeps off the
+faces in Space. In a small window the tricks are smaller; calm, it does none and drops when let go.
+
 In Space it goes up to the session's head instead, to a free place beside it that covers no face, name or bubble, and
 flies home a few seconds later: it calls when the session needs you, wonders at a question, cheers when it is done, and
 worries when an open session has stopped at a usage limit or lost its connection. With several that need you it goes to
@@ -572,11 +581,12 @@ effort, the context and when it last wrote. `↑` `↓` pick a lane, and every k
 the Table. `+` and `-`, the mouse wheel with `Ctrl`, or the names at the top change the time in sight: 15 minutes, an
 hour, or today.
 
-**While you were away.** When you come back after five minutes or more, Bit stands at the top and says, of the sessions
+**Live's line when you come back.** After five minutes or more away, Bit stands at the top and says, of the sessions
 still open, who needs you, who is done or at its limit, and how many messages went round. A click on a name goes to its lane, `×` puts
 the line away. "Away" means that tabmancer's window was not in front and you did nothing in any open session: no word, no
-answer, no OK. If you leave the window in front and walk off, it takes you for being there. For this tabmancer notes when it
-ran, when its window was in front, and when which session waited: times only, no words, on your computer only, for about a day.
+answer, no OK. If you leave the window in front and walk off, this line takes you for being there. For this tabmancer notes when it
+ran, when its window was in front and touched, and when which session waited: times only, no words, on your computer only, for about a day, and the last time before that your window was in front.
+After an hour or more there is a [summary](#while-you-were-away) of all that was done meanwhile.
 
 **What is not known** is not made up. A wait for your OK while tabmancer was not running looks like work: a transcript does not say
 what a command waited for. Where one took more than a minute, the pointer says "it may have waited for your OK" on that bar; a
@@ -595,6 +605,37 @@ live-session files, which costs next to nothing. Every 16 seconds it also asks
 `claude agents --json`, which covers background sessions and notices sessions that
 have closed. When a session goes from working to waiting, a note pops up. In the terminal
 dashboard's live view the terminal bell rings as well.
+
+## While you were away
+
+Come back after hours, and a summary says what became of your sessions meanwhile, the closed ones too:
+
+- **who waits for you**: a question, a permission, or a note that needs something, the one that has waited longest first
+- **what was finished**: each session's closing words, and how many commits it made. A team has one line, by its lead's words;
+  "still working" stands there when some of it goes on. A member that waits for you has a line of its own above
+- **what is stuck**: stopped at a usage limit, by an error, or closed in the middle of its work
+
+Above them a strip shows at which hours something was finished or got stuck. A turn in which a team only passed messages round
+counts as nothing finished.
+
+**What you can do there.** Answer a question by its options, or a note in a line. A command that waits for your OK can be allowed or
+refused there once you have [switched that on](#allowing-or-refusing-from-the-list-and-space); else a button takes you to its tab.
+A click on a line goes to that session or team; a closed session is picked in the List. `Esc` or `y` closes the summary.
+
+**When it comes.** After one to four hours away Bit says one line, and a click on it opens the summary. After four hours or more
+it opens by itself, once, when you look at the window again. When nothing came of that time, neither happens. `y` opens it
+whenever you like, for the time since you last left for an hour or longer. It looks back 14 days at most.
+
+"Away" means that you were not at tabmancer's window and wrote to no session. You are at the window while it is in front, until
+a quarter of an hour after the last key, click or move of the mouse in it: left in front overnight, it counts the night as time
+away. If you come back in a terminal, the summary waits until you look at
+the window.
+
+To have it come only by the key, click **Turn off** under the summary, or untick **Settings ▸ While you were away**. Switched on
+again, it tells of the next time away, not of those that passed meanwhile.
+
+**What it costs.** Nothing: it is read from the transcripts on your computer and from `git log`, without a model. Of the summary
+only the time it was last shown is kept, none of its words. What a CLI does not write down is left out, not guessed.
 
 ## Background sessions
 

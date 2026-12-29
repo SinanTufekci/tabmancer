@@ -1,5 +1,18 @@
 # Changelog
 
+## Next
+
+- **While you were away.** Come back after an hour or more and Bit says in one line what became of your sessions; a click shows it
+  all. After four hours a summary opens once by itself: who waits for you, answered right there, what was finished, with its
+  commits, and what is stuck, over a strip of the hours. `y` opens it any time. No model is asked and no quota is used, and
+  *Turn off* at its foot, or Settings, ends it.
+- **Throw Bit and it flies as fast as your hand.** It brakes on its jetpack before the wall and lands on its feet, and no longer
+  knocks into anything; thrown really hard, it goes once round first. Catch it on its way and throw it again.
+- **Bit's own tricks are bolder.** A wide figure eight and a barrel roll, and four new ones: a loop, a corkscrew across the window,
+  a dive that ends just over the floor, and one with its jetpack off at the top. Now and then it makes a show of a few and bows.
+  It does none while you write, read or are waited for. **Right-click Bit ▸ Jetpack trick** asks for one.
+- Bit no longer stands in front of the quick tour's card.
+
 ## 0.7.2
 
 - **Improve (`Ctrl+E` in New) knows your project.** It sees the project's files and names the one your words speak of. Where the work
