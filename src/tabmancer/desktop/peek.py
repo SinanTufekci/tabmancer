@@ -324,7 +324,7 @@ class Peek(QWidget):
         super().__init__(None, ON_TOP)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setWindowTitle("Bit")
+        self.setWindowTitle("Tabmancer")
         self.accent, self.menu_look = bitpet.rgb(accent), look.sheet(accent)
         self.menu: QMenu | None = None
         self.rng = random.Random(seed)

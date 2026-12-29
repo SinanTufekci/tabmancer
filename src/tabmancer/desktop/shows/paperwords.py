@@ -174,12 +174,12 @@ ANY = ("{sessions}, {tokens} tokens, one front page.", "It took {tokens} tokens 
 
 KICKERS = {"first": ("OUR FIRST ISSUE",), "again": ("ONCE MORE", "HERE AGAIN", "BACK IN PRINT", "GUESS WHO"),
            "new": ("EXTRA! EXTRA!", "STOP PRESS", "FRONT PAGE NEWS", "NEW IN TOWN", "JUST IN")}
-CAPTIONS = {"some": ("{n} of the {period}, a minute later. Photo: Bit", "Hold still, said the photographer. Photo: Bit",
-                     "They were asked to look serious. Photo: Bit", "Second try. The first one was all blinks. Photo: Bit"),
-            "one": ("The one it is about, a minute later. Photo: Bit", "Not used to the flash. Photo: Bit",
-                    "Asked to look serious. Photo: Bit", "Second try. The first one was a blink. Photo: Bit"),
-            "none": ("The place itself. Photo: Bit", "Nobody in the picture. Photo: Bit", "A fine view, though. Photo: Bit",
-                     "The photographer came alone. Photo: Bit")}
+CAPTIONS = {"some": ("{n} of the {period}, a minute later. Photo: Tabmancer", "Hold still, said the photographer. Photo: Tabmancer",
+                     "They were asked to look serious. Photo: Tabmancer", "Second try. The first one was all blinks. Photo: Tabmancer"),
+            "one": ("The one it is about, a minute later. Photo: Tabmancer", "Not used to the flash. Photo: Tabmancer",
+                    "Asked to look serious. Photo: Tabmancer", "Second try. The first one was a blink. Photo: Tabmancer"),
+            "none": ("The place itself. Photo: Tabmancer", "Nobody in the picture. Photo: Tabmancer", "A fine view, though. Photo: Tabmancer",
+                     "The photographer came alone. Photo: Tabmancer")}
 FIGURES = ("IN FIGURES", "BY NUMBERS", "THE COUNT", "IT ADDS UP")
 SKIES = ("THE WEATHER", "SUN AND RAIN", "THE SKY REPORT", "RAIN OR SHINE")
 SKIES_SAY = ("by how much ran each {step}", "the more tokens, the more rain", "storms where the tokens fell",
@@ -228,8 +228,8 @@ SMALL = (
                                   "Vacant: {off} of this week.")),
     Ad("DIET", ROSE, "scale", ("{less} fewer tokens than the {period} before. Feels lighter.", "Lost {less} since last {period}. Ask me how.",
                               "{less} fewer tokens. Same smile."), ("The Quiet One",)),
-    Ad("WORK", ROSE, "bit", ("Small white robot, can wave. Ask for Bit.", "Paper boy, own feet, very cheerful. Ask for Bit.",
-                            "Will carry anything lighter than a planet. Ask for Bit.", "Knows every tab by face. Ask for Bit.")),
+    Ad("WORK", ROSE, "bit", ("Small white robot, can wave. Ask for Tabmancer.", "Paper boy, own feet, very cheerful. Ask for Tabmancer.",
+                            "Will carry anything lighter than a planet. Ask for Tabmancer.", "Knows every tab by face. Ask for Tabmancer.")),
     Ad("PUZZLE", TEAL, "cross", ("Three letters: sold you this paper.", "Six letters: what it all runs on.", "Three letters: many of them make a window.",
                                 "Nine letters: opens them all again.")),
     Ad("TOMORROW", BLUE, "outlook", ("Tokens, with sunny spells.", "Mostly dry. Some tokens towards evening.", "Bright, with a chance of news.",

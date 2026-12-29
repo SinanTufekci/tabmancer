@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.svg" alt="Bit, tabmancer's robot, flies in on its jetpack beside a small dashboard of Claude Code, Antigravity and Codex sessions (one waits for you, one works, a team is at work, one stopped at a usage limit, one is done), a team whose members send each other messages, and a chart of 14 days of tokens by project" width="100%">
+  <img src="docs/banner.svg" alt="The robot Tabmancer flies in on its jetpack beside a small dashboard of Claude Code, Antigravity and Codex sessions (one waits for you, one works, a team is at work, one stopped at a usage limit, one is done), a team whose members send each other messages, and a chart of 14 days of tokens by project" width="100%">
 </p>
 
 <p align="center">
@@ -75,7 +75,7 @@ pick; `Ctrl+K` runs any of them by a few words. There is a dashboard for the ter
 needed: with two or three sessions you see who works, who waits for you and what was cut off.
 
 <p align="center">
-  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message running from the lead to a member as a body of small squares, your own words leaving the ring round you in cream, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Bit waving on the bottom bar" width="100%">
+  <img src="docs/canvas-space.png" alt="The window on Space: each session a small face, a team as its lead with the members round it, a message running from the lead to a member as a body of small squares, your own words leaving the ring round you in cream, lone sessions by project, plan limits of Claude and Antigravity in the bar above, and Tabmancer waving on the bottom bar" width="100%">
 </p>
 
 - The eyes say what it is at: working, reading, waiting for you, asleep. A red ring with a `!` needs your OK, a speech
@@ -100,7 +100,7 @@ Beside Space there are three more views, a click each in the bar above (`v` goes
 - **Board.** A band for each team across *Waiting for you* and *Open now*: a member walks over when it needs you.
 - **Live.** What each open session did in the last hour, who told whom, and what you missed while you were away.
 
-![The Board: who needs you, what is open, what waits to go on, and Bit flying across it](docs/board.png)
+![The Board: who needs you, what is open, what waits to go on, and Tabmancer flying across it](docs/board.png)
 
 ![Live: a lane for each open session with what it did in the last hour, and its face at now](docs/live.png)
 
@@ -143,9 +143,9 @@ Codex: its members message each other over tabmancer's own bus, with a lead or a
 
 ![The stats' timeline: a lane for each team, a day opening in place into its hours](docs/stats-timeline.webp)
 
-### And Bit
+### And Tabmancer, the robot
 
-Bit, the robot, lives in the window. It walks your panels, follows your cursor, likes to be petted, and catches itself with
+Tabmancer, the robot, lives in the window. It walks your panels, follows your cursor, likes to be petted, and catches itself with
 its jetpack when you throw it. It tells you who needs you, from the taskbar too while the window is away.
 
 **Codex and Antigravity** are off until you turn them on with `,`. Antigravity is marked experimental: tabmancer reads the
@@ -161,7 +161,7 @@ status means, every key, writing to a session, background sessions, workspaces) 
 ## tabmancer Wrapped
 
 <p align="center">
-  <img src="docs/wrapped-moving.gif" alt="A moment of each of the seven films: a flight through the week's sky where every star is one thing done, Bit crosses a bridge built of messages, a poster of 62.4M tokens, the collector's card is turned over, the newspaper's photo of the four who came back, two sessions sing out of a cassette player, and a goal in the match against last week" width="70%">
+  <img src="docs/wrapped-moving.gif" alt="A moment of each of the seven films: a flight through the week's sky where every star is one thing done, Tabmancer crosses a bridge built of messages, a poster of 62.4M tokens, the collector's card is turned over, the newspaper's photo of the four who came back, two sessions sing out of a cassette player, and a goal in the match against last week" width="70%">
   <img src="docs/wrapped-story.png" alt="A made-up week as a tall picture for a story: the collector's card of the Comeback Kid" width="22%">
 </p>
 <p align="center">
@@ -169,7 +169,7 @@ status means, every key, writing to a session, background sessions, workspaces) 
 </p>
 
 On the day you choose, your week is a little film, and `W` plays it. There are **seven of them and they take turns**: a flight through
-your week's sky, a game Bit runs through, posters in letters as large as the page, a collector's card for your
+your week's sky, a game Tabmancer runs through, posters in letters as large as the page, a collector's card for your
 album, the front page of a newspaper, a mixtape, and a match against the week before. You click it on at your own pace. It tells who the week made you (the Conductor, the Night Owl, the Comeback Kid and
 nine more), how many sessions worked and how many at once, what they said to each other and to you, and who came back
 after a restart. With every fourth week your month comes too. `S` saves the picture, `V` the film, and `P` takes it to X, Bluesky,
@@ -263,4 +263,4 @@ trademarks; they are named here only to say what tabmancer works with.
 
 ## License
 
-The code is licensed under the [Apache License 2.0](LICENSE): keep the [NOTICE](NOTICE) with it and credit "tabmancer by Sinan Tüfekci". Bit, the robot, is licensed under [CC BY 4.0](LICENSE-BIT): wherever you use it, credit "Bit by Sinan Tüfekci". Not affiliated with Anthropic.
+The code is licensed under the [Apache License 2.0](LICENSE): keep the [NOTICE](NOTICE) with it and credit "tabmancer by Sinan Tüfekci". Tabmancer, the robot (called Bit until 0.8.0), is licensed under [CC BY 4.0](LICENSE-BIT): wherever you use it, credit "Tabmancer, the robot, by Sinan Tüfekci". Not affiliated with Anthropic.

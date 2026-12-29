@@ -2111,7 +2111,7 @@ def test_bit_walks_the_panels_floors_and_the_windows_bottom_with_no_stage_to_pic
     shown = window()
     read(qapp, shown)
     titles = [action.text() for action in shown.menus_by_group["Views"].actions()]
-    assert "Bit" not in titles and "Reduce motion" in titles
+    assert "Tabmancer" not in titles and "Reduce motion" in titles
     assert not hasattr(shown, "bit_homes") and not hasattr(bitpet, "STAGES")
     pet, area = shown.pet, shown.bit_area()
     assert area.top() == shown.menuWidget().geometry().bottom() + 1

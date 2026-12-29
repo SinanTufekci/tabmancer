@@ -155,7 +155,7 @@ def test_doctor_says_how_bit_is_drawn(monkeypatch):
     monkeypatch.setattr(sixel, "probe", lambda: None)
     assert "does not say it draws Sixel" in doctor.bit_check()[1]
     monkeypatch.setattr(sixel, "probe", lambda: sixel.Terminal((9, 19), sync=True))
-    assert doctor.bit_check() == ("ok", "Bit is drawn in real pixels (Sixel, 9x19 pixel cells, synchronized output).")
+    assert doctor.bit_check() == ("ok", "Tabmancer is drawn in real pixels (Sixel, 9x19 pixel cells, synchronized output).")
     write_json("config.json", {"mascot": "blocks"})
     assert "as chosen with b" in doctor.bit_check()[1]
     write_json("config.json", {"mascot": False})  # hidden, from before b chose among three

@@ -320,23 +320,23 @@ def bit_check() -> Result:
     characters (and why), or not at all. What to look at first when Bit looks wrong somewhere. Without
     the terminal extra there is no terminal dashboard to draw it in: the terminal is not asked."""
     if not extras.installed(extras.TERMINAL):
-        return "ok", "Bit lives in the window here: the terminal dashboard (the terminal extra) is not installed."
+        return "ok", "Tabmancer lives in the window here: the terminal dashboard (the terminal extra) is not installed."
     saved = read_json("config.json")
     way = way_of(saved.get("mascot") if isinstance(saved, dict) else None)
     if way == "away":
-        return "ok", "Bit is away (b in the dashboard brings it back)."
+        return "ok", "Tabmancer is away (b in the dashboard brings it back)."
     if os.environ.get("TABMANCER_SIXEL") == "0":
-        return "ok", "Bit is drawn in block characters: TABMANCER_SIXEL=0."
+        return "ok", "Tabmancer is drawn in block characters: TABMANCER_SIXEL=0."
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
-        return "ok", "Bit: not run in a terminal here, so the terminal could not be asked about Sixel images."
+        return "ok", "Tabmancer: not run in a terminal here, so the terminal could not be asked about Sixel images."
     found = sixel.probe()
     if found is None:
-        return "ok", ("Bit is drawn in block characters: this terminal does not say it draws Sixel images, "
+        return "ok", ("Tabmancer is drawn in block characters: this terminal does not say it draws Sixel images, "
                       "or not its cell size.")
     cells = f"{found.cell[0]}x{found.cell[1]} pixel cells" + (", synchronized output" if found.sync else "")
     if way == "blocks":
-        return "ok", f"Bit is drawn in block characters, as chosen with b; this terminal draws Sixel ({cells})."
-    return "ok", f"Bit is drawn in real pixels (Sixel, {cells})."
+        return "ok", f"Tabmancer is drawn in block characters, as chosen with b; this terminal draws Sixel ({cells})."
+    return "ok", f"Tabmancer is drawn in real pixels (Sixel, {cells})."
 
 
 def _transcript_checks(open_ids: set[str]) -> list[Result]:

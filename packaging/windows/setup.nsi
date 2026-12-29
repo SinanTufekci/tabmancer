@@ -146,7 +146,7 @@ Function ${UN}WaitTillClosed
     ${EndIf}
   ${Next}
   ${If} $1 == "runs"
-    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "tabmancer is running.$\r$\n$\r$\nQuit it (right-click Bit by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "tabmancer is running.$\r$\n$\r$\nQuit it (right-click Tabmancer's head by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
     SetErrorLevel 3
     Quit
   ${EndIf}
@@ -313,7 +313,7 @@ Section "tabmancer"
     nsExec::ExecToLog '"${PYTHON}" -m tabmancer.winsetup moved "$Uv" "$Pipx"'
     Pop $0
     ${If} $0 == 3
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "The new tabmancer is here, but the old one is running again.$\r$\n$\r$\nQuit it (right-click Bit by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "The new tabmancer is here, but the old one is running again.$\r$\n$\r$\nQuit it (right-click Tabmancer's head by the clock, then Quit tabmancer) and close your teams' tabs. Then press Retry." /SD IDCANCEL IDRETRY again
     ${EndIf}
     ${If} $0 == 0
     ${OrIf} $0 == 10

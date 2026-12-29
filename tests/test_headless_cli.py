@@ -157,7 +157,7 @@ def test_doctor_checks_without_textual_or_qt(home):
     assert "blocked:" not in done.stderr and "the test " not in done.stderr, done.stderr[-3000:]
     assert done.returncode == 1 and "LOADED []" in done.stderr
     assert "Claude Code CLI (claude) is not on PATH" in done.stdout
-    assert "Endings readable" in done.stdout and "Bit lives in the window here" in done.stdout
+    assert "Endings readable" in done.stdout and "Tabmancer lives in the window here" in done.stdout
 
 
 def test_new_builds_its_launches_without_textual_or_qt(home, tmp_path):

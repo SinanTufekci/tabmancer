@@ -583,7 +583,7 @@ def with_bit() -> tuple[str, str, str]:
     """(what it says to who cannot see it, its gradients, the picture)."""
     defs, moving, stands = bit(performance(), STILL)
     rx, rw = 1284, 408
-    said = "Bit, tabmancer's robot, comes flying on its jetpack, lands, waves, works at its laptop, has an idea, cheers and dances, then flies a figure eight and away, over and over; beside it a list of Claude Code, Antigravity and Codex sessions, a team in Space whose members send each other messages, and a chart of 14 days of tokens, a colour a project."
+    said = "The robot Tabmancer comes flying on its jetpack, lands, waves, works at its laptop, has an idea, cheers and dances, then flies a figure eight and away, over and over; beside it a list of Claude Code, Antigravity and Codex sessions, a team in Space whose members send each other messages, and a chart of 14 days of tokens, a colour a project."
     return (said,
             f'<clipPath id="over"><path d="M0 0H420V{num(LEDGE_Y + 1)}H0Z"/></clipPath>\n{defs}', f'''<path d="M42 {num(LEDGE_Y)}H386" stroke="#3a3a44" stroke-width="1.5"/>
 <text x="214" y="302" text-anchor="middle" font-family="{SANS}" font-size="11.5" font-weight="600" letter-spacing="2.2" fill="#7d8590">DESKTOP &amp; CLI</text>

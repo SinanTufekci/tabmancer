@@ -57,7 +57,7 @@ KEYS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("l", "toggle_live", "the live view: only the open sessions and what each is doing; l again goes back"),
         ("u", "tokens", "stats: tokens, when you work, tools and files, plan limits, a written report"),
         ("W", "wrapped", ("tabmancer Wrapped: your week as a little film, a picture of it to save or share (in the "
-                          "terminal: your last seven days as a card); once a week, on the day you chose, Bit says it is ready")),
+                          "terminal: your last seven days as a card); once a week, on the day you chose, Tabmancer says it is ready")),
         ("T", "teams", ("teams: several sessions on one project with an orchestrator, talking to each other: the "
                         "list of them, and a new one. A team's own view: Enter on its row")),
         ("M", "monitor", ("on a team's row or a member's (or in a team's view): the team's monitor in a window of "
@@ -77,7 +77,7 @@ KEYS: list[tuple[str, list[tuple[str, str, str]]]] = [
         ("A", "accounts", ("the Claude accounts you use: sign in with another one, in Claude Code's own sign-in, "
                            "its page in the browser profile you pick for it (a click on the account in the top "
                            "bar too)")),
-        ("b", "toggle_mascot", "Bit in pixels, calm, in blocks, or away"),
+        ("b", "toggle_mascot", "Tabmancer in pixels, calm, in blocks, or away"),
         ("?", "keys", "this list"),
         ("Esc", "back", "clear the filter (a card's too); with no filter, quit"),
         ("q", "quit", "quit"),
