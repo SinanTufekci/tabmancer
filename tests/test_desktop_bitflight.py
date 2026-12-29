@@ -6,6 +6,8 @@ from __future__ import annotations
 import itertools
 import math
 import random
+import time
+import types
 
 import pytest
 
@@ -212,6 +214,15 @@ def test_somebody_needing_you_brings_it_down_and_then_it_calls():
     bit.set_mood(1, 0)  # answered meanwhile
     fly(bit)
     assert bit.action != "call"
+
+
+@pytest.fixture(autouse=True)
+def steady_frames(monkeypatch):
+    """pet.step() flies as far as the real clock went since the last frame: here each frame is FLY_MS after the last, so
+    that a busy machine flies the same way."""
+    frames = itertools.count()
+    clock = types.SimpleNamespace(perf_counter=lambda: next(frames) * bitpet.FLY_MS / 1000, monotonic=time.monotonic)
+    monkeypatch.setattr(bitpet, "time", clock)
 
 
 # --- on the window --------------------------------------------------------------------------------------------------
