@@ -26,16 +26,38 @@ SUITED = {"grid": ("grid",), "columns": ("column", "grid"), "rows": ("row", "gri
 BETTER = 1.12  # the later of them only where it leaves everything this much larger
 GAP = 16.0  # between two blocks, and what each keeps clear round it (Block.air) besides:
 AIR, YOU_AIR = (30.0, 22.0), (14.0, 10.0)  # a team at each side, over and under it (its name has room of its own there); you
+APART, LOOSE = (1.15, 0.3), 165.0  # another team's nearest head is so many times farther off than its own from each other: at
+# least, and more with more air (its own no farther apart than this)
+EACH = (110.0, 126.0)  # what two teams' boxes and GAP have between their heads already, across and down
+
+
+@dataclass(frozen=True)
+class Room:
+    """How much there is between the teams: one of ROOMS, picked in the panel (arrangepanel)."""
+
+    air: float  # so many times AIR
+    out: float  # seen from no farther than this, while less air helps
+    spread: float  # what room is left goes between them: at most this many times as far from the middle
+    near: float  # a few are spread out rather than seen from nearer than this
+
+
+ROOMS = (Room(0.2, 1.6, 1.0, 1.55), Room(0.55, 1.7, 1.15, 1.35), Room(1.0, 1.8, 1.35, 1.2), Room(1.5, 1.9, 1.6, 1.1),
+         Room(2.1, 2.0, 2.0, 1.0))
+USUAL = 2  # the one in the middle
+
+
+def room_between(room: int) -> tuple[Spot, float]:
+    """The same for one team put in a shape (spaceformation.in_shape): the clear ground, and how many times farther off."""
+    air = ROOMS[room].air
+    return (2 * AIR[0] * air, 2 * AIR[1] * air), APART[0] + APART[1] * min(1.8, air)
+
+
+IN_LINE = 6.0  # blocks nearer than this to one line stand in it (opened)
 CLOSE = 0.5  # so much of it where they are to stand close together
-BESIDE_EACH, LOOSE_MOST = 106.0, 1.8  # its heads side by side in a shape are so far apart: one standing looser has more round it
-MANY = 0.7  # and where all of it is seen only from farther out: less, before the words get too small
+LESS, FEW = (1.0, 0.7, 0.45, 0.25, 0.1), 1.35  # and where all of it is seen only from farther out than FEW, before the words get too small
 GROUPS = 1.7  # and so many times it round the teams of a project
-SPREAD_MOST = 1.35  # what room is left goes between them: at most this many times as far from the middle
-NEAR_ENOUGH = 1.2  # a few are spread out rather than seen from nearer than this
 WORDS = 37.0  # how much of a head's box under its middle is words: they grow on the ground with the way out
-FAR_MOST = 2.0  # with more than fits from so far out some words wait till you come closer:
-FEW, CROWD = 1.5, 1.8  # seen from no farther than the first it is laid as for near by; else with as much room for them as
-# lets all of it be seen from the second
+FAR_MOST = 2.0  # with more than fits from so far out some of a team's words wait till you come closer
 NAME_SHORT, SHORT_FROM = 42.0, 1.65  # half a team's name from so far out, where the words after it go (graphspace.LABEL_FROM)
 NAME_CLEAR = 10.0  # and between it and the words of who stands over it
 STEPS = 5
@@ -57,6 +79,7 @@ class Block:
     air: Spot = (0.0, 0.0)  # of its width and height, what is kept clear at each side
 
 
+Names = Mapping[str, tuple[float, float]]
 Places = dict[str, Spot]  # a block: the middle of its box
 Steps = Generator[None, None, Places]  # places worked out a little at a time
 
@@ -75,23 +98,30 @@ def seen_from(dot: Dot, far: float) -> Dot:
     return dot if far <= 1.0 else replace(dot, half=dot.half * far, below=dot.below + WORDS * (far - 1.0))
 
 
-def block(key: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], far: float, airy: float = 1.0, **more) -> Block:
-    """These heads as one block, with room for a team's name over them and clear ground round it (airy: how much)."""
+def block(key: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], far: float, airy: float = 1.0,
+          name: tuple[float, float] | None = None, named: float = 0.0, **more) -> Block:
+    """These heads as one block, with room for a team's name over them and clear ground round it (airy: how much).
+    name: how wide that is on the screen, near by and far out; named: seen from so far out, where not from far."""
     boxes = {k: seen_from(dots[k], far) for k in at}
     team = bool(more.get("team"))
     left, right = min(at[k][0] - b.half for k, b in boxes.items()), max(at[k][0] + b.half for k, b in boxes.items())
     top, bottom = min(at[k][1] - b.above for k, b in boxes.items()), max(at[k][1] + b.below for k, b in boxes.items())
     if team:
         middle = sum(x for x, _ in at.values()) / len(at)
-        top -= (TITLE + NAME_CLEAR) * far
-        half = (NAME_HALF if far < SHORT_FROM else NAME_SHORT) * far
+        named = named or far
+        top -= (TITLE + NAME_CLEAR) * named
+        near_by = named < SHORT_FROM
+        half = (NAME_HALF if near_by else NAME_SHORT) if name is None else name[0 if near_by else 1] / 2 + 8.0
+        half *= named
         left, right = min(left, middle - half), max(right, middle + half)
     cx, cy = (left + right) / 2, (top + bottom) / 2
+    apart = 0.0
     if team and len(at) > 1:
-        gaps = [min(math.dist(at[a], at[b]) for b in at if b != a) for a in at]
-        airy *= min(LOOSE_MOST, max(1.0, max(gaps) / BESIDE_EACH))
+        apart = min(LOOSE, max(min(math.dist(at[a], at[b]) for b in at if b != a) for a in at)) * (APART[0] + APART[1] * min(1.8, airy))
     air = AIR if team else YOU_AIR if more.get("you") else (0.0, 0.0)
     air = air[0] * airy, air[1] * airy
+    if apart:  # heads that stand loose have others farther off
+        air = max(air[0], apart - EACH[0] - air[0]), max(air[1], apart - EACH[1] - air[1])
     return Block(key, {k: (x - cx, y - cy) for k, (x, y) in at.items()}, right - left + 2 * air[0], bottom - top + 2 * air[1],
                  now=(cx, cy), air=air, **more)
 
@@ -137,14 +167,14 @@ def of(blocks: Sequence[Block], at: Places, size: Spot) -> float:
     return share(right - left, bottom - top, size)
 
 
-def spread(blocks: Sequence[Block], at: Places, room: Spot) -> Places:
+def spread(blocks: Sequence[Block], at: Places, room: Spot, most_out: float) -> Places:
     """Farther from each other, each way as far as this room lets them: what is left of it stands between them all."""
     def grown(across: float, down: float) -> Places:
         return {k: (x * across, y * down) for k, (x, y) in at.items()}
 
     out = []
     for way in (0, 1):
-        least, most = 1.0, SPREAD_MOST
+        least, most = 1.0, most_out
         for _ in range(7):
             half = (least + most) / 2
             box = extent(blocks, grown(half, half))
@@ -503,8 +533,9 @@ LAID: dict[str, Callable[[Told], Steps]] = {
 
 
 def told_of(shape: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], talks: Mapping[tuple[str, str], int],
-            size: Spot, ranks: Mapping[str, int], far: float, mirrored: bool = False, airy: float = 1.0) -> Told:
-    """The heads as blocks, as they are seen from so far out. mirrored: a team may be turned about."""
+            size: Spot, ranks: Mapping[str, int], far: float, seen: float, mirrored: bool = False, airy: float = 1.0,
+            names: Names | None = None, named: float = 0.0) -> Told:
+    """The heads as blocks, as they are seen from so far out (seen; a team's own words as from far). mirrored: a team may be turned about."""
     teams: dict[str, list[str]] = {}
     for key in sorted(at):
         teams.setdefault(dots[key].team, []).append(key)
@@ -517,14 +548,14 @@ def told_of(shape: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], talks: 
         else:
             put = here
         projects = [dots[k].project.casefold() for k in keys if dots[k].project]
-        one = block(f"team:{team}", loosened(put, dots, far), dots, far, airy, team=True, rank=min(ranks.get(k, 2) for k in keys),
+        one = block(f"team:{team}", loosened(put, dots, far), dots, seen, airy, name=(names or {}).get(team), named=named, team=True, rank=min(ranks.get(k, 2) for k in keys),
                     project=max(sorted(set(projects)), key=projects.count) if projects else "")
         one.now = sum(at[k][0] for k in keys) / len(keys), sum(at[k][1] for k in keys) / len(keys)
         blocks.append(one)
         whose |= dict.fromkeys(keys, one.key)
     lone, you = [], []
     for key in lone_keys:
-        (you if dots[key].you else lone).append(block(key, {key: at[key]}, dots, far, airy, you=dots[key].you, rank=ranks.get(key, 2),
+        (you if dots[key].you else lone).append(block(key, {key: at[key]}, dots, max(seen, named), airy, you=dots[key].you, rank=ranks.get(key, 2),
                                                       project=dots[key].project))
         whose[key] = key
     said: dict[tuple[str, str], float] = {}
@@ -539,22 +570,64 @@ def told_of(shape: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], talks: 
         for dx, dy in ((-1, 1), (1, -1), (-1, -1)) if mirrored else ():
             put = {k: (x * dx, y * dy) for k, (x, y) in b.at.items()}
             if dy > 0 or roomy(put, dots, far) or not roomy(b.at, dots, far):  # upside down a name can come on the head under it
-                ways.append(block(b.key, put, dots, far, airy, team=True, rank=b.rank))
+                ways.append(block(b.key, put, dots, seen, airy, name=(names or {}).get(b.key.removeprefix("team:")), named=named, team=True, rank=b.rank))
         return ways
 
-    return Told(blocks, lone, you, (size[0] * far, size[1] * far), said, ranks, turned)
+    return Told(blocks, lone, you, (size[0] * seen, size[1] * seen), said, ranks, turned)
+
+
+def opened(t: Told, projects: bool = False) -> Generator[None, None, Places | None]:
+    """Everyone as they stand to each other, who is in a line with whom and who is at which side of whom, with just the
+    room between them they are to have. projects: more of it between those of different ones. None: two stand on one spot."""
+    blocks = [*t.teams, *t.lone, *t.you]
+    now = []
+    for b in blocks:  # its heads' middle stays where it is, wherever that is in its box
+        now.append((b.now[0] - sum(x for x, _ in b.at.values()) / len(b.at), b.now[1] - sum(y for _, y in b.at.values()) / len(b.at)))
+    lines: tuple[list[int], list[int]] = [0] * len(blocks), [0] * len(blocks)  # which line each is in, across and down
+    for way in (0, 1):
+        first, line = -math.inf, -1
+        for i in sorted(range(len(blocks)), key=lambda i, way=way: now[i][way]):
+            if now[i][way] > first + IN_LINE:
+                first, line = now[i][way], line + 1
+            lines[way][i] = line
+    apart: tuple[dict[tuple[int, int], float], dict[tuple[int, int], float]] = {}, {}  # two lines, and how far from each other
+    for i, a in enumerate(blocks):
+        for j in range(i + 1, len(blocks)):
+            b = blocks[j]
+            more = GROUPS - 1.0 if projects and (a.project.casefold() or a.key) != (b.project.casefold() or b.key) else 0.0
+            wants = ((a.wide + b.wide) / 2 + GAP + more * (a.air[0] + b.air[0]), (a.tall + b.tall) / 2 + GAP + more * (a.air[1] + b.air[1]))
+            shares = [abs(now[i][way] - now[j][way]) / wants[way] if lines[way][i] != lines[way][j] else 0.0 for way in (0, 1)]
+            if not max(shares):
+                return None
+            way = 0 if shares[0] >= shares[1] else 1
+            pair = min(lines[way][i], lines[way][j]), max(lines[way][i], lines[way][j])
+            apart[way][pair] = max(apart[way].get(pair, 0.0), wants[way])
+    yield
+    where = []
+    for way in (0, 1):
+        many = max(lines[way]) + 1
+        near, far = [0.0] * many, [0.0] * many  # as near the first line as can be, and as near the last: between the two
+        for (one, two), much in sorted(apart[way].items(), key=lambda it: it[0][1]):
+            near[two] = max(near[two], near[one] + much)
+        for (one, two), much in sorted(apart[way].items(), key=lambda it: -it[0][0]):
+            far[one] = max(far[one], far[two] + much)
+        where.append([(a + max(near) - b) / 2 for a, b in zip(near, far, strict=True)])
+    return {b.key: (where[0][lines[0][i]], where[1][lines[1][i]]) for i, b in enumerate(blocks)}
 
 
 def whole(kind: str, each: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], talks: Mapping[tuple[str, str], int] | None = None,
-          size: Spot = (1200.0, 760.0), ranks: Mapping[str, int] | None = None, along: bool = False) -> dict[str, Spot]:
+          size: Spot = (1200.0, 760.0), ranks: Mapping[str, int] | None = None, along: bool = False,
+          names: Names | None = None, room: int = USUAL, still: bool = False) -> dict[str, Spot]:
     """Where everyone goes for one of WHOLE, in a window of this size: each, the shape of every team (SUITS, KEPT, or one
     of spaceformation.SHAPES). ranks: how soon each wants you (Block.rank). Those pinned stay, unless they are taken along:
-    only those who go are told."""
-    return drained(steps(kind, each, at, dots, talks, size, ranks, along))
+    only those who go are told. names: how wide each team's name is on the screen, near by and far out.
+    room: which of ROOMS. still: they stand so already, and only draw apart or together."""
+    return drained(steps(kind, each, at, dots, talks, size, ranks, along, names, room, still))
 
 
 def steps(kind: str, each: str, at: Mapping[str, Spot], dots: Mapping[str, Dot], talks: Mapping[tuple[str, str], int] | None = None,
-          size: Spot = (1200.0, 760.0), ranks: Mapping[str, int] | None = None, along: bool = False) -> Generator[None, None, dict[str, Spot]]:
+          size: Spot = (1200.0, 760.0), ranks: Mapping[str, int] | None = None, along: bool = False,
+          names: Names | None = None, room: int = USUAL, still: bool = False) -> Generator[None, None, dict[str, Spot]]:
     """The same a little at a time: it stops for others a millisecond or so after it went on."""
     ranks, talks = ranks or {}, talks or {}
     staying = set() if along else {dots[k].team for k in at if dots[k].team and dots[k].pinned is not None}
@@ -566,64 +639,90 @@ def steps(kind: str, each: str, at: Mapping[str, Spot], dots: Mapping[str, Dot],
     goes = {k: spot for k, spot in at.items() if k not in held}
     if not goes:
         return round_them
-    laid: dict[tuple[str, float], tuple[float, list[Block], Places]] = {}
-    airy = CLOSE if kind == "tight" else 1.0
+    laid: dict[tuple[str, float, float], tuple[float, list[Block], Places]] = {}
+    has = ROOMS[room]
+    airy = has.air * (CLOSE if kind == "tight" else 1.0)
     shapes = (each,) if each else SUITED.get(kind, (KEPT, "grid"))
 
-    def lay(shape: str, far: float) -> Generator[None, None, float]:
-        """Laid as seen from so far out: how far out it takes to see all of it."""
-        if (shape, far) in laid:
-            return laid[shape, far][0]
-        t = told_of(shape, goes, dots, talks, size, ranks, far, mirrored=not each, airy=airy)
+    def lay(shape: str, far: float, seen: float, named: float = 0.0) -> Generator[None, None, float]:
+        """Laid as seen from so far out, the teams themselves as from far: how far out it takes to see all of it."""
+        if (shape, far, seen) in laid:
+            return laid[shape, far, seen][0]
+        t = told_of(shape, goes, dots, talks, size, ranks, far, seen, mirrored=not each, airy=airy, names=names, named=named)
         yield
-        places = yield from LAID[kind](t)
+        places = (yield from opened(t, kind == "projects")) if still else None
+        if places is None:
+            places = yield from LAID[kind](t)
         blocks = [*t.teams, *t.lone, *t.you]
         left, top, right, bottom = extent(blocks, places)
         x0, y0 = (left + right) / 2, (top + bottom) / 2
-        laid[shape, far] = share(right - left, bottom - top, size), blocks, {k: (x - x0, y - y0) for k, (x, y) in places.items()}
-        return laid[shape, far][0]
+        needs = share(right - left, bottom - top, size)
+        laid[shape, far, seen] = needs, blocks, {k: (x - x0, y - y0) for k, (x, y) in places.items()}
+        return needs
 
-    def fitted() -> Generator[None, None, tuple[tuple[str, float], float]]:
+    def nearest(shape: str, whole_words: bool) -> Generator[None, None, tuple[tuple[str, float, float], float]]:
+        """From how far out all of it is seen as it is laid for just that; FAR_MOST at the most."""
+        near, seen = 1.0, FAR_MOST
+        needs = yield from lay(shape, seen if whole_words else 1.0, seen)
+        if needs > seen and not whole_words:  # nor so: the words at its edge wait too, the names have their room
+            needs = yield from lay(shape, 1.0, 1.0, FAR_MOST)
+            for half in (1.6, 1.4, 1.2):
+                if (now := (yield from lay(shape, 1.0, half, FAR_MOST))) <= FAR_MOST:
+                    return (shape, 1.0, half), now
+            return (shape, 1.0, 1.0), needs
+        if needs > seen:
+            return (shape, seen, seen), needs
+        for _ in range(STEPS):
+            half = (near + seen) / 2
+            if (yield from lay(shape, half if whole_words else 1.0, half)) <= half:
+                seen = half
+            else:
+                near = half
+        return (shape, seen if whole_words else 1.0, seen), seen
+
+    def fitted() -> Generator[None, None, tuple[tuple[str, float, float], float]]:
         """Which of them, laid for the zoom it is seen at, and how far out that is."""
-        best_of, least = (KEPT, 1.0), math.inf
+        best_of, least = (KEPT, 1.0, 1.0), math.inf
         for shape in shapes:
             # seen from farther out the words are larger on the ground: the nearest zoom at which all of it fits so
-            near, far = 1.0, 1.0
-            needs = yield from lay(shape, 1.0)
-            if needs > 1.0 and (yield from lay(shape, FAR_MOST)) <= FAR_MOST:
-                far = FAR_MOST
-                for _ in range(STEPS):
-                    half = (near + far) / 2
-                    if (yield from lay(shape, half)) <= half:
-                        far = half
-                    else:
-                        near = half
-                needs = far
-            elif needs > FEW:
-                far = FAR_MOST
-                for _ in range(STEPS if needs < CROWD else 0):
-                    half = (near + far) / 2
-                    if (yield from lay(shape, half)) <= CROWD:
-                        near = half
-                    else:
-                        far = half
-                far, needs = near, laid[shape, near][0]
+            way, needs = (shape, 1.0, 1.0), (yield from lay(shape, 1.0, 1.0))
+            if needs > 1.0:
+                way, needs = yield from nearest(shape, True)
+                if needs > FAR_MOST:  # not with every word: some of a team's own wait till you come closer
+                    way, needs = yield from nearest(shape, False)
             if needs * (BETTER if best_of in laid else 1.0) < least:
-                best_of, least = (shape, far), needs
+                best_of, least = way, needs
         return best_of, least
 
-    if airy > MANY:
+    wanted = airy
+    for part in LESS:  # less round each team, before the words get too small
+        airy, out = wanted * part, FEW if part == 1.0 else has.out
+        laid.clear()
+        needs = math.inf
         for shape in shapes:
-            yield from lay(shape, 1.0)
-        if min(needs for needs, _, _ in laid.values()) > 1.0:
-            airy = MANY
-            laid.clear()
+            needs = min(needs, (yield from lay(shape, 1.0, out)))
+        if needs <= out:
+            break
     best_of, least = yield from fitted()
+    if best_of[1] < best_of[2]:  # some words would wait: rather every word and less between them, where that is enough
+        kept = dict(laid)
+        for less in (LESS[-1], *(p for p in LESS[1:-1] if p < part)):  # the least of it first: with that they may not fit either
+            airy = wanted * less
+            laid.clear()
+            closer, near = yield from fitted()
+            if closer[1] == closer[2] and near <= has.out:
+                best_of, least, kept = closer, near, dict(laid)
+                if less != LESS[-1]:
+                    break
+            elif less == LESS[-1]:
+                break
+        laid.clear()
+        laid.update(kept)
     _, blocks, places = laid[best_of]
     if not held and kind != "tight":
-        out_by = least if least > 1.0 else max(least, 1.0 / NEAR_ENOUGH)
-        places = spread(blocks, places, (size[0] * out_by, size[1] * out_by))
-    clear_of(blocks, places, held, dots, best_of[1], size)
+        out_by = least if least > 1.0 else max(least, 1.0 / has.near)
+        places = spread(blocks, places, (size[0] * out_by, size[1] * out_by), has.spread)
+    clear_of(blocks, places, held, dots, best_of[2], size)
     return round_them | {k: (places[b.key][0] + x, places[b.key][1] + y) for b in blocks for k, (x, y) in b.at.items()}
 
 

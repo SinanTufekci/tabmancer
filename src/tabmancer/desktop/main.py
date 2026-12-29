@@ -206,7 +206,7 @@ from .rail import Rail, TokensPanel
 from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacearrange import NAMES as WHOLE_NAMES
-from .spacearrange import Ahead
+from .spacearrange import Ahead, RoomSlide, load_room
 from .spacebubble import AnswerCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .spacemessages import notes_to_you
@@ -982,7 +982,9 @@ class MainWindow(QMainWindow):
         self.canvas.bottom_hud.new_team.connect(self.new_team)
         self.canvas.bottom_hud.search.connect(self.find_words)
         self.canvas.zoom_hud.physics.connect(self.open_canvas_physics)
+        self.teams.space.room = load_room()
         self.ahead = Ahead(self.teams.space, self)  # the arrangements of the whole space, for its panel and its menu
+        self.room_slide = RoomSlide(self.teams.space, self.ahead, self)
         self.arrange_panel: ArrangePanel | None = None
         self.canvas.zoom_hud.arrange.connect(self.open_canvas_arrange)
         self.canvas.bottom_hud.wrapped.connect(self.wrapped_key)
@@ -5031,21 +5033,24 @@ class MainWindow(QMainWindow):
             panel.looked.connect(self.canvas_look_at)
             panel.chosen.connect(self.canvas_whole)
             panel.back_asked.connect(partial(self.canvas_whole, BACK))
+            panel.roomed.connect(self.room_slide.to)
+            panel.room_kept.connect(self.room_slide.let_go)
         over = canvas.height() - canvas.zoom_hud.y() if canvas.zoom_hud.isVisibleTo(canvas) else 60
         self.arrange_panel.open_at(QRect(canvas.mapToGlobal(QPoint(0, 0)), canvas.size()), over,
                                    sum(n.pinned for n in space.space.alive()), space.can_unarrange())
 
     def canvas_look_at(self, kind: str | None) -> None:
         """An arrangement under the pointer, on the map till it leaves."""
-        self.teams.space.try_whole(None if kind is None else self.ahead.of(kind))
+        self.room_slide.look(kind or "")
 
     def canvas_whole(self, kind: str) -> None:
         """The whole space arranged (one of spacewhole.WHOLE), or as it was before (BACK)."""
         space = self.teams.space
+        self.room_slide.drop()
         if kind == BACK:
             if space.unarrange():
                 self.say("The space as it was.", 3)
-        elif space.arrange_whole(self.ahead.of(kind)):
+        elif space.arrange_whole(self.ahead.of(kind), kind):
             self.say(f"{WHOLE_NAMES[kind]}. Drag anyone on from there; Ctrl+Z puts it back.", 4)
 
     def canvas_whole_menu(self, menu: actmenu.Menu) -> None:

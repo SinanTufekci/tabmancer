@@ -710,6 +710,7 @@ def test_the_whole_space_is_arranged_from_the_bar_the_menu_and_the_palette(qapp,
     panel = win.arrange_panel
     assert panel.isVisible() and not panel.back.isEnabled()
     panel.maps.look_at("rows")
+    win.ahead.of("rows")  # shown once it is worked out
     assert space.tried is not None and not moved()
     panel.close()
     assert space.tried is None and not moved() and not win.canvas_steps
@@ -725,6 +726,7 @@ def test_the_whole_space_is_arranged_from_the_bar_the_menu_and_the_palette(qapp,
     acts = {a.text().partition("\t")[0]: a for a in whole.actions()}
     assert not acts["As it was"].isEnabled()
     whole.hovered.emit(acts["Columns"])
+    win.ahead.of("columns")
     assert space.tried is not None
     whole.aboutToHide.emit()  # a menu goes before what was picked in it is done
     acts["Columns"].trigger()

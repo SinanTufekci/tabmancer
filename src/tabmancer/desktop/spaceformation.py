@@ -34,7 +34,8 @@ TRIES = 56  # spots a member tries in its cloud, each round
 ROUNDS = 3  # a cloud's rounds after everyone has a first place
 PASSES = 160
 SHAPE_PAD = 12.0  # between two heads' boxes in a shape
-BESIDE = 5.0  # and between a shape and those of others
+BESIDE = 5.0  # and between a shape and those of others, where there is no room for more
+NEARBY = 16  # rings a shape looks for free ground in with all its room, then with half of it, then as near as BESIDE
 TITLE = 24.0  # the room a team's name takes over its heads
 NAME_HALF = 100.0  # and to each side of its middle, where the words after it are as long as they mostly are
 RING_MOST, FAN_MOST, TREE_MOST = 16, 7, 6  # more members than this: a second ring, arc, row
@@ -643,9 +644,11 @@ def titled(at: Mapping[str, Spot], dots: Mapping[str, Dot]) -> dict[str, Dot]:
 
 
 def in_shape(shape: str, team: str, at: Mapping[str, Spot], dots: Mapping[str, Dot],
-             talks: Mapping[tuple[str, str], int] | None = None) -> dict[str, Spot]:
+             talks: Mapping[tuple[str, str], int] | None = None, air: Spot = (0.0, 0.0), apart: float = 0.0) -> dict[str, Spot]:
     """Where a team's heads go for a shape: about where the team is, or on the nearest free ground, nobody else moved.
-    Those pinned stay; a lead pinned has the shape round it. Only those who go are told."""
+    Those pinned stay; a lead pinned has the shape round it. Only those who go are told.
+    air: what is to be clear between it and other teams, across and down; apart: their heads so many times farther off
+    than its own are from each other. Half of it, or none, where there is no such ground near."""
     mates = {k: dots[k] for k in at if dots[k].team == team}
     goes = {k for k, dot in mates.items() if dot.pinned is None}
     lead = next((k for k, dot in mates.items() if dot.lead), None)
@@ -665,24 +668,34 @@ def in_shape(shape: str, team: str, at: Mapping[str, Spot], dots: Mapping[str, D
         return new
     others, own = titled(there, dots), titled(new, mates)
     boxes = [(spot, others[k]) for k, spot in there.items()]
+    between = max((min(math.dist(a, b) for j, b in new.items() if j != k) for k, a in new.items()), default=0.0) if len(new) > 1 else 0.0
 
-    def free(dx: float, dy: float) -> bool:
-        return not any(overlap((x + dx, y + dy), own[k], spot, dot, BESIDE) for spot, dot in boxes for k, (x, y) in new.items())
+    def free(dx: float, dy: float, much: float) -> bool:
+        for spot, dot in boxes:
+            other = bool(dot.team)  # a lone one may stand nearer
+            wide, tall = (air[0] * much, air[1] * much) if other else (0.0, 0.0)
+            wider = replace(dot, half=dot.half + wide, above=dot.above + tall, below=dot.below + tall) if other and much else dot
+            for k, (x, y) in new.items():
+                here = x + dx, y + dy
+                if overlap(here, own[k], spot, wider, BESIDE) or other and much and math.dist(here, spot) < between * apart * much:
+                    return False
+        return True
 
     round_them = hull(list(new.values()))
-    for rings, alone in ((range(16), True), (range(160), False)):  # nobody else among them, if that is not far off
+    tries = [(range(NEARBY), True, 1.0), (range(NEARBY), True, 0.7)] if air[0] or apart else []
+    for rings, alone, much in (*tries, (range(NEARBY), True, 0.0), (range(160), False, 0.0)):  # nobody else among them, if that is not far off
         for ring in rings:
             turns = max(1, 6 * ring)
             for i in range(turns):
                 turn = 2 * math.pi * i / turns
                 dx, dy = ring * 22.0 * math.cos(turn), ring * 18.0 * math.sin(turn)
-                if free(dx, dy) and not (alone and any(within((x - dx, y - dy), round_them) for (x, y), _ in boxes)):
+                if free(dx, dy, much) and not (alone and any(within((x - dx, y - dy), round_them) for (x, y), _ in boxes)):
                     return {k: (x + dx, y + dy) for k, (x, y) in new.items()}
     return new
 
 
 def all_in_shape(shape: str, at: Mapping[str, Spot], dots: Mapping[str, Dot],
-                 talks: Mapping[tuple[str, str], int] | None = None) -> dict[str, Spot]:
+                 talks: Mapping[tuple[str, str], int] | None = None, air: Spot = (0.0, 0.0), apart: float = 0.0) -> dict[str, Spot]:
     """Every team in a shape of its own, the largest first, each on free ground; the lone ones and you stay."""
     teams: dict[str, int] = {}
     for key in at:
@@ -693,7 +706,7 @@ def all_in_shape(shape: str, at: Mapping[str, Spot], dots: Mapping[str, Dot],
     for i, team in enumerate(waiting):
         later = set(waiting[i + 1:])  # they find their own ground after it: only their pinned are in its way
         now = {k: out.get(k, spot) for k, spot in at.items() if dots[k].team not in later or dots[k].pinned is not None}
-        out |= in_shape(shape, team, now, dots, talks)
+        out |= in_shape(shape, team, now, dots, talks, air, apart)
     return out
 
 
