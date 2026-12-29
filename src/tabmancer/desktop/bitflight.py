@@ -4,6 +4,7 @@ wall, turns in time, and can never go through one. All in pixels and seconds, fo
 
 from __future__ import annotations
 
+import itertools
 import math
 from bisect import bisect_right
 from collections.abc import Callable
@@ -100,6 +101,22 @@ class Plan:
         times -= STEP * (turned[-1] - math.tau) / (turned[-1] - turned[-2])
         return self._add(Piece(act, times, where, True, heading, 1.3), (x, y), (vx, vy))
 
+    def follow(self, curve: Callable[[float], Spot], pace: Callable[[Spot], float], act: str, roll: Callable[[Now], float] | None = None,
+               burn: float = 0.0) -> Plan:
+        """Along a curve (from 0 to 1), as fast as pace says for each place of it."""
+        many = 400
+        spots = [curve(n / many) for n in range(many + 1)]
+        times = [0.0]
+        for a, b in itertools.pairwise(spots):
+            times.append(times[-1] + math.dist(a, b) / max(40.0, (pace(a) + pace(b)) / 2))
+
+        def where(s: float) -> Spot:
+            n = min(many - 1, max(0, bisect_right(times, s) - 1))
+            return curve((n + (s - times[n]) / max(1e-9, times[n + 1] - times[n])) / many)
+        (x0, y0), (x1, y1) = spots[-2:]
+        quick = pace(spots[-1]) / max(1e-9, math.dist(spots[-2], spots[-1]))
+        return self._add(Piece(act, times[-1], where, True, roll, burn), spots[-1], ((x1 - x0) * quick, (y1 - y0) * quick))
+
     def flight(self, roll: float = 0.0) -> Flight:
         return Flight(self.pieces, roll)
 
@@ -132,7 +149,7 @@ class Flight:
     def moment(self, t: float) -> Now:
         n = min(len(self.pieces) - 1, bisect_right(self.starts, max(0.0, t)) - 1)
         piece, s = self.pieces[n], min(max(0.0, t - self.starts[n]), self.pieces[n].long)
-        h = min(1e-3, piece.long / 8)
+        h = min(8e-3, piece.long / 8)
         m = min(max(s, h), piece.long - h)
         a, b, c = piece.where(m - h), piece.where(m), piece.where(m + h)
         speed = ((c[0] - a[0]) / (2 * h), (c[1] - a[1]) / (2 * h))
