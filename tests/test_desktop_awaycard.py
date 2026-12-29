@@ -236,7 +236,7 @@ def test_it_rises_with_motion_and_stands_at_once_without(over):
 @pytest.mark.parametrize("ratio", [1.0, 1.25, 1.5, 2.0])
 def test_what_got_stuck_is_an_open_square_and_what_is_done_a_full_one(ratio):
     marks = Mark(100.0, "a", "one", "", STUCK), Mark(100.0, "b", "two", "", DONE)
-    strip = awaycard.Strip(awaysum.Strip(1, (awaysum.Column(0.0, marks[:1]), awaysum.Column(3600.0, marks[1:]))), {"b": "#4db6ac"})
+    strip = awaycard.Strip(awaysum.Strip(1, (awaysum.Column(0.0, HOUR, marks[:1]), awaysum.Column(HOUR, 2 * HOUR, marks[1:]))), {"b": "#4db6ac"})
     image = QImage(round(200 * ratio), round(60 * ratio), QImage.Format.Format_ARGB32_Premultiplied)
     image.setDevicePixelRatio(ratio)
     image.fill(0)
