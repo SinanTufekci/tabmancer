@@ -101,6 +101,44 @@ def test_nobody_stands_on_another_and_the_words_have_room(kind, teams):
                 assert not on_another(new, dots, far_of(new, dots, size))
 
 
+def teams_apart(new, dots):
+    """How much farther a team's nearest neighbour of another team is than its own heads are from each other: the least."""
+    teams = {}
+    for key, spot in new.items():
+        if dots[key].team:
+            teams.setdefault(dots[key].team, []).append(spot)
+    own = {t: max(min(math.dist(a, b) for b in at if b != a) for a in at) for t, at in teams.items()}
+    return {(a, b): min(math.dist(x, y) for x in teams[a] for y in teams[b]) / max(own[a], own[b]) for a, b in combinations(teams, 2)}
+
+
+@pytest.mark.parametrize("kind", W.WHOLE)
+def test_teams_stand_farther_from_each_other_than_their_own_heads(kind):
+    for teams, size in ((3, "usual"), (6, "wide"), (12, "wide")):
+        at, dots, talks, ranks = world(teams, 6)
+        apart = teams_apart(W.whole(kind, W.SUITS, at, dots, talks, SIZES[size], ranks), dots)
+        assert min(apart.values()) > (1.05 if kind == "tight" else 1.12), teams
+
+
+def test_the_teams_of_a_project_stand_nearer_than_others():
+    at, dots, talks, ranks = world(4, 0)
+    dots = {k: F.replace(d, project="one" if d.team in ("t0", "t1") else d.team) for k, d in dots.items()}
+    apart = teams_apart(W.whole("projects", W.SUITS, at, dots, talks, SIZES["wide"], ranks), dots)
+    assert apart["t0", "t1"] < min(much for pair, much in apart.items() if pair != ("t0", "t1"))
+
+
+def test_a_few_teams_use_the_room_there_is(monkeypatch):
+    at, dots, talks, ranks = world(3, 4)
+
+    def covered():
+        boxes = boxes_at(W.whole("grid", W.SUITS, at, dots, talks, SIZES["wide"], ranks), dots, 1.0).values()
+        return (max(b[2] for b in boxes) - min(b[0] for b in boxes)) * (max(b[3] for b in boxes) - min(b[1] for b in boxes))
+
+    out = covered()
+    assert out <= SIZES["wide"][0] * SIZES["wide"][1]
+    monkeypatch.setattr(W, "SPREAD_MOST", 1.0)
+    assert out > 1.2 * covered()
+
+
 @pytest.mark.parametrize("each", (W.KEPT, *F.SHAPES))
 def test_each_team_gets_its_shape_with_it(each):
     at, dots, talks, ranks = world(5, 6)
