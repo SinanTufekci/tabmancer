@@ -790,8 +790,11 @@ class Drawing:
             _fill(p, part, colour)
 
     def ghost(self, p: QPainter) -> None:
-        """A closed tab's ghost, behind it."""
+        """A closed tab's ghost, behind it, and never behind its staff's flame."""
         f, behind = self.f, -1 if self.f.turn % 360 < 180 else 1
+        if self.staff > 0.3:
+            at, part = self.flame_at()
+            behind = -1 if part.map(at).x() > 55 else 1
         self.on(p, QTransform.fromTranslate(0, -f.lift))
         shut = f.lids is not None and f.lids[0].thick > 1 and f.lids[0].bow < 0
         ghost(p, 55 + behind * 57, (38 if shut or f.sitting else 27) + 2.2 * math.sin(f.bob), f.bob, shut, behind * 7, f.ghost)

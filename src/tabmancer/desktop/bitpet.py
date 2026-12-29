@@ -113,7 +113,7 @@ CELL = bitfine.CELL  # the window's Bit: its own box is 66x48 (bitart.size), its
 RENDER_SCALE = 2.0  # a picture for no one screen: twice as sharp as it is large
 SPRITE_W, SPRITE_H = bitart.size(CELL)
 KNEEL = {0.5: 13, 1.0: 24}  # and of a landing on its knee: from some way up, and from high
-KNEEL_FROM, KNEEL_FULL = 18.0, 55.0  # octant pixels it came down at least
+KNEEL_FROM, KNEEL_FULL = 24.0, 55.0  # octant pixels it came down at least
 KNEELS = True
 FLUNG = -0.35  # its cape is blown up past its head only as it falls: otherwise so far at the most
 LAND_FRAMES = 7  # frames of landing squash & rebound after a hop or drop (not in calm / motion off)
@@ -487,7 +487,7 @@ class Life:
         self.land_for, self.land_cool = LAND_FRAMES, 0.0  # how long this landing is, and how much of a show
         self.high_at = 0.0  # the highest it was in this flight or fall
         self.riding = self.winging = 0.0  # how far it is on its staff, or on its wings
-        self.siding, self.facing_to, self.heading = 1.0, 1, 0.0  # which way its staff points under it, and how far over it is
+        self.siding, self.facing_to, self.tipped = 1.0, 1, 0.0  # which way its staff points under it, and how far over it is
         self.aiming = 0.0
         self.land_impact = 1.0  # scales landing squash & dust intensity (drops, throws, landings)
         self.drag_swing = 0.0  # spring-damper horizontal pendulum angle while dragged
@@ -1846,7 +1846,7 @@ class Life:
 
     def roll(self) -> float:
         """How far over it is drawn in its flight: as the flight has it, or lying along its staff."""
-        return self.heading if bitfine.FLIGHT == "staff" and self.riding > 0 else self.flight.roll if self.flight is not None else 0.0
+        return self.tipped if bitfine.FLIGHT == "staff" and self.riding > 0 else self.flight.roll if self.flight is not None else 0.0
 
     def carry(self, dt: float) -> None:
         """On trial (bitfine.FLIGHT): onto its staff or its wings and off them, and which way both point."""
@@ -1871,8 +1871,8 @@ class Life:
             to = along if round_ or act in ("glide", "boost", "slow", "turn", "brake") and speed > 0.8 else max(-24.0, min(24.0, along)) if abs(along) < 90 else 0.0
         if act in ("cut", "relight", "cork", "barrel", "peek") and self.flight is not None:
             to = self.flight.roll
-        off = (to - self.heading + 180) % 360 - 180
-        self.heading = (self.heading + off * min(1.0, dt * (13 if round_ else 9)) + 180) % 360 - 180
+        off = (to - self.tipped + 180) % 360 - 180
+        self.tipped = (self.tipped + off * min(1.0, dt * (13 if round_ else 9)) + 180) % 360 - 180
         aim = 0.0
         if self.winging > 0 and speed > 0.3:  # its staff towards where it goes, as far as its head leaves room
             over = math.degrees(math.atan2(self.vel_x, -self.vel_y)) - (self.flight.roll if self.flight is not None else 0.0)
@@ -2451,6 +2451,7 @@ class Glow(QWidget):
         self.drop_from = QPoint()  # Bit's feet in the window while held (for subtle vertical drop guide)
         self.colour = QColor(look.ACCENT)
         self.level = 0.0
+        self.shed = 0  # every third square is the lighter one
         self.puffs: list[list[float]] = []  # world-space smoke/sparks: [x, y, r, alpha, vx, vy, kind]
         self.trails: list[list[float]] = []  # its flames' lines, and speed streaks: [x0, y0, x1, y1, alpha, width, kind, sooner]
         self.blows: list[tuple[stafflight.Thrown, float, float, list[float]]] = []  # its staff's foot on a floor: what jumps, where, for how long now
@@ -2546,7 +2547,8 @@ class Glow(QWidget):
         rad = 2.4 if spirit else 2.3 if rose else (2.1 if bright else 3.2)
         alpha = 225.0 if bright else 118.0
         if spirit:
-            alpha = 225.0 + len(self.puffs) % 3
+            self.shed = (self.shed + 1) % 3
+            alpha = 225.0 + self.shed
         self.puffs.append([x, y, rad, alpha, vx, vy, kind])
         box = self._puff_box(x, y, rad)
         self._puff_rect = box if self._puff_rect.isNull() else self._puff_rect.united(box)
@@ -3061,6 +3063,7 @@ class Pet(QWidget):
         self._pet_cooldown_t = 0.0
         self.stepped = self.owed = 0.0  # when the last frame was (perf_counter), and what the air is behind (a flight's are shorter)
         self.sparked = -1
+        self.shed_at: QPointF | None = None
         self.burnt: list[QPointF] = []  # where its flames ended last frame: their lines go on from there
         self.lent: set[str | int] = set()  # who shows Bit instead of the window now (lend)
         self.borrowers: set[int] = set()  # those whose end is listened for (borrower_gone)
@@ -4171,12 +4174,18 @@ class Pet(QWidget):
         """Squares that stay behind in the air: under its feet, or from its staff's end."""
         life = self.life
         beat, over = life.beat, math.radians(life.roll() + (life.posed.lean if life.posed is not None and life.flight is None else 0.0))
-        if beat == self.sparked or beat % (2 if thrust > 0.82 else 4):
+        if beat == self.sparked:
             return
         self.sparked = beat
         across, down = (-life.siding * 31, 11.0) if bitfine.FLIGHT == "staff" else (life.rng.uniform(-9, 9), 27.0)
-        x, y = across * math.cos(over) - down * math.sin(over), across * math.sin(over) + down * math.cos(over)
-        self.stage.glow.puff(at.x() + x, at.y() + y, life.rng.uniform(-0.35, 0.35), 0.25 + life.rng.uniform(0, 0.4), spirit=True)
+        end = at + QPointF(across * math.cos(over) - down * math.sin(over), across * math.sin(over) + down * math.cos(over))
+        was, self.shed_at = self.shed_at, end
+        far = math.dist((was.x(), was.y()), (end.x(), end.y())) if was is not None else 0.0
+        many = min(4, max(int(thrust > 0.82 and beat % 2 == 0 or beat % 4 == 0), int(far / 9))) if far < 90 else 0
+        for i in range(many):  # close together, however fast it goes
+            one = end + (was - end) * (i / many)
+            self.stage.glow.puff(one.x() + life.rng.uniform(-2.5, 2.5), one.y() + life.rng.uniform(-2.5, 2.5), life.rng.uniform(-0.35, 0.35),
+                                 0.2 + life.rng.uniform(0, 0.4), spirit=True)
 
     def burn(self, thrust: float, burnt: list[QPointF]) -> None:
         """What its two flames leave in the air this frame. Under way: a line behind each, which cools as it thins out
