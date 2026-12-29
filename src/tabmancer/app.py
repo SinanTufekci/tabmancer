@@ -666,7 +666,7 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         Binding("X", "toggle_hidden", "Show hidden", show=False),  # the status line says it when any are
         Binding("comma", "settings", "CLIs", show=False),
         Binding("t", "cycle_theme", "Theme", show=False),
-        Binding("b", "toggle_mascot", "Bit", show=False),
+        Binding("b", "toggle_mascot", "Tabmancer", show=False),
         Binding("V", "toggle_split", "Split"),
         Binding("escape", "back", "Quit", show=False),
         Binding("q", "quit", "Quit"),
@@ -2485,8 +2485,8 @@ class SessionPicker(sixel.SixelHost, App[list[str]]):
         now = "away" if bit.has_class("hidden") else "calm" if bit.calm else "pixels" if bit.picture else "blocks"
         way = ways[(ways.index(now) + 1) % len(ways)]
         self.show_mascot(way)
-        said = {"pixels": "Bit in real pixels.", "calm": "Bit, calm: fewer moves, no confetti.",
-                "blocks": "Bit in block characters.", "away": "Bit is away: b brings it back."}[way]
+        said = {"pixels": "Tabmancer in real pixels.", "calm": "Tabmancer, calm: fewer moves, no confetti.",
+                "blocks": "Tabmancer in block characters.", "away": "Tabmancer is away: b brings it back."}[way]
         saved = merge_json("config.json", mascot=way)
         self.notify(said if saved else f"{said} {NOT_SAVED}", timeout=3 if saved else 8)
 

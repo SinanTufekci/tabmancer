@@ -350,12 +350,14 @@ class Paper:
     def _caption(self) -> str:
         names = [name for k in self.posed if (name := self.story.called(self.story.cast[k]))]
         if len(names) < 2:
-            return f"{names[0]}. Photo: Bit" if names else self.words.caption
-        words = f"From the left: {', '.join(names)}. Photo: Bit"
+            return f"{names[0]}. Photo: Tabmancer" if names else self.words.caption
+        words = f"From the left: {', '.join(names)}. Photo: Tabmancer"
         for told in range(min(len(names) - 1, 2), 0, -1):  # long names: not all of them, but to be read
             if said_wide(words, 21) <= 1.2 * PHOTO_W:
                 break
-            words = f"From the left: {', '.join(names[:told])} and {('one', 'two', 'three')[len(names) - told - 1]} more. Photo: Bit"
+            words = f"From the left: {', '.join(names[:told])} and {('one', 'two', 'three')[len(names) - told - 1]} more. Photo: Tabmancer"
+        if said_wide(words, 21) > 1.5 * PHOTO_W:  # still too long to be read: the photographer goes unnamed
+            words = words.removesuffix(" Photo: Tabmancer")
         return words
 
     # --- the page ---------------------------------------------------------------------------------------------------------------

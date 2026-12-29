@@ -114,7 +114,7 @@ An account is a Claude account in one organisation: the same email in your perso
 in a Team is two accounts, listed with the organisation's name. Limits are per account, and
 each reading is kept with the account it was read on. Beside each account `A` says how its limits
 stood when last read (`session 100% · opens 16:00 · week 40% · read 2h ago`, in red while one is
-full), and `c` lists the same for the other accounts. At a limit, Bit and the
+full), and `c` lists the same for the other accounts. At a limit, Tabmancer, the robot, and the
 desktop note say whether another account has room (`… has room (session 12%, 45m ago): A to
 switch`) or all are full, and which opens first. Nothing switches by itself.
 
@@ -132,7 +132,7 @@ session's Chrome tools may fail until the extension is signed in with the new ac
 Either way a closed session opens in a new tab, and an open one gets the prompt in its own
 tab, as if you had typed it there: on Windows it goes into that tab's console, and no window
 comes to the front. Only the process Claude Code lists for that session gets it, and its tab
-is never closed. Where the prompt cannot be typed in (not on Windows, say), Bit says which
+is never closed. Where the prompt cannot be typed in (not on Windows, say), Tabmancer says which
 sessions to continue by hand. When the top bar's last reading shows room on your plan,
 continuing now is offered first. Auto-continue tells Claude what stopped the session (a
 shutdown, a usage limit or a dropped connection), unless you set a prompt of your own.
@@ -218,7 +218,7 @@ what you can do with it, with its face at the top; a line that can do nothing no
 | `A` | your Claude accounts, their plans and limits: sign in with another ([above](#another-account)) |
 | `,` | which CLIs to list: Claude Code, Codex, Antigravity |
 | `t` | in the terminal dashboard: next colour theme (remembered) |
-| `b` | Bit lively, calm, or away; in the terminal dashboard also in block characters (remembered) |
+| `b` | Tabmancer lively, calm, or away; in the terminal dashboard also in block characters (remembered) |
 | `V` | in the terminal dashboard: the preview beside the list or under it (remembered); the window's panels drag, split and float instead |
 | `Tab` | move between the Projects rail and the sessions |
 | `q`, `Esc` | quit (`Esc` first clears the filter, then a lane's) |
@@ -343,7 +343,7 @@ counts, and the other says so.
 
 This works for Claude Code sessions that tabmancer opened (a team's members and new sessions) since the version that
 brought it. A session you opened by hand, one that was open before, a background one, and Antigravity and Codex
-sessions are answered in their tab: the click takes you there, and Bit says why. Permissions (the red `!`) are given in
+sessions are answered in their tab: the click takes you there, and Tabmancer says why. Permissions (the red `!`) are given in
 the tab too, unless you switch on what follows.
 
 ### Allowing or refusing from the List and Space
@@ -398,7 +398,7 @@ tab, or put it away.
 like a question, and waits beside the ring as a small block, with a red edge when it needs something. Answer it and it goes back
 behind your message. A click on the ring opens the inbox. With little motion the blocks only stand there.
 
-A session whose note needs something counts among those that need you, on the bar, on the taskbar and for Bit, until you have
+A session whose note needs something counts among those that need you, on the bar, on the taskbar and for Tabmancer, until you have
 read it; never twice. The inbox's own number stays until you have dealt with it. A note that only tells you counts there alone,
 until it is read.
 
@@ -455,33 +455,33 @@ nobody is in to read it yet.
 Views ▸ Reduce motion counts here. With **Calm** nothing travels: the way and the receiver light up
 for a moment. With **No motion** no message is shown on its way. The unread mail stays in both.
 
-## Bit in the window
+## Tabmancer in the window
 
-In the window, Bit walks on floors: each panel's title strip (it stands in the strip, never over
+In the window, Tabmancer walks on floors: each panel's title strip (it stands in the strip, never over
 what the panel shows) and the window's bottom, just above the key bar. It strolls along the one
 it is on and now and then hops onto a neighbouring panel's; when a panel closes under it, it
-falls to the next floor below. A strip narrower than Bit is a floor for its quiet moves only (it
+falls to the next floor below. A strip narrower than Tabmancer is a floor for its quiet moves only (it
 does not call or cheer there: it hops to a wider floor first), and one narrower still is none.
-What Bit says, who acts and what a key just did, is a bubble over it (under it when the window's
+What Tabmancer says, who acts and what a key just did, is a bubble over it (under it when the window's
 top is too near), wherever it stands; who acts when another window does or none does stays in it
-until that changes or a click on Bit puts it away. A bubble about sessions has their faces: a click on it goes to the one
-whose face is under it, and it stays while the pointer is on it. **Right-click Bit ▸ Speech** says what it speaks of:
+until that changes or a click on Tabmancer puts it away. A bubble about sessions has their faces: a click on it goes to the one
+whose face is under it, and it stays while the pointer is on it. **Right-click Tabmancer ▸ Speech** says what it speaks of:
 sessions that need you, sessions that are done, tips, small talk, and whether it speaks at the taskbar too. Answers to a
 key you just pressed, a limit reached and what went wrong are always said. Drag it with the mouse and let go anywhere: it falls onto the floor below that point, and the next window starts it there. It
 takes a click only on its own pixels, never on the table, the cards or anything else under it:
-a click on Bit makes it hop. When there is news it walks (and hops) to the session: to the
+a click on Tabmancer makes it hop. When there is news it walks (and hops) to the session: to the
 Sessions panel's floor over its card on the board or its row in the Table or Live view, its
 right side by the card's or row's right end, so the session stays readable. For a
 session needing you it calls there; for one done it cheers, and on the board, when the card went
 to another lane, it carries a picture of the card from its old place to its new one first. A
 session out of sight (the Sessions panel closed or behind a tab), and it calls or cheers where it
-stands. Press b until it is away, or turn it off in Settings, and there is no Bit in the window.
+stands. Press b until it is away, or turn it off in Settings, and there is no robot in the window.
 
 Let go of it with a flick and it flies: as fast as your hand was, with a line behind it, and it brakes on its jetpack before
 the wall and lands on its feet. Flick it straight up and it stays in the air for a while. You can catch it on its way and
 throw it again. Left alone it does tricks of its own now and then: a figure eight, a barrel roll, a loop, a corkscrew across
 the window, a dive that ends just over the floor, and one with its jetpack off at the top; about once an hour two or three in
-a row, with a bow. **Right-click Bit ▸ Jetpack trick** asks for one at full speed. By itself it does none while it says
+a row, with a bow. **Right-click Tabmancer ▸ Jetpack trick** asks for one at full speed. By itself it does none while it says
 something, somebody waits for you or something is open for you to read, and it keeps off the faces in Space. In a small window
 the tricks are smaller; calm, it does none and drops when let go.
 
@@ -492,44 +492,44 @@ the one that has waited longest and says how many there are; the first time ther
 arms over its head. Answer while it is up there, and it goes home at once. Calm, or with no room beside the head, it
 goes along its floor as elsewhere.
 
-Bit sees the messages in Space too. Its eyes follow one while it flies, and now and then it does
+Tabmancer sees the messages in Space too. Its eyes follow one while it flies, and now and then it does
 more:
 
-| What flies | What Bit does | At most |
+| What flies | What Tabmancer does | At most |
 |---|---|---|
 | a message between two teams, or with a session of its own | hops and says whom it is for ("Mail for blog!"); about one time in four it flies after it | once a minute |
 | one to three members or more at once | spins | every 20 seconds |
 | five messages or more within ten seconds | gets dizzy | once a minute |
 | your own message | waves | every 8 seconds |
 
-A session that asks you a question gets a visit of its own: Bit goes to it, puts its head to one side
+A session that asks you a question gets a visit of its own: Tabmancer goes to it, puts its head to one side
 and says the question ("api asks: Auth method?"), once, with a small reminder every three minutes while
 it stays open. With several asking at once it says how many, and in Space goes to the one that has waited longest. When
 you have answered, it nods. The calls every few seconds are for a permission only.
 
-News comes first: Bit leaves the mail alone while a session needs you, while it is saying something
+News comes first: Tabmancer leaves the mail alone while a session needs you, while it is saying something
 else, while you hold it, and while it runs somewhere or dozes. Messages that flew while the window
-was out of sight are not played again. When Bit is calm (`b`, or Views ▸ Reduce motion ▸ Calm) it
-only glances at a message. With No motion, or with Bit away, it does nothing about them.
+was out of sight are not played again. When Tabmancer is calm (`b`, or Views ▸ Reduce motion ▸ Calm) it
+only glances at a message. With No motion, or with Tabmancer away, it does nothing about them.
 
-The window's icon is Bit's head. While someone needs you its beacon is red, its eyes are wide and a small red sign says
+The window's icon is Tabmancer's head. While someone needs you its beacon is red, its eyes are wide and a small red sign says
 how many need you or ask you something, on the window's button in the taskbar and in the tray (`9+` for more than nine). It goes when nobody does. A
 session that only waits for your next message does not count there.
 
-While the window is minimised or in the tray, Bit is at the taskbar. It flies there by jetpack from where the window was, lands by
+While the window is minimised or in the tray, Tabmancer is at the taskbar. It flies there by jetpack from where the window was, lands by
 the clock and holds on to the edge, its eyes in sight:
 
 - **One needs you or asks you something:** it climbs up onto the edge and calls, again every eight seconds, under a card that says
-  how many. The pointer on Bit keeps it there. Settings ▸ **Names at the taskbar** lets the card say who and what for, and the
+  how many. The pointer on Tabmancer keeps it there. Settings ▸ **Names at the taskbar** lets the card say who and what for, and the
   pointer list them all, a click on one going to its tab. That is off at first, as it stands over your other programs.
 - **Once each:** all done (nobody at work for twenty seconds), a usage limit and when it lifts, a lost connection, and your week
   being ready (a click opens [Wrapped](stats.md#tabmancer-wrapped)).
 - **At night,** from 23 to 7 with nothing at work, it sleeps there.
 
-A click on Bit brings the window back, and Bit goes down behind the edge; a click beside it is for what is under it. There is no
-Bit while a full-screen app or a presentation runs or the screen is locked, nor with `b` set to away. With no taskbar at the
+A click on Tabmancer brings the window back, and Tabmancer goes down behind the edge; a click beside it is for what is under it. There is no
+Tabmancer while a full-screen app or a presentation runs or the screen is locked, nor with `b` set to away. With no taskbar at the
 bottom of that screen it holds on to the screen's own edge. Views ▸ Reduce motion counts there too: Calm comes without the flight and the
-bounce, No motion shows Bit up or down without moving.
+bounce, No motion shows Tabmancer up or down without moving.
 
 ## Write to a session
 
@@ -584,7 +584,7 @@ effort, the context and when it last wrote. `↑` `↓` pick a lane, and every k
 the Table. `+` and `-`, the mouse wheel with `Ctrl`, or the names at the top change the time in sight: 15 minutes, an
 hour, or today.
 
-**Live's line when you come back.** After five minutes or more away, Bit stands at the top and says, of the sessions
+**Live's line when you come back.** After five minutes or more away, Tabmancer stands at the top and says, of the sessions
 still open, who needs you, who is done or at its limit, and how many messages went round. A click on a name goes to its lane, `×` puts
 the line away. "Away" means that tabmancer's window was not in front and you did nothing in any open session: no word, no
 answer, no OK. If you leave the window in front and walk off, this line takes you for being there. For this tabmancer notes when it
@@ -625,7 +625,7 @@ counts as nothing finished.
 refused there once you have [switched that on](#allowing-or-refusing-from-the-list-and-space); else a button takes you to its tab.
 A click on a line goes to that session or team; a closed session is picked in the List. `Esc` or `y` closes the summary.
 
-**When it comes.** After one to four hours away Bit says one line, and a click on it opens the summary. After four hours or more
+**When it comes.** After one to four hours away Tabmancer says one line, and a click on it opens the summary. After four hours or more
 it opens by itself, once, when you look at the window again. When nothing came of that time, neither happens. `y` opens it
 whenever you like, for the time since you last left for an hour or longer. It looks back 14 days at most.
 
@@ -658,7 +658,7 @@ ends. Both pile up. Press `B` to see every background session Claude Code knows:
 In the window the buttons ask themselves (`Really remove 3?`): the same key or button again does it, `Esc` or another
 row takes it back.
 
-Bit mentions it when background sessions sit idle.
+Tabmancer mentions it when background sessions sit idle.
 
 ## Fresh sessions
 
@@ -676,7 +676,7 @@ often the better move. Press `n`:
   `Ctrl+Z` there puts yours back.
   In the window it sees the project's file names and the start of its README too, so it names the file or folder your words
   speak of, and your text keeps its lines. When the work cannot start well without something you did not say, it asks
-  (`Bit asks: Which screen is slow, and when?`), at most twice, under the box: the question stays while you write the answer
+  (`Tabmancer asks: Which screen is slow, and when?`), at most twice, under the box: the question stays while you write the answer
   into your text. A text longer than 12,000 characters is left as it is.
 - **Several topics at once (the terminal dashboard).** In the message box `Enter` adds a line, and each line is a session
   of its own, in every ticked folder: two related topics in one project are two lines. The tab of
@@ -787,5 +787,5 @@ not new features. Its keys are the window's, laid out for a terminal:
 - `Enter` on a team's row shows its members, then the team view; on a closed team's row it
   starts the team. `T` lists the teams, to open one or make a new one
   ([teams](teams.md#in-the-terminal-dashboard)).
-- `t` cycles the colour themes, and Bit is drawn in real pixels or block characters
-  ([Bit in the terminal dashboard](setup.md#bit-in-the-terminal-dashboard)).
+- `t` cycles the colour themes, and Tabmancer is drawn in real pixels or block characters
+  ([Tabmancer in the terminal dashboard](setup.md#tabmancer-in-the-terminal-dashboard)).

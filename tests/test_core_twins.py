@@ -148,11 +148,11 @@ def test_doctor_says_how_bit_is_drawn_without_a_terminal_to_ask(monkeypatch):
 
     monkeypatch.setattr(extras, "installed", lambda extra: True)  # the terminal dashboard draws Bit
     monkeypatch.setenv("TABMANCER_SIXEL", "0")
-    assert doctor.bit_check() == ("ok", "Bit is drawn in block characters: TABMANCER_SIXEL=0.")
+    assert doctor.bit_check() == ("ok", "Tabmancer is drawn in block characters: TABMANCER_SIXEL=0.")
     monkeypatch.delenv("TABMANCER_SIXEL")
     assert "not run in a terminal" in doctor.bit_check()[1]  # pytest's stdout is no terminal
     write_json("config.json", {"mascot": False})  # hidden, from before b chose among three
-    assert doctor.bit_check() == ("ok", "Bit is away (b in the dashboard brings it back).")
+    assert doctor.bit_check() == ("ok", "Tabmancer is away (b in the dashboard brings it back).")
 
 
 # --- a team: peers, and a message to a closed member ------------------------------------------------------

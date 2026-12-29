@@ -104,7 +104,7 @@ def needs_say(count: int, whos: Sequence[Who], tone: str, *, names: bool, short:
     rows = tuple(whos[:1 if short else MOST])
     more = max(count, len(whos)) - len(rows)
     left = f"and {more} more need{'s' * (more == 1)} you" if more > 0 else ""
-    return Say(rows=rows, foot=left if short else left or "Click on Bit: open tabmancer", tone=tone, kind=bitsays.NEEDS)
+    return Say(rows=rows, foot=left if short else left or "Click the robot to open tabmancer", tone=tone, kind=bitsays.NEEDS)
 
 
 def done_say(finished: int, tone: str) -> Say:

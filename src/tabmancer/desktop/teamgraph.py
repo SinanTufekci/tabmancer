@@ -159,7 +159,7 @@ class MotionMenu(QObject):
             action.setChecked(mode == saved)
             words = MOTIONS[mode]
             if mode == "full" and saved == "full" and motion() == "calm":
-                words += " (calm while Bit is calm: b in the dashboard)"
+                words += " (calm while Tabmancer is calm: b in the dashboard)"
             action.setText(words)
 
     def pick(self, action: QAction) -> None:

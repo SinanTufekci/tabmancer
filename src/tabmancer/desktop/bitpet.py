@@ -238,7 +238,7 @@ LEAP = 20.0  # pixels in a frame: no step along a floor is as long
 DROWSY = ("yawn", "nod", "sleep")
 SLIM_OK = SLIM | {REST, "catch", "drop"}  # what a slim floor lets it do (a carry's catch and drop draw as a carry)
 WAYS = ("pixels", "calm", "away")  # b, in turn: lively, calm, away
-SAID = {"pixels": "Bit, lively.", "calm": "Bit, calm: fewer moves, no hops.", "away": "Bit is away: b brings it back."}
+SAID = {"pixels": "Tabmancer, lively.", "calm": "Tabmancer, calm: fewer moves, no hops.", "away": "Tabmancer is away: b brings it back."}
 
 Spot = tuple[float, float]  # a place for Bit's top left, in octant pixels from its area's top left
 

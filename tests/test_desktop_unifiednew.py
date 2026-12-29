@@ -217,7 +217,7 @@ def test_router_can_switch_from_session_to_mixed_team_with_auto_name(qapp, world
     key(dialog.prompt, Qt.Key.Key_R, CTRL)
     until(qapp, lambda: world.routed)
     assert world.routed[0][3] is not MAIN
-    assert dialog.goal.told.isVisible() and "Bit reads it" in dialog.goal.told.text()
+    assert dialog.goal.told.isVisible() and "Tabmancer reads it" in dialog.goal.told.text()
     world.gate.set()
     until(qapp, lambda: not dialog.routing)
     assert dialog.mode == unifiednew.TEAM_MODE
@@ -1196,7 +1196,7 @@ def told(dialog) -> list[str]:
 
 
 def asked(dialog) -> list[str]:
-    return [line for line in told(dialog) if line.startswith(("Bit asks: ", "And: "))]
+    return [line for line in told(dialog) if line.startswith(("Tabmancer asks: ", "And: "))]
 
 
 def improve_it(qapp, world, dialog, words=FIRST) -> None:
@@ -1212,9 +1212,9 @@ def test_what_improve_asks_stays_while_the_answer_is_written(qapp, world, opened
     improve_it(qapp, world, dialog)
     assert world.improves[0][1] == [world.shop] and world.improves[0][3] is True  # its projects, and for a team
     assert told(dialog) == [f"✓ improved (6 → {len(world.better.split())} words) · Ctrl+Z puts yours back",
-                            f"Bit asks: {ASKS[0]}", f"And: {ASKS[1]}"]
+                            f"Tabmancer asks: {ASKS[0]}", f"And: {ASKS[1]}"]
     dialog.prompt.insertPlainText("The list, on opening. ")
-    assert told(dialog) == [f"Bit asks: {ASKS[0]}", f"And: {ASKS[1]}"]
+    assert told(dialog) == [f"Tabmancer asks: {ASKS[0]}", f"And: {ASKS[1]}"]
     dialog.prompt.undo()
     dialog.prompt.undo()
     assert dialog.prompt.toPlainText() == FIRST and len(asked(dialog)) == 2
@@ -1247,7 +1247,7 @@ def test_words_left_as_they_were_with_a_question_show_the_question_alone(qapp, w
     dialog = opened.make(ticked={folder_key(world.shop)})
     world.better, world.asks = "", ASKS[:1]
     improve_it(qapp, world, dialog)
-    assert told(dialog) == [f"Bit asks: {ASKS[0]}"] and not noted(dialog)
+    assert told(dialog) == [f"Tabmancer asks: {ASKS[0]}"] and not noted(dialog)
     world.asks = ()
     improve_it(qapp, world, dialog)
     assert told(dialog) == ["= clear as it was: nothing changed"]

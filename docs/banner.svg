@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1720 340" width="1720" height="340" role="img" aria-labelledby="t d">
 <title id="t">tabmancer</title>
-<desc id="d">Bit, tabmancer's robot, comes flying on its jetpack, lands, waves, works at its laptop, has an idea, cheers and dances, then flies a figure eight and away, over and over; beside it a list of Claude Code, Antigravity and Codex sessions, a team in Space whose members send each other messages, and a chart of 14 days of tokens, a colour a project.</desc>
+<desc id="d">The robot Tabmancer comes flying on its jetpack, lands, waves, works at its laptop, has an idea, cheers and dances, then flies a figure eight and away, over and over; beside it a list of Claude Code, Antigravity and Codex sessions, a team in Space whose members send each other messages, and a chart of 14 days of tokens, a colour a project.</desc>
 <style>@media (prefers-reduced-motion:reduce){.still{display:inline!important}.moving{display:none!important}}</style>
 <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0e11"/><stop offset="1" stop-color="#08080a"/></linearGradient>
 <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse"><path d="M36 0H0V36" fill="none" stroke="#fff" stroke-opacity=".022"/></pattern>

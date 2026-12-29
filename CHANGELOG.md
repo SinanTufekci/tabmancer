@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.0
+
+- **The robot has a new name: Tabmancer.** It was called Bit until 0.8.0; the same robot, and your settings stay as they are.
+
 ## 0.8.0
 
 - **While you were away.** Come back after an hour or more and Bit says in one line what became of your sessions; a click shows it

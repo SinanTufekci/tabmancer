@@ -1,19 +1,22 @@
-Bit, the robot in tabmancer
+Tabmancer, the robot (called Bit until 0.8.0)
 Copyright 2026 Sinan Tüfekci
 
-Bit is a character created by Sinan Tüfekci: a robot with a helmet, a dark visor
-with two eyes, a beacon on an antenna, a chest light, two arms and two legs. Bit's
-design and likeness, its name as the name of this character, and every picture of
-it (the pixel art tabmancer draws, in real pixels and in block characters, and
-the images of it in docs/) are licensed under the Creative Commons Attribution
-4.0 International license (CC BY 4.0), whose full text follows.
+Tabmancer, the robot, is a character created by Sinan Tüfekci: a robot with a
+helmet, a dark visor with two eyes, a beacon on an antenna, a chest light, two
+arms and two legs. The robot was called Bit until 0.8.0. Its design and
+likeness, its name as the name of this character (the former name too), and
+every picture of it (the pixel art the program tabmancer draws, in real pixels
+and in block characters, and the images of it in docs/) are licensed under the
+Creative Commons Attribution 4.0 International license (CC BY 4.0), whose full
+text follows.
 
-You may use, share and adapt Bit, commercially too, as long as you give credit:
+You may use, share and adapt the robot, commercially too, as long as you give
+credit:
 
-    Bit by Sinan Tüfekci (https://github.com/SinanTufekci/tabmancer), CC BY 4.0
+    Tabmancer, the robot, by Sinan Tüfekci (https://github.com/SinanTufekci/tabmancer), CC BY 4.0
 
-and say whether you changed it. The code that draws Bit is licensed under the
-Apache License, Version 2.0 (LICENSE), like the rest of tabmancer.
+and say whether you changed it. The code that draws the robot is licensed under
+the Apache License, Version 2.0 (LICENSE), like the rest of the program.
 
 =======================================================================
 

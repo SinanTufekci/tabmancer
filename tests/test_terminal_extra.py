@@ -259,7 +259,7 @@ def test_doctor_says_bit_lives_in_the_window_without_the_terminal_extra(monkeypa
     monkeypatch.setattr(extras, "installed", lambda extra: False)
     monkeypatch.setattr(doctor.sixel, "probe", lambda: pytest.fail("the terminal was asked"))
     level, said = doctor.bit_check()
-    assert level == "ok" and said.startswith("Bit lives in the window here")
+    assert level == "ok" and said.startswith("Tabmancer lives in the window here")
 
 
 WT = r"C:\Users\me\AppData\Local\Microsoft\WindowsApps\wt.EXE"

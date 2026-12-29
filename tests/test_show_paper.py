@@ -232,7 +232,7 @@ def test_names_are_only_told_when_they_may_be():
     show = made("paper")(demo.week())
     assert show._caption() == show.words.caption
     named = made("paper")(replace(demo.week(), names=True))
-    assert named._caption() == "From the left: lead, ui, api, tests. Photo: Bit"
+    assert named._caption() == "From the left: lead, ui, api, tests. Photo: Tabmancer"
     both = [" ".join(every_word(one.words)) for one in (show, named)]
     assert both[0] == both[1] and not [name for name in ("api-server", "cli-tool", "docs-site", "shop") if name in both[0]]
 

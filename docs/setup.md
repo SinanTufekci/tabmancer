@@ -320,7 +320,7 @@ With Codex on, its plan limits show beside Claude's: in the top bar, in the Plan
 tab and its forecast. Codex has no command to ask, so they come from what its latest turn
 wrote into its session files.
 
-## Bit
+## Tabmancer, the robot
 
 A little robot of our own lives in the window: a helmet with a dark visor, two eyes and a
 beacon on a springy antenna, a body with a light on its chest, two arms and two legs, drawn in
@@ -329,9 +329,9 @@ eyes change with what it does, and it handles things: a laptop, a mug, a clipboa
 wrench. It walks along the panels' title strips and the window's bottom, hopping from one to
 the next (drag it anywhere and it falls to the floor below), with its line in its own panel, and
 while the window is minimised or in the tray it flies to the taskbar and holds on to its edge by the
-clock ([Bit in the window](using.md#bit-in-the-window)).
+clock ([Tabmancer in the window](using.md#tabmancer-in-the-window)).
 
-What Bit does follows what the sessions do:
+What Tabmancer does follows what the sessions do:
 
 - While sessions work, it works too: at its laptop, thinking it over, reading, fixing things or
   carrying a box across.
@@ -344,29 +344,29 @@ What Bit does follows what the sessions do:
 A click makes it hop; a few quick clicks make it dizzy. Its line says what a key did, and which
 dashboard acts when two are open.
 
-Press `b` to change how Bit lives: lively, calm (fewer moves, no hops or spins) or away (no Bit;
+Press `b` to change how Tabmancer lives: lively, calm (fewer moves, no hops or spins) or away (no robot;
 its line stays), then back; it is remembered. Views ▸ Reduce motion calms it too, or holds it
 still, its pose changing with the news alone.
 
-### Bit in the terminal dashboard
+### Tabmancer in the terminal dashboard
 
-In the terminal dashboard Bit walks along the top edge of the preview, below the list. It takes
+In the terminal dashboard Tabmancer walks along the top edge of the preview, below the list. It takes
 up four rows and has no box of its own: around it is the list's background.
 
 Where the terminal draws Sixel images (Windows Terminal from 1.22, foot, WezTerm, iTerm2,
 Konsole and others that say so), and in kitty and Ghostty with their own graphics protocol,
-Bit is drawn in real pixels: 110x78 in Windows Terminal,
+Tabmancer is drawn in real pixels: 110x78 in Windows Terminal,
 in the same eleven cells by four rows, to the size of the cells elsewhere. It moves a pixel
 at a time, squashes before a hop and stretches in the air, its eyes change with what it does
 (happy, wide, hearts, stars, dizzy rings...), and it handles things: a laptop, a mug, a
 clipboard, a box, a wrench. Its pictures are sent right after the dashboard's own updates, so
 it never covers a dialog. Made bigger or smaller with the font, it is drawn again to the new
-cells. `tabmancer` asks the terminal when it starts; `TABMANCER_SIXEL=0` keeps Bit in block
+cells. `tabmancer` asks the terminal when it starts; `TABMANCER_SIXEL=0` keeps Tabmancer in block
 characters, `=1` asks for pixels where the terminal does not say it draws them. xterm draws
 them when started as a VT340: `xterm -ti vt340`.
 
-Elsewhere Bit is pixel art in block characters. In Windows Terminal each cell holds 2x4
-pixels (Unicode block octants), so Bit is 22x15 pixels in a space eleven cells wide (the
+Elsewhere Tabmancer is pixel art in block characters. In Windows Terminal each cell holds 2x4
+pixels (Unicode block octants), so Tabmancer is 22x15 pixels in a space eleven cells wide (the
 outer cells are for its arms, raised). It is drawn to the cell grid, so no cell has to show
 more than the two colours a terminal cell can, in any pose, and it moves up or down only a
 whole cell at a time: a hop lifts it one cell. Other terminals get half blocks, which every
@@ -374,7 +374,7 @@ font has. Set `TABMANCER_MASCOT_BLOCKS` to `octants` or `half` to choose. Both d
 follow the same life; in blocks, a move shows as the nearest pose these have. Frames that
 have not changed are not redrawn.
 
-What Bit does follows what the sessions do:
+What Tabmancer does follows what the sessions do:
 
 - While sessions work, it works too: it types on its laptop, thinks it over (a gear turns
   above its head, and sometimes a light bulb comes on), reads, fixes things, carries a box
@@ -397,7 +397,7 @@ It talks in a bubble beside it:
   while background sessions sit idle.
 - Click it for a tip about the keys; click it again and again and it gets dizzy.
 
-There `b` changes how Bit is drawn: in real pixels (where the terminal draws them), calm (the
+There `b` changes how Tabmancer is drawn: in real pixels (where the terminal draws them), calm (the
 same, standing about more, with no hops, spins or confetti), in block characters, or not at
 all, then back; it is remembered. `tabmancer doctor` says how it is drawn in the terminal it
 runs in, and why.

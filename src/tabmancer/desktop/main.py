@@ -250,7 +250,7 @@ HERE = {"?", "q", "T", "/", "1", "2", "3", "l", "Space", "a", "e", "E", "x", "X"
         "y", "j", "h", "r", "p", "B", ",", "A", "w", "o", "n", "s", "g", "d", "H", "c", "u", "W", "b", "Del"}
 # The window's own words for a key it does its own way: b, Bit here has no pixels or blocks to pick between; T, the
 # Teams panel holds the teams (the terminal's list of them), and T again there makes a new one.
-OWN_WORDS = {"b": "Bit lively, calm, or away (remembered, for the terminal's Bit too)",
+OWN_WORDS = {"b": "Tabmancer lively, calm, or away (remembered, for the terminal dashboard too)",
              "2": f"only the sessions waiting for you, as the Board's {TITLES['waiting']} counts them; again shows all",
              "T": ("teams: several sessions on one project with an orchestrator, talking to each other: Space (in Classic "
                    "Panels the Teams panel) to the front, and T again there a new team")}
@@ -266,7 +266,7 @@ MENU_WORDS = {
     "h": "Hand it over to a fresh session", "r": "Rename it", "c": "Continue those stopped at a limit", "s": "Summarize it (on a team: start it)",
     "n": "New session", "g": "Change the team's goal", "l": "Switch to Live, or back", "u": "Stats and the report",
     "W": "Wrapped: your week as a film", "y": "While you were away", "T": "Teams: to the front, then a new one", "V": "The preview beside the list, or under it",
-    "o": "Open a workspace, or delete one", "A": "Claude accounts: sign in with another", "b": "Bit: lively, calm, or away",
+    "o": "Open a workspace, or delete one", "A": "Claude accounts: sign in with another", "b": "Tabmancer: lively, calm, or away",
     "?": "All keys", "Esc": "Clear the filter, or quit"}
 TEAM_GROUP = "The team"
 # The terminal team view's own keys (keys.MONITOR_KEYS' "The team": its a, s, h and x are the dashboard's
@@ -344,13 +344,13 @@ CLEAN_UP_TIP = f"Old sessions to the {diskclean.BIN}, biggest first, as tabmance
 CLEAN_UP_DEMO = "Not in the demo: its sessions are made up"
 # Settings ▸ Wake idle members for team messages: wakehook, a hook of each Claude Code member's
 PEEK_NAMES = "Names at the taskbar"
-PEEK_NAMES_TIP = ("While the window is away, Bit's card at the taskbar says who needs you and what for, over your other "
+PEEK_NAMES_TIP = ("While the window is away, Tabmancer's card at the taskbar says who needs you and what for, over your other "
              "programs. Off: how many need you, no names.")
 # Settings ▸ Your Wrapped: the day it comes (wrapdays)
 WRAPPED_DAY = "Your Wrapped"
 WRAPPED_DAY_TIP = "The day of the week your Wrapped comes; every fourth brings your month too"
 # Settings ▸ While you were away: the summary that opens by itself (awaysum)
-AWAY_TIP = ("After 4 hours away or more, what was finished and who waits for you opens by itself, once; after an hour Bit says a "
+AWAY_TIP = ("After 4 hours away or more, what was finished and who waits for you opens by itself, once; after an hour Tabmancer says a "
             "line. Off: only when you press y")
 # Settings ▸ Special message animations: flowing's special ways
 SPECIALS = "Special message animations"
@@ -361,12 +361,12 @@ WAKING_TIP = (f"A Claude Code member of a team that sits idle wakes when a messa
               f"{wakehook.MOST} an hour until you write to it. Never one you stopped with Esc. Members opened from now on")
 # Settings ▸ Desktop shortcut: `tabmancer shortcut` in the window (Windows), made on a thread (PowerShell writes it)
 SHORTCUT = "Desktop shortcut"
-SHORTCUT_TIP = ("Put tabmancer's shortcut on the desktop, or make it again, as tabmancer shortcut does: Bit's head on "
+SHORTCUT_TIP = ("Put tabmancer's shortcut on the desktop, or make it again, as tabmancer shortcut does: the robot's head on "
                 "it, and pinned to the taskbar it is this window's button")
 SHORTCUT_DEMO = "Not in the demo: it writes to your desktop"
 SHORTCUT_ELSEWHERE = "Windows only: elsewhere `tabmancer shortcut`, typed, puts tabmancer into the applications menu"
-SHORTCUT_MADE = "The desktop shortcut is there: Bit's head on it, and pinned it is this window's taskbar button."
-SHORTCUT_AGAIN = "The desktop shortcut is made again: Bit's head on it, and pinned it is this window's taskbar button."
+SHORTCUT_MADE = "The desktop shortcut is there: Tabmancer's head on it, and pinned it is this window's taskbar button."
+SHORTCUT_AGAIN = "The desktop shortcut is made again: Tabmancer's head on it, and pinned it is this window's taskbar button."
 SHORTCUT_FAILED = "Could not make the desktop shortcut: {error}"
 NAMELESS_REST = "This window only watches: it could not read its own start time (another tabmancer dashboard can act)."
 # The terminal dashboard's NAMELESS (app.py), the window's words: one that cannot read its own start time never
@@ -1423,7 +1423,7 @@ class MainWindow(QMainWindow):
         keys.triggered.connect(self.show_keys)
         helping.addAction(keys)
         quick_tour = QAction("Quick Tour…", self)
-        quick_tour.setToolTip("Five short cards: Space, a session, teams, keys and Bit")
+        quick_tour.setToolTip("Five short cards: Space, a session, teams, keys and Tabmancer")
         quick_tour.triggered.connect(self.start_tour)
         helping.addAction(quick_tour)
         check_upd = QAction("Check for updates…", self)
@@ -3883,8 +3883,8 @@ class MainWindow(QMainWindow):
             self.say(NOT_SAVED, 8)
             return
         self.tell_peek()
-        self.say("While the window is away, Bit's card says who needs you and what for, over your other programs." if on else
-                 "While the window is away, Bit's card says how many need you, no names.", 7)
+        self.say("While the window is away, Tabmancer's card says who needs you and what for, over your other programs." if on else
+                 "While the window is away, Tabmancer's card says how many need you, no names.", 7)
 
     # --- the window -------------------------------------------------------------------------------
 

@@ -1396,7 +1396,7 @@ class UnifiedNewDialog(House):
         note, plan, things = self.improve_note, self.plan_here(), []
         self.goal.bit.do("read" if self.routing or self.improving is not None else "idea" if self.has_idea else "idle")
         if self.routing and self.route_since is not None:
-            things.append(("Bit reads it", look.TEXT, f"and asks {summarize.asker_label(unirouter.MODEL)} who fits: every CLI "
+            things.append(("Tabmancer reads it", look.TEXT, f"and asks {summarize.asker_label(unirouter.MODEL)} who fits: every CLI "
                            f"you use, and what is left of their quotas · {int(self.clock() - self.route_since)}s"
                            + (" · Improve is next" if self.after else ""), look.QUIET))
         elif self.improving is not None and note.since is not None:
@@ -1404,7 +1404,7 @@ class UnifiedNewDialog(House):
                            + (" · Route is next, and reads the new words" if self.after else ""), look.QUIET))
         elif note.outcome is not None and self.prompt.toPlainText() == note.about:
             things.append((*note.outcome, "", look.QUIET))
-        things += [("Bit asks:" if not i else "And:", look.TEXT, asked, look.TEXT) for i, asked in enumerate(self.asks)]
+        things += [("Tabmancer asks:" if not i else "And:", look.TEXT, asked, look.TEXT) for i, asked in enumerate(self.asks)]
         if not self.routing:
             if self.route_error:
                 things.append(("▲ No plan came back:", look.AMBER, f"{self.route_error}. Ctrl+R tries again.", look.QUIET))

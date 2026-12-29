@@ -43,7 +43,7 @@ nothing in it, one line says there is nothing to set the numbers against; where 
 Code's own record covers it (see below), the tokens and sessions are compared and the time and
 projects are not.
 
-In the terminal dashboard, where the terminal draws Bit in real pixels (Sixel or kitty
+In the terminal dashboard, where the terminal draws Tabmancer, the robot, in real pixels (Sixel or kitty
 graphics), the bar charts and the map of the hours are drawn in them: bars of any length with round
 ends, a tile for each hour with a gap around it. Scrolled partly out of sight, the part in sight
 is drawn; elsewhere, and under a dialog, they are block characters, as `tabmancer stats` prints
@@ -127,7 +127,7 @@ over it, a 7-day summary strip (total, daily average, and output when present), 
 tooltips. The Preview panel shows each session's total. In the terminal dashboard the
 **TOKENS TODAY** card counts what every session used today, with a bar for each hour beside the
 number (the hour now in white), and the chart under the project list shows the last 14 days: a
-bar a day, in real pixels where the terminal draws Bit in them, in block characters elsewhere.
+bar a day, in real pixels where the terminal draws Tabmancer in them, in block characters elsewhere.
 
 The counts come from the usage figures Claude Code writes into each transcript with
 every reply, subagents included (and from Codex's and Antigravity's transcripts when enabled). A
@@ -150,21 +150,21 @@ count stays current every minute at next to no cost.
 
 ## tabmancer Wrapped
 
-`W` plays your finished week as a little film: the seven days before your day. **Which day that is, Bit asks you once**, after
+`W` plays your finished week as a little film: the seven days before your day. **Which day that is, Tabmancer asks you once**, after
 the first start; `Settings > Your Wrapped` changes it, or turns it off. There are **seven films and they take turns**, so it is a
 different one each week, and you never have to pick:
 
 - **The sky.** Your week as Space: a camera flies through your teams, day by day, and draws back until the whole week
   is one picture.
-- **Bit's game.** The week as a level Bit runs through, its days the ground, each of its own kind from sand to snow: a bridge built of messages, a gate where you
-  answer the questions, those who fell in a restart fetched from the pit. `Space` makes Bit jump.
+- **Tabmancer's game.** The week as a level Tabmancer runs through, its days the ground, each of its own kind from sand to snow: a bridge built of messages, a gate where you
+  answer the questions, those who fell in a restart fetched from the pit. `Space` makes Tabmancer jump.
 - **Posters.** Each fact a page of one colour, in letters as large as the page, with your sessions' faces among them.
-- **The card.** Bit brings the week's collector's card: it is turned over, filled in, held against last week's and put in
+- **The card.** Tabmancer brings the week's collector's card: it is turned over, filled in, held against last week's and put in
   your album.
-- **The newspaper.** *The Weekly Tab*, hot off the press: the week's title as its headline, a photo by Bit, the weather by how much
+- **The newspaper.** *The Weekly Tab*, hot off the press: the week's title as its headline, a photo by Tabmancer, the weather by how much
   ran each day, and small ads.
-- **The cassette.** A mixtape: Bit writes the label by hand, your sessions sing out of the speakers, the days are the equaliser, and
-  a restart eats the tape till Bit winds it back with a pencil.
+- **The cassette.** A mixtape: Tabmancer writes the label by hand, your sessions sing out of the speakers, the days are the equaliser, and
+  a restart eats the tape till Tabmancer winds it back with a pencil.
 - **The match.** This week plays last week, and the score is tokens: the line-up, two who pass the ball as often as they wrote to
   each other, the longest run, the day it went past last week, and the cup. A first week plays against the clock.
 
@@ -209,7 +209,7 @@ names in them. Nothing is posted until you post it. LinkedIn is not in the list:
 post with words in it.
 
 On your day from noon, or the first time the window is open after that, tabmancer reads the week and says once that it is ready:
-Bit in the window, and a note on the desktop while you are elsewhere. A click on either plays it. A week in which nothing ran is
+Tabmancer in the window, and a note on the desktop while you are elsewhere. A click on either plays it. A week in which nothing ran is
 not spoken of. The very first time it looks through all the weeks it can still find, which takes about a
 minute; after that a few seconds.
 

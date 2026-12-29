@@ -18,7 +18,7 @@
 - **Everything in order at once.** `Arrange the space` shows eight small maps of your own space to pick from; nobody is pinned
   by it, and Ctrl+Z brings back what was. A slider sets how much room the teams have between them.
 - **What happened while you were away.** Back after four hours or more, a summary opens once: who waits for you, answered right
-  there, what was finished, with its commits, and what is stuck, over a strip of the hours. After one hour Bit says it in a line.
+  there, what was finished, with its commits, and what is stuck, over a strip of the hours. After one hour Tabmancer, the robot, says it in a line.
   No model is asked for it ([how](using.md#while-you-were-away)).
 - **Your OK without going to the tab.** A command that waits for it can be allowed or refused from the List and from Space. Off
   until you switch it on, with its risk told first; one request at a time ([how](using.md#allowing-or-refusing-from-the-list-and-space)).
@@ -35,7 +35,7 @@
 - **A Board with a band for each team.** Who wants you on the left, with what and for how long, who is at work on the right.
 - **One colour, one meaning.** Red needs you, white asks you, green is your turn, blue is at work, amber is to be
   continued: the same in Space, the Table, the Board, Live and the panels.
-- **It tells you from the taskbar.** While someone needs you, Bit's head on the taskbar and in the tray turns its beacon red
+- **It tells you from the taskbar.** While someone needs you, Tabmancer's head on the taskbar and in the tray turns its beacon red
   and wears a small red sign that says how many.
 - **Your plan limits at a glance.** The top bar shows how full the current session and
   weekly limits are and when they reset. It reads Claude Code's own `/usage` every five
@@ -47,7 +47,7 @@
   closed session can go on with the other one. An account can be kept for some folders only:
   tabmancer warns before a session from anywhere else opens on it.
   An account is one email in one organisation (personal and a Team seat are two), and each
-  keeps its own limits: `A` shows how the others stood when last read, and at a limit Bit
+  keeps its own limits: `A` shows how the others stood when last read, and at a limit Tabmancer
   says whether another account has room.
   Antigravity keeps its sign-in in the system's credential store, which tabmancer does not read.
 - **Stats.** Which team and member worked when and what it used, where the tokens went, when you work (a map of the hours of the week), which
@@ -57,7 +57,7 @@
 - **A report to share.** Claude writes up what got done and what is open in each
   project over the week, with the numbers, as Markdown you can paste anywhere.
 - **tabmancer Wrapped.** On the day of the week you choose, your finished week as a little film you click through, and every fourth
-  week your month too. Seven films take turns: a flight through its sky, a game Bit runs through, posters, a collector's card,
+  week your month too. Seven films take turns: a flight through its sky, a game Tabmancer runs through, posters, a collector's card,
   a newspaper, a cassette and a match. A title for the week,
   the picture to save (wide or tall), the film, and `P` to share it on X, Bluesky, Threads or Instagram. Names of teams
   and projects only when you turn them on.
@@ -128,7 +128,7 @@
   Recycle Bin.
 - **Codex and Antigravity (experimental) too, if you use them.** Turn them on with `,` and their
   sessions join the list and open in tabs the same way, with their model, how full their context is
-  and what they are doing now. Only Claude Code is on at first; Bit says once when another one is
+  and what they are doing now. Only Claude Code is on at first; Tabmancer says once when another one is
   installed but off. One-shot `agy` calls made from a Claude Code session show only with `--all`.
 - **Hands off your setup.** Your own Claude Code settings are not touched and there is no background service. The sessions
   tabmancer starts get a settings file of their own, with a few hooks: to tell what a session asks, to

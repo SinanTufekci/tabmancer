@@ -55,10 +55,10 @@ TOUR_STEPS: tuple[TourStep, ...] = (
         "left", "keys",
     ),
     TourStep(
-        "BIT",
-        "And this is Bit",
-        "Bit lives in this window: walks along its panels, flies about, comes to you when a session needs you, and brings new versions.\n\n"
-        "Pet Bit's head, pick Bit up and throw, or right-click for tricks and for how lively Bit should be.",
+        "THE ROBOT",
+        "And this is Tabmancer",
+        "Tabmancer lives in this window: walks along its panels, flies about, comes to you when a session needs you, and brings new versions.\n\n"
+        "Pet its head, pick it up and throw, or right-click for tricks and for how lively it should be.",
         "bottom", "bit",
     ),
 )
