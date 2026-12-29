@@ -713,6 +713,17 @@ def test_a_log_keeps_the_form_it_had():
     assert raw.endswith(b"}" + os.linesep.encode()) and "çay ☕".encode() in raw and raw.count(b"\n") == 1
 
 
+def test_writing_goes_by_the_real_system_whatever_a_test_makes_of_it(monkeypatch):
+    """Linux has neither kernel32 nor msvcrt, Windows no fcntl: another system's name in sys.platform must not lead there."""
+    monkeypatch.setattr(teambus.sys, "platform", "linux" if os.name == "nt" else "win32")
+    path = teambus._messages_path("shop")
+    teambus._append_jsonl(path, {"id": "1"})
+    teambus._append_jsonl(path, {"id": "2"})
+    assert [row["id"] for row in teambus._read_jsonl(path)] == ["1", "2"]
+    with teambus._alone(path) as ours, teambus._alone(path, 0.02) as other:
+        assert ours and not other
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="elsewhere the system appends in one step, older tabmancers too")
 def test_a_message_an_older_tabmancer_wrote_over_is_written_anew(monkeypatch):
     real, times = teambus._append_jsonl, []
