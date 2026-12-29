@@ -633,7 +633,8 @@ def test_a_slow_ffmpeg_does_not_keep_the_window_at_work(window: Callable[..., Wi
     monkeypatch.setattr(w.dialog, "say", lambda note: (words.append(note.words), say(note)))
     w.key("v")
     QTest.qWait(700)
-    assert w.dialog.filming.ready.qsize() > 6 and len(turns) < 100  # it ran 25,000 times a second
+    until(lambda: w.dialog.filming.ready.qsize() > 6)  # its turns may come late
+    assert len(turns) < 100  # it ran 25,000 times a second
     assert len(words) == len(set(words))  # each percent once
 
 
@@ -683,7 +684,8 @@ def test_a_show_that_cannot_be_drawn_leaves_it_to_the_next_one(
     monkeypatch.setattr(Tiny, where, broken)
     w = window().open()
     QTest.qWait(60)
-    assert isinstance(w.stage.play, Tiny) and w.stage.words == "" and len(logged) == 1
+    until(lambda: isinstance(w.stage.play, Tiny) and logged)  # the next one is put up on a later turn
+    assert w.stage.words == "" and len(logged) == 1
     assert w.dialog.show_key == SHOWS[(SHOWS.index(wrapstory.turn(LAST)) + 1) % len(SHOWS)] == wrapdays.show_of(LAST)
     w.dialog.close()
 
@@ -693,6 +695,7 @@ def test_a_show_that_cannot_be_drawn_leaves_it_to_the_next_one(
     w = window()
     w.dialog.show()
     QTest.qWait(100)
+    until(lambda: w.stage.words == wrapped.UNSHOWN)  # each show is tried on a turn of its own
     assert (w.stage.words, w.stage.more) == (wrapped.UNSHOWN, "ValueError: no colour")
     assert len(logged) == 1 + len(SHOWS)  # each once, not every frame
 

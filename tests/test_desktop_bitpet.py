@@ -608,7 +608,7 @@ def stage(qapp):
         host.resizeDocks([docks["Sessions"], docks["Teams"]], [height - 150, 100], Qt.Orientation.Vertical)
         pet.set_stage(bitpet.Stage(host, lambda: area_of(host), docks.values()))
         host.show()
-        qapp.processEvents()
+        after_layout(qapp)  # its floors are read on a later turn
         made.append(host)
         return host, pet, table
 
@@ -641,7 +641,7 @@ def screen(host: QWidget, x: int, y: int) -> QPoint:
 def aimed(qapp, pet: bitpet.Pet) -> None:
     """The run planned for the news aimed, as the event loop's next turn does, by hand: no wall clock, and the
     frame timer it starts stopped (frames are stepped by hand)."""
-    assert pet.aimer.isActive() and pet.aimer.interval() == 0
+    assert pet.aimer.isActive() and pet.aimer.interval() == turn_ms()
     pet.aimer.stop()
     pet.aim()
     pet.ticker.stop()
@@ -652,7 +652,14 @@ def after_layout(qapp) -> None:
     """Qt's layout settled and Stage's moved told (its zero timer)."""
     for _ in range(3):
         qapp.processEvents()
-        QTest.qWait(1)
+        QTest.qWait(turn_ms() + 1)
+
+
+def turn_ms() -> int:
+    """How late a timer of 0 ms comes: 0, or what tests/late_turns.py makes of it."""
+    timer = QTimer()
+    timer.setInterval(0)
+    return timer.interval()
 
 
 def test_bit_starts_on_the_sessions_floor_drawn_over_the_window_with_no_panel_of_its_own(qapp, stage):
@@ -745,14 +752,14 @@ def test_a_panel_saying_its_floor_or_room_anew_has_the_floors_read_again(qapp, s
     dock = host.docks["Preview"]
     heard = []
     pet.stage.moved.connect(lambda: heard.append(1))
-    qapp.processEvents()
+    after_layout(qapp)
     heard.clear()
     dock.setProperty("somethingElse", 1)
-    qapp.processEvents()
+    after_layout(qapp)
     assert not heard
     for name in ("bitLeft", "bitRight", "bitFloor"):
         dock.setProperty(name, 40)
-        qapp.processEvents()
+        after_layout(qapp)
         assert heard, name
         heard.clear()
 
@@ -1122,7 +1129,11 @@ def test_its_panel_closed_under_it_bit_falls_onto_the_floor_under_it(qapp, stage
     x, y = life.x, life.y
     assert life.on == "dock-preview"
     host.docks["Preview"].close()
-    after_layout(qapp)
+    for _ in range(3000):  # the move told on a later turn: seen as the fall begins, before its frames play it out
+        if life.action == "fall":
+            break
+        qapp.processEvents()
+        QTest.qWait(1)
     reach = bitpet.SPRITE_W / 2 / bitpet.OCTANT
     under = [ledge for ledge in life.ledges
              if ledge.left - reach <= x <= ledge.right + reach and ledge.y >= y - 1e-6]
@@ -1320,21 +1331,20 @@ def test_a_panel_raised_brings_its_tab_to_the_front_and_only_then_is_bit_raised_
     host.resize(500, 400)
     host.show()
     try:
-        qapp.processEvents()
+        after_layout(qapp)
         team.raise_()
-        qapp.processEvents()
+        after_layout(qapp)
         seen: list[bool] = []
         sessions.visibilityChanged.connect(seen.append)
         sessions.raise_()
-        qapp.processEvents()
+        after_layout(qapp)
         assert seen[-1:] == [True]  # its tab to the front
         assert [kid for kid in host.children() if isinstance(kid, QWidget)][-5:] == [
             stage.glow, stage.picture, stage.bit, stage.card, stage.speech]
         moved = []
         stage.moved.connect(lambda: moved.append(1))
         host.resize(600, 450)  # the window resized: drawn again, once the layout settled
-        QTimer.singleShot(0, lambda: None)
-        qapp.processEvents()
+        after_layout(qapp)
         assert moved
     finally:
         host.close()
