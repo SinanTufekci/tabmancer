@@ -121,7 +121,8 @@ or the agent said in it.
 ### Start one, or a whole team
 
 `n` starts a session, `T` a team: say what you want done and pick who does it. `Ctrl+R` suggests a session or a line-up,
-with the CLI, model and effort for each, `Ctrl+E` writes your prompt clearer. A team can mix Claude Code, Antigravity and
+with the CLI, model and effort for each, and the other way it could be done; `Ctrl+E` writes your prompt clearer and asks what
+it leaves open. A team can mix Claude Code, Antigravity and
 Codex: its members message each other over tabmancer's own bus, with a lead or as peers.
 
 ![The New team dialog: a goal, the router's answer, and a line-up of Claude Code, Antigravity and Codex members](docs/new-dialog.png)
@@ -239,8 +240,9 @@ In detail:
   your machine, by rules, not by a model. The stats export calls the accounts "account 1", "account 2".
 - **When a model is called.** An AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on the team), a
   report (`r` in the stats), the router (`Ctrl+R` in `n` or `T`, which sends the prompt or goal, the project's file names and its
-  README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends the prompt
-  or goal (with the folders' names) to Sonnet to have it rewritten clearer.
+  README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends Sonnet the
+  prompt or goal, the project's file names and its README's start, to have it rewritten clearer (the terminal dashboard sends
+  the folder's name or path instead of the files).
 - **What it types into an open session.** Only what you send: your own words from the box in Space, your answer to a note in the
   inbox, the continue prompt for the ones stopped at a usage limit (`c`), the message `Ctrl+R` wrote for a team's lead (`Ctrl+S`),
   and, when you press **Wake**, one line that tells a member of its unread mail. Your answer to a question or a permission is not

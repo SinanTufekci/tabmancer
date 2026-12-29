@@ -85,7 +85,8 @@
   `Ctrl+L` links them as a team of peers.
 - **A unified router for the first message (`Ctrl+R`).** Given a prompt, a single cross-CLI router
   weighs the project, active teams, enabled CLIs and live quotas to choose between a single session
-  and a team (new or existing), along with the best CLI, model, effort and context cap, and why;
+  and a team (new or existing), along with the best CLI, model, effort and context cap, and why.
+  In the window the other way stands under it, a click away, and one key takes the plan back;
   nothing is sent automatically and every pick stays yours to edit.
 - **A context cap.** Every reply reads the whole conversation again, so long sessions are where a
   plan's limit goes. The sessions tabmancer starts keep to 300k (Claude Code compacts the rest
