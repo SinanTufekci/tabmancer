@@ -291,6 +291,20 @@ def test_a_teams_name_stays_out_from_under_the_panels_beside_the_sky(qapp):
         assert box.left() >= sky.left() - 8 and box.right() <= sky.right() + 8, (box, sky)
 
 
+@pytest.mark.parametrize("size", [(300, 300), (340, 420), (400, 230), (460, 360)])
+def test_a_teams_name_is_not_under_the_foots_words(qapp, size):
+    names = ("lead", "api", "ui", "tests", "docs", "data-pipeline", "payments-gateway")
+    many = [one for team, n in (("shop", 5), ("atlas", 7), ("billing", 5), ("search", 4), ("launch", 3)) for one in members(team, names[:n])]
+    many += [G.Member("", f"Add --json output {i}", session=f"lone{i}", project=f"p{i}") for i in range(3)]
+    space, clock = made(qapp, many, {G.pair(f"{m.team}/lead", m.key): ("lead", 3) for m in many if m.team and m.name != "lead"}, size=size)
+    run(space, clock)
+    space.fit()
+    space.snap_still()
+    space.grab()
+    assert len(space.labels) == 5
+    assert all(box.bottom() <= space.view_height() + 3 for box in space.labels.values()), space.labels
+
+
 def test_so_far_out_that_there_are_no_words_the_heads_alone_fill_the_sky(qapp):
     many = [one for k in range(6) for one in members(f"team{k}", ("lead", "a-long-name-here", "another-long-name", "tests"))]
     space, clock = made(qapp, many, size=(360, 330))

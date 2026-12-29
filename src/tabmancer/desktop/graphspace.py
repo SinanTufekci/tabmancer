@@ -2032,7 +2032,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         def covers(x: float, y: float, there: list[tuple[float, float, Node]], s: float) -> float:
             """How much is under the name there: a head weighs more than words. One cut by the view's edge counts too."""
             on_x, on_y = self.width() / 2 + (x - self.aim.x) * s, self.view_height() / 2 + (y - self.aim.y) * s
-            total, down = 0.0 if 0 <= on_y < self.height() - 18 else 6.0, y + 18 / s
+            total, down = 0.0 if 0 <= on_y < self.view_height() - 18 else 40.0, y + 18 / s  # out of sight, or under the foot
             x += (max(half, min(on_x, self.width() - half)) - on_x) / s if 0 < on_x < self.width() else 0.0  # as spot_of keeps it in
             if self.corner.intersects(QRectF(on_x - half, on_y - 2, 2 * half, 22)):
                 total += 24.0  # unread there
