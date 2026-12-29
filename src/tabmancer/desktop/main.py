@@ -66,7 +66,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCursor, QKeySequence, QResizeEvent
 from PySide6.QtNetwork import QLocalServer
 from PySide6.QtWidgets import (
     QApplication,
@@ -402,6 +402,9 @@ def done_where(key: str) -> str:
     return TERMINALS.get(key, ELSEWHERE)
 
 
+DOT = " · "  # before a limit's time
+
+
 def parts_html(parts: list[tuple[str, str]], mono: Callable[[str], bool] | None = None) -> str:
     """The top bar's (words, tone) parts as HTML for a QLabel; mono: which words are ids, in mono."""
     shown = []
@@ -410,6 +413,54 @@ def parts_html(parts: list[tuple[str, str]], mono: Callable[[str], bool] | None 
         colour = TONES.get(name, look.TEXT)
         shown.append(look.span(words, f"bold {colour}" if bold else colour, mono=bool(mono and mono(words))))
     return f'<span style="white-space:pre">{"".join(shown)}</span>'
+
+
+class LimitsLine(QLabel):
+    """The top bar's plan limits. Cut off by a narrow window right where a time begins, it has no " ·" before nothing.
+    text() is all of it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFont(look.ui_font(9.5))
+        self.setStyleSheet(f"color:{look.TEXT}; background:transparent;")
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.parts: list[tuple[str, str]] = []
+        self.hints: tuple[QSize, QSize] | None = None  # of all of it: the row gives it the same room, cut or not
+
+    def say(self, parts: list[tuple[str, str]]) -> None:
+        self.parts, self.hints = parts, None
+        self.setText(parts_html(parts))
+        self.hints = super().sizeHint(), super().minimumSizeHint()
+        self.fit()
+
+    def fit(self) -> None:
+        if self.hints is None:
+            return
+        shown = parts_html(self.parts)
+        if self.width() < self.hints[0].width():
+            for k, (words, tone) in enumerate(self.parts):
+                if words.startswith(DOT) and self.wide([*self.parts[:k], (DOT[:1], tone)]) < self.width() \
+                        < self.wide([*self.parts[:k], (words[:len(DOT) + 1], tone)]):
+                    shown = parts_html(self.parts[:k])
+        if shown != super().text():
+            self.setText(shown)
+
+    def text(self) -> str:
+        return parts_html(self.parts) if self.parts else ""
+
+    def wide(self, parts: list[tuple[str, str]]) -> int:
+        self.setText(parts_html(parts))
+        return super().sizeHint().width()
+
+    def sizeHint(self) -> QSize:
+        return self.hints[0] if self.hints is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        return self.hints[1] if self.hints is not None else super().minimumSizeHint()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self.fit()
 
 
 def watching_store(days: float = DAYS, include_all: bool = False) -> DashboardStore:
@@ -1005,7 +1056,7 @@ class MainWindow(QMainWindow):
         self.pills.installEventFilter(self)
         self.account = AccountsLabel()  # a click: A
         self.account.clicked.connect(self.accounts_key)
-        self.usage = self.rich_label()
+        self.usage = LimitsLine()
         self.usage.setCursor(Qt.CursorShape.PointingHandCursor)
         self.usage.setToolTip("Click to open Stats (u)")
         self.usage.installEventFilter(self)
@@ -2226,7 +2277,7 @@ class MainWindow(QMainWindow):
         self.info.setText(info)
         self.info.setStyleSheet(f"color:{look.MUTED}; background:transparent;")
         self.info.setToolTip(info)
-        self.usage.setText(parts_html(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first)))
+        self.usage.say(VM.usage_parts(snap.limits, VM.agy_bar_items(snap.agy_bar), self.agy_first))
         if hasattr(self, "canvas"):
             who = next((a for a in snap.accounts if a.cli == "claude"), None)
             signed_in = accounts.words(who, 80, org=who.email in snap.shared_emails) if who is not None else ""
