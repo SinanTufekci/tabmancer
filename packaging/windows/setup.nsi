@@ -36,7 +36,7 @@ VIAddVersionKey ProductName "tabmancer"
 VIAddVersionKey ProductVersion "${VERSION}"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey FileDescription "tabmancer setup"
-VIAddVersionKey LegalCopyright "Apache-2.0"
+VIAddVersionKey LegalCopyright "Code: Apache-2.0. Robot: see LICENSE-ROBOT."
 
 !define UNINSTALL "Software\Microsoft\Windows\CurrentVersion\Uninstall\tabmancer"
 !define PYTHON "$INSTDIR\tools\tabmancer\Scripts\python.exe"

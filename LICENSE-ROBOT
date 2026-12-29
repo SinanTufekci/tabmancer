@@ -1,0 +1,36 @@
+Tabmancer, the robot in tabmancer
+Copyright 2026 Sinan Tüfekci. All rights reserved.
+
+Tabmancer is the name of this character: the robot as it looks from 0.9.0 on, a
+small necromancer with a head shaped like a tab, cursors for eyes, a cape, a
+staff with a flame and a little ghost.
+
+These terms cover the character, its name as the name of this character, its
+design and likeness, every picture and video of it, and the data that draws it:
+
+  - the drawing data (shapes, colours and proportions) of this look in
+    src/tabmancer/desktop/bitfine.py and src/tabmancer/bithead.py
+  - the pictures in src/tabmancer/icons/
+  - pictures of this look in docs/, in the setup program and anywhere else
+
+The program code in those two files is under the Apache License, Version 2.0
+(LICENSE), like the rest of tabmancer. The drawing data and the pictures are not
+under the Apache License, and not under CC BY 4.0.
+
+Without asking, you may:
+
+  1. run tabmancer with the robot in it, and copy and share tabmancer with the
+     robot unchanged;
+  2. fork tabmancer and change it, the robot too, for your own use or to send a
+     change to this project;
+  3. show screenshots and videos of it when you talk about tabmancer.
+
+Everything else needs written permission first: using the robot in another
+product, on its own, or as the face of a changed version of tabmancer. Ask at
+https://github.com/SinanTufekci/tabmancer.
+
+A change to the robot that you send to this project may be used by the project
+under these terms.
+
+The robot's first look (a helmet, in the releases up to 0.8.0) is a separate
+matter: it is licensed under CC BY 4.0, see LICENSE-BIT.

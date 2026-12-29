@@ -6,7 +6,7 @@
   <a href="https://github.com/SinanTufekci/tabmancer/actions/workflows/tests.yml"><img src="https://github.com/SinanTufekci/tabmancer/actions/workflows/tests.yml/badge.svg" alt="tests"></a>
   <a href="https://pypi.org/project/tabmancer/"><img src="https://img.shields.io/pypi/v/tabmancer" alt="PyPI"></a>
   <img src="https://img.shields.io/pypi/pyversions/tabmancer" alt="Python 3.10+">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="Apache 2.0 licence"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/code-Apache%202.0-blue" alt="Code under the Apache 2.0 licence"></a>
 </p>
 
 # tabmancer
@@ -265,4 +265,4 @@ trademarks; they are named here only to say what tabmancer works with.
 
 ## License
 
-The code is licensed under the [Apache License 2.0](LICENSE): keep the [NOTICE](NOTICE) with it and credit "tabmancer by Sinan Tüfekci". Tabmancer, the robot (called Bit until 0.8.0), is licensed under [CC BY 4.0](LICENSE-BIT): wherever you use it, credit "Tabmancer, the robot, by Sinan Tüfekci". Not affiliated with Anthropic.
+The code is licensed under the [Apache License 2.0](LICENSE): keep the [NOTICE](NOTICE) with it and credit "tabmancer by Sinan Tüfekci". Tabmancer, the robot, is not under it: all rights reserved, and [LICENSE-ROBOT](LICENSE-ROBOT) says what you may do without asking. Its first look, with a helmet (called Bit until 0.8.0), stays under [CC BY 4.0](LICENSE-BIT). Not affiliated with Anthropic.

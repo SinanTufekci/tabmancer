@@ -1,3 +1,5 @@
+# The program code here is under the Apache License 2.0 (LICENSE). The drawing data of the robot in it (its shapes,
+# colours and proportions) is not: all rights reserved, see LICENSE-ROBOT.
 """Bit's head, tabmancer's icon (Sinan's pick, 2026-12-26), as pixels and as an .ico file, with no Qt: the window draws
 its icon from these pixels (desktop/icon.py) and the desktop shortcut shows the .ico (shortcuts), so the two are one
 picture. Up to 40 px each size is laid out by hand in whole pixels: the white head, a window with its tab up, with a dark rim (it
