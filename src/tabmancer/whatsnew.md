@@ -2,7 +2,7 @@
 
 ## 0.8.0
 - While you were away: after four hours a summary opens once, with who waits for you, what was finished and what is stuck; y opens it.
-- Throw Bit: it flies as fast as your hand, brakes on its jetpack before the wall and lands on its feet. Throw it really hard and see.
+- Throw Bit: it flies as fast as your hand, brakes on its jetpack before the wall and lands on its feet.
 - Bit has six tricks on its jetpack, and now and then a small show. Right-click Bit, Jetpack trick, asks for one.
 - Arrange the space has a slider, Room between teams: closer or wider, as you like it, and it is remembered.
 - With many sessions the window no longer stops for a moment now and then.

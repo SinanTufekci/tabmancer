@@ -60,22 +60,19 @@ def test_a_throw_any_way_and_any_speed_stays_in_the_room_and_ends_on_a_floor_wit
             assert math.hypot(*seen[-1].speed) < 60
 
 
-def test_thrown_harder_it_goes_faster_and_only_the_hardest_goes_round():
-    room, tops = sky(1500, 900), []
-    for quick in (500, 1000, 1700, 2300):
-        plan, _ = bitstunts.throw((300, 420), (quick * 0.95, -quick * 0.2), room)
-        tops.append(max(math.hypot(*now.speed) for now in flown(plan, room)))
-        assert ("loop" in [piece.act for piece in plan.pieces]) == (quick >= bitstunts.HARD)
-    assert tops == sorted(tops) and tops[0] >= 480 and tops[-1] >= 2200
-
-
-@pytest.mark.parametrize("quick", (1850, 2400, 5000))
-def test_thrown_hard_near_the_wall_it_still_goes_round(quick):
+def test_thrown_harder_it_goes_faster_and_does_no_more_on_its_way():
     for size in ((1500, 900), (900, 600)):
-        for x in (0.5, 0.65, 0.8):
+        room, tops = sky(*size), []
+        for quick in (500, 1000, 1700, 2300, 5000):
             for way in (1, -1):
-                plan, _ = bitstunts.throw((size[0] * (x if way > 0 else 1 - x), size[1] * 0.6), (way * quick, -quick * 0.15), sky(*size))
-                assert "loop" in [piece.act for piece in plan.pieces]
+                for x in (0.2, 0.5, 0.8):
+                    plan, _ = bitstunts.throw((size[0] * x, size[1] * 0.47), (way * quick * 0.95, -quick * 0.2), room)
+                    seen = flown(plan, room)
+                    assert [piece.act for piece in plan.pieces if piece.act not in ("startled", "glide", "turn")] == ["brake", "down"]
+                    assert max(now.roll for now in seen) - min(now.roll for now in seen) < 270  # never once round
+                    if way > 0 and x == 0.2:
+                        tops.append(max(math.hypot(*now.speed) for now in seen))
+        assert tops == sorted(tops) and tops[0] >= 480 and (size[0] < 1500 or tops[-1] >= 2200)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -409,15 +406,18 @@ def test_what_it_says_goes_softly_to_where_it_lands_and_waits_for_it_there(qapp,
     speech = pet.stage.speech
     pet.speak()
     pet.life.fling(20.0, -3.0)
-    was = speech.stood.center()
+    first = was = speech.stood.center()
+    steps = []
     while pet.life.action in bitpet.FLYING:
         pet.step()
         pet.ticker.stop()
         clock[0] += 0.016
         speech.glide(clock[0])
         now = speech.stood.center()
-        assert math.dist(was.toTuple(), now.toTuple()) < 45  # softly, not at once
+        steps.append(math.dist(was.toTuple(), now.toTuple()))
         assert speech.ends.y() - speech.stood.bottom() < 40  # and no long tail after Bit
         was = now
+    way = math.dist(first.toTuple(), was.toTuple())
+    assert way > 300 and steps[0] < way * 0.03 and max(steps) < way * 0.07  # softly, not at once
     assert abs(speech.stood.center().x() - pet.at.center().x()) < speech.stood.width() / 2 + 20
     assert -20 < pet.at.top() - speech.stood.bottom() < 60
