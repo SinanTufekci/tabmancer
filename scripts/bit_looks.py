@@ -137,6 +137,10 @@ def mancer_icon(size: int, look: str, alert: bool = False, tint: tuple[int, int,
     if bitlooks.EDGE.red() > 100:
         paints["rim"] = bitlooks.EDGE.getRgb()[:3]
     paints["star"], paints["star_hi"] = (bithead.PAINTS["alert"], bithead.PAINTS["alert_hi"]) if alert else (spirit, paints["white"])
+    worked = look.startswith("K")
+    if look in ("K2", "K3"):
+        paints["eye"] = bitlooks._mix(paints["eye"], spirit, 0.45)
+    paints["hem"] = bitlooks.CAPE_LIT
     made = bithead.Sheet(size)
     box = made.box
     big, staff, hood = size == 32, look != "N1", look == "N3"
@@ -174,8 +178,14 @@ def mancer_icon(size: int, look: str, alert: bool = False, tint: tuple[int, int,
             if staff:
                 box((0, 24, 27, 31), "rim")
                 box((0, 25, 26, 31), "cape")
-            box((0, 18, last + 2, 25), "rim", (1,))
-            box((1, 19, last + 1, 24), "shade")
+            if worked:  # its collar up on either side
+                box((0, 22, 1, 31), "cape")
+                box((0, 21, 0, 23), "hem")
+                box((25, 22, 26, 31), "cape")
+                box((26, 21, 26, 23), "hem")
+            low = 20 if worked else 25  # its ears
+            box((0, low - 7, last + 2, low), "rim", (1,))
+            box((1, low - 6, last + 1, low - 1), "shade")
             box((last - 12, 9, last - 3, 14), "rim", (1,))
             box((last - 11, 10, last - 4, 14), "shade", (1,))
             box((2, 12, last, 31), "rim", (2, 1))
@@ -218,6 +228,9 @@ def mancer_icon(size: int, look: str, alert: bool = False, tint: tuple[int, int,
         else:  # its corners round and no tab: with one it is a folder
             if staff:
                 box((0, 12, 12, 15), "cape")
+                if worked:
+                    box((0, 11, 0, 12), "hem")
+                    box((12, 11, 12, 12), "hem")
             box((1, 5, last, 15), "rim", (2, 1))
             box((2, 6, last - 1, 14), "helmet", (1,))
             box((3, 8, last - 2, 13), "visor")
@@ -306,7 +319,8 @@ DOSES = {"N2": ("a · Şimdiki N2", "karşılaştırmak için"), "N2b": ("b · T
          "N2c": ("c · Eskimiş", "basamaklı etek, ruh yeşiline çalan gözler")}
 
 
-def page(path: str, columns: list[tuple[str, str, str, bitlooks.Suit]], rows: tuple, wide: int, below: QImage | None = None) -> None:
+def page(path: str, columns: list[tuple[str, str, str, bitlooks.Suit]], rows: tuple, wide: int, below: QImage | None = None,
+         said_below: str = "") -> None:
     """Columns (title, what under it, look, suit) by rows (words, high, what to draw)."""
     under = below.height() + 60 if below else 0
     image = QImage(max(LEFT + len(columns) * wide + 10, below.width() + 40 if below else 0), 100 + sum(row[1] + 10 for row in rows) + under,
@@ -340,7 +354,7 @@ def page(path: str, columns: list[tuple[str, str, str, bitlooks.Suit]], rows: tu
                     p.restore()
             top += high + 10
     if below:
-        words(p, QRectF(20, image.height() - under - 4, 1400, 40), "Gerçek Space penceresinde, gerçek boyda (soldan sağa R1'den R6'ya)", 19, INK, True)
+        words(p, QRectF(20, image.height() - under - 4, 1400, 40), said_below or "Gerçek Space penceresinde, gerçek boyda (soldan sağa R1'den R6'ya)", 19, INK, True)
         p.drawImage(20, image.height() - under + 42, below)
     p.end()
     image.save(path)
@@ -357,21 +371,36 @@ def suits(path: str, below: QImage | None) -> None:
     page(path, [(*SUITS[name], "N2", bitlooks.SUITS[name]) for name in SUITS], rows, 286, below)
 
 
-def in_space(path: str) -> QImage:
+FRIGHTS = {"N2": ("Bugünkü a", "R6, karşılaştırmak için"), "K1": ("K1 · İşlenmiş", "asa, yaka, pelerinin içi"),
+           "K2": ("K2 · Tatlı korkunç", "yırtık etek, diş, ruhlu gözler"), "K3": ("K3 · Hayaletli", "K2 ve kapanmış bir sekmenin ruhu")}
+
+
+def in_space(path: str, whole: tuple[tuple[str, str, str], ...] = tuple((name, "N2", name) for name in SUITS)) -> QImage:
     """The suits in a picture of the window's Space (1760 x 900), each at its own size: flying, calling and standing."""
     image = QImage(path).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     p = QPainter(image)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     for frame, x, y, step, kind in ((FLY, 600, 104, 96, FLOWN), (ALARM, 480, 500, 100, STILL), (STAND, 430, 700, 100, STILL)):
-        for n, name in enumerate(SUITS):
+        for n, (name, look, suit) in enumerate(whole):
             p.save()
             p.translate(x + n * step, y)
-            bitlooks.paint(p, "N2", Frame(bitlooks.holding(frame.pose), []), 1.0, suit=bitlooks.SUITS[name], **kind)
+            bitlooks.paint(p, look, Frame(bitlooks.holding(frame.pose), []), 1.0, suit=bitlooks.SUITS[suit], **kind)
             p.restore()
             if frame is not FLY:
                 words(p, QRectF(x + n * step - 8, y + 6, 40, 16), name, 11, MUTED)
     p.end()
     return image.copy(270, 50, 1175, 800)
+
+
+def frights(path: str, below: QImage | None) -> None:
+    lifted = {"wind": 0.7, "wave": 0.4}
+    rows = (("Önden", 330, ((STAND, 0.5, 310, 5.0, STILL),)), ("Yandan", 235, ((WALK, 0.5, 215, 3.3, BLOWN),)),
+            ("Uçarken", 260, ((FLY, 0.5, 190, 3.0, FLOWN),)), ("Asa havada", 270, ((RAISE, 0.48, 250, 2.9, lifted),)),
+            ("Uykulu", 190, ((DOZE, 0.5, 172, 2.6, STILL),)), ("Kırmızı alarm", 210, ((ALARM, 0.48, 192, 2.6, STILL),)),
+            ("Gerçek boy", 110, ((STAND, 0.14, 88, 1.0, STILL), (WALK, 0.38, 88, 1.0, BLOWN), (FLY, 0.63, 76, 1.0, FLOWN), (RAISE, 0.87, 88, 1.0, lifted))),
+            ("İkon 32 ve 16 px,\nüstte kırmızı hâli", 170, "icon"))
+    page(path, [(*FRIGHTS[name], name, bitlooks.SUITS["R6" if name == "N2" else "R6+"]) for name in FRIGHTS], rows, 430, below,
+         "Gerçek Space penceresinde, gerçek boyda: en solda eski R6, sonra K1, K2, K3")
 
 
 def doses(path: str) -> None:
@@ -387,6 +416,9 @@ if __name__ == "__main__":
     app = QGuiApplication.instance() or QGuiApplication([])
     if "renk" in sys.argv[1]:
         suits(sys.argv[1], in_space(sys.argv[2]) if len(sys.argv) > 2 else None)
+    elif "korku" in sys.argv[1]:
+        four = (("eski", "N2", "R6"), ("K1", "K1", "R6+"), ("K2", "K2", "R6+"), ("K3", "K3", "R6+"))
+        frights(sys.argv[1], in_space(sys.argv[2], four) if len(sys.argv) > 2 else None)
     elif "ayrinti" in sys.argv[1]:
         doses(sys.argv[1])
     else:

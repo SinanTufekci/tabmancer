@@ -62,6 +62,7 @@ SUITS = {
     "R4": Suit((92, 98, 112), edge=(176, 184, 204, 235)),
     "R5": Suit(None, ((24, 104, 108), (14, 66, 72), (64, 156, 156)), VIOLET),
     "R6": Suit((244, 243, 236), ((66, 72, 128), (42, 46, 88), (128, 220, 190))),
+    "R6+": Suit((244, 243, 236), ((86, 90, 164), (50, 53, 108), (134, 232, 196))),  # its cape seen on Space's ground too
 }
 
 
@@ -136,7 +137,7 @@ def _cursor(e: Eye, side: int) -> QPainterPath:
 
 
 class TabHead(Drawing):
-    tint: Colour | None = MINT
+    tint: Colour | Suit | None = MINT
     glass, eye = staticmethod(_pane), staticmethod(_cursor)
 
     def helmet(self, wide: float) -> tuple[QPainterPath, ...]:
@@ -509,6 +510,167 @@ class Worn(Tidy):
         return [(path, place, soft if colour == _q(bitart.EYE) else colour, dot) for path, place, colour, dot in super().eyes(front)]
 
 
+GHOST = (21.0, 24.0)  # design pixels: 11 or so of the window's
+FLARE = ("..#..", "..#..", ".#o#.", "##o##", "#oOo#", ".oOo.")  # its flame: # its edge, o its light, O its heart
+
+
+class Sly(Staffed):
+    """K1: the staff grown, not turned, its flame open in two horns; the collar a collar, the cape with its inside seen."""
+    tint = SUITS["R6+"]
+    hem = 38.0
+    border = 2.7  # how much of its hem is in the spirit's light
+
+    def __init__(self, pose: Pose) -> None:
+        super().__init__(pose)
+        self.up = max(0.0, min(1.0, (60.0 - self.f.right.to[1]) / 35)) if self.f.right.kind == "bent" else 0.0  # its staff raised
+
+    def hem_line(self, a: float, b: float, low: float) -> list[tuple[float, float]]:
+        n = 36
+        return [(a + (b - a) * i / n, low + (1.8 + 1.4 * self.wind) * math.sin(self.wave + 0.6 + i / n * 12.5)) for i in range(n + 1)]
+
+    def cape(self, p: QPainter) -> None:
+        c, s = self.body_way
+        wind, lining = self.wind, _mix(CAPE_DARK, SPIRIT, 0.07)
+        top, foot = 55 + self.turned(0, -5)[0], 55 + self.turned(0, -10 - 17 * wind)[0]
+        above, below = 19 * abs(c) + 7 * abs(s), (self.hem + 2 * wind) * abs(c) + 11 * abs(s)
+        low = 74.5 + 4 * wind * abs(c) - 5 * wind * abs(s)
+        self.on(p, self.body)
+        self.upright(p, top, c, s, lining)
+        edge = self.hem_line(foot - below, foot + below, low)
+        made = QPainterPath(QPointF(top - above, 59.5))
+        made.cubicTo(top - above - 7, 62.5, foot - below, 66, foot - below, low)
+        for at in edge:
+            made.lineTo(*at)
+        made.lineTo(foot + below, low)
+        made.cubicTo(foot + below, 66, top + above + 7, 62.5, top + above, 59.5)
+        made.closeSubpath()
+        inside = c >= 0 and abs(s) < 0.6  # facing you: its inside is behind the body, its outside folded over at both edges
+        _line(p, made, 2.2, EDGE)
+        _fill(p, made, _q(lining if inside else CAPE))
+        if inside:
+            for side in (-1, 1):
+                fold = QPainterPath(QPointF(top + side * above * 0.7, 59.5))
+                fold.quadTo(foot + side * below * 0.72, 64, foot + side * below * 0.66, low + 6)
+                fold.lineTo(foot + side * (below + 8), low + 6)
+                fold.lineTo(foot + side * (below + 8), 59.5)
+                fold.closeSubpath()
+                _fill(p, made.intersected(fold), _q(CAPE))
+        else:
+            for share in (-0.35, 0.3):
+                _line(p, _path((top + above * share, 63), (foot + below * share, low - 1)), 1.6, _q(CAPE_DARK))
+        _fill(p, _beside(made, 0, -self.border).intersected(_box(80, 8, 0.01, 55, low + 1.5)), _q(CAPE_LIT))
+
+    def upright(self, p: QPainter, top: float, c: float, s: float, lining: Colour) -> None:
+        """The collar: up from the neck in a curve on either side, round the head's lower corners; its inside to you."""
+        far, turned = 44.5 * abs(c) + 27 * abs(s), 1 if c >= 0 else -1
+        for side in (-1, 1):
+            half = QPainterPath(QPointF(top, 66))
+            half.cubicTo(top + side * far * 0.8, 67, top + side * far * 1.04, 61, top + side * far, 43)
+            half.cubicTo(top + side * far * 0.94, 46.5, top + side * far * 0.86, 48, top + side * far * 0.6, 48)
+            half.lineTo(top, 52)
+            half.closeSubpath()
+            _line(p, half, 2.2, EDGE)
+            _fill(p, half, _q(lining if turned > 0 else CAPE))
+            _fill(p, _beside(half, -side * 2.6, -1.6), _q(CAPE))
+            _fill(p, _beside(half, 0, 1.5).intersected(_box(20, 12, 0.01, top + side * (far - 6), 48)), _q(CAPE_LIT))
+
+    def staff_shape(self, p: QPainter) -> None:
+        stick = QPainterPath(QPointF(0.6, BELOW))
+        stick.cubicTo(-2.6, -4, 3.4, -18, 0, -ABOVE + 2.5)
+        horns = QPainterPath(QPointF(-3.6, -ABOVE - 5.5))
+        horns.cubicTo(-7.6, -ABOVE - 1.0, -4.6, -ABOVE + 3.2, 0, -ABOVE + 3.0)
+        horns.cubicTo(4.6, -ABOVE + 3.2, 7.6, -ABOVE - 1.0, 3.6, -ABOVE - 5.5)
+        for wide, colour in ((5.4, EDGE), (3.2, _q(BONE_SHADE)), (1.6, _q(BONE))):
+            _line(p, stick, wide, colour)
+            _line(p, horns, wide * 0.8, colour)
+        _line(p, _path((-1.6, -ABOVE + 6.2), (1.8, -ABOVE + 6.2)), 2.0, _q(CAPE_LIT))  # a turn of thread under it
+        p.translate(0, -ABOVE - 6.5)
+        size = 2.35 * (1 + 0.4 * self.up)
+        tones = {"#": _mix(SPIRIT, (30, 150, 120), 0.35), "o": SPIRIT, "O": _mix(SPIRIT, (255, 255, 255), 0.8)}
+        squares = [((at - 2) * size, (row - 2.9) * size, mark) for row, line in enumerate(FLARE) for at, mark in enumerate(line) if mark != "."]
+        for grown in (1.0, 0.0):
+            for x, y, mark in squares:
+                _fill(p, _box(size / 2 + 0.05 + grown, size / 2 + 0.05 + grown, 0.01, x, y), ROUND_LIGHT if grown else _q(tones[mark]))
+
+
+class Haunted(Sly):
+    """K2: sweetly frightening: a torn hem, something of the spirit in its eyes, one small tooth when it smiles.
+    (Two eyes in its flame were not seen at its own size.)"""
+    border = 1.9
+    RAGS = ((0.15, 4.6), (0.12, 0.2), (0.16, 3.4), (0.14, 1.0), (0.17, 4.2), (0.11, 0.0), (0.15, 5.0))  # each strip of its hem: how wide a share, how far down
+
+    def hem_line(self, a: float, b: float, low: float) -> list[tuple[float, float]]:
+        rags = self.RAGS if b - a > 40 else self.RAGS[:4]
+        made, whole = [], sum(share for share, _ in rags)
+        for i, (share, down) in enumerate(rags):
+            wide, y = (b - a) * share / whole, low + down - 1.5 + 1.4 * self.wind * math.sin(self.wave + i * 1.3)
+            made += [(a + (1.4 if i else 0), y - 1.6), (a + wide * 0.6, y + 1.4), (a + wide - 1.4, y - 0.4)]
+            a += wide
+            if i < len(rags) - 1:
+                made.append((a, low - 7.5))  # a slit up to the next
+        return made
+
+    def eyes(self, front: Round) -> list:
+        soft = _q(_mix(bitart.EYE, SPIRIT, 0.45))
+        return [(path, place, soft if colour == _q(bitart.EYE) else colour, dot) for path, place, colour, dot in super().eyes(front)]
+
+    def face(self, p: QPainter, front: Round) -> None:
+        super().face(p, front)
+        lids = self.f.lids or ((EYES["happy"],) * 2 if self.f.eyes == "happy" else ())
+        if lids and all(e.thick > 1 and e.bow > 0 for e in lids):
+            p.save()
+            self.on(p, self.head)
+            p.setClipPath(self.glass(round(self.f.turn * 2) / 2 % 360)[0])
+            self.on(p, front.put(55, 48.6) * self.head)
+            smile = QPainterPath(QPointF(-4.6, -0.6))
+            smile.quadTo(0, 2.4, 4.6, -0.6)
+            colour = _q(_mix(bitart.EYE, SPIRIT, 0.45))
+            _line(p, smile, 1.5, colour)
+            _fill(p, _shape(((0.9, 0.6), (4.1, -0.2), (2.7, 4.2))), _q((255, 255, 255)))
+            p.restore()
+
+
+class Attended(Haunted):
+    """K3: with a small ghost about it: a closed tab's."""
+    ghost = True
+
+    def under(self, p: QPainter, k: float = 1.0, jet: Jet | None = None, shadow: bool = True) -> None:
+        super().under(p, k, jet, shadow)
+        self.begin(p, k)
+        behind = -1 if self.f.turn >= 0 else 1
+        self.on(p, QTransform.fromTranslate(0, -self.f.lift))
+        shut = bool(self.f.lids) and self.f.lids[0].thick > 1 and self.f.lids[0].bow < 0
+        ghost(p, 55 + behind * (57 + 5 * self.wind), (38 if shut else 27) + 2.2 * math.sin(self.wave), self.wave, shut, behind * 7)
+        p.restore()
+
+
+def ghost(p: QPainter, x: float, y: float, wave: float = 0.0, shut: bool = False, lean: float = 0.0) -> None:
+    """The ghost of a closed tab, its middle there, in design pixels: a tab with its corner up, a hem that waves, two eyes."""
+    wide, high = GHOST[0] / 2, GHOST[1] / 2
+    p.save()
+    p.translate(x, y)
+    p.rotate(lean)
+    made = QPainterPath(QPointF(-wide, high - 3))
+    made.lineTo(-wide, -high + 2.5)
+    made.quadTo(-wide, -high, -wide + 2.5, -high)
+    made.lineTo(-0.5, -high)
+    made.quadTo(1.6, -high, 1.6, -high + 4)
+    made.lineTo(wide - 3, -high + 4)
+    made.quadTo(wide, -high + 4, wide, -high + 7)
+    made.lineTo(wide, high - 3)
+    for i in range(3):  # three waves
+        a = wide - 2 * wide * i / 3
+        b = a - 2 * wide / 3
+        made.quadTo((a + b) / 2, high + 5.0 + 0.8 * math.sin(wave * 2 + i), b, high - 3)
+    made.closeSubpath()
+    _line(p, made, 2.2, ROUND_LIGHT)
+    _fill(p, made, _q(_mix(SPIRIT, (255, 255, 255), 0.68), 240))
+    _fill(p, _beside(made, -1.6, -2.4), _q(_mix(SPIRIT, (90, 200, 170), 0.35), 240))
+    for side in (-1, 1):
+        _fill(p, _box(1.9, 0.8, 0.1, side * 3.9, 0.6) if shut else _box(1.35, 2.0, 1.0, side * 3.9, -0.4), _q(bitart.VISOR))
+    p.restore()
+
+
 @functools.lru_cache(maxsize=256)
 def _hood(wide: float, peak: float) -> QPainterPath:
     """A hood round a head this wide, drawn up to a point over its tab."""
@@ -577,14 +739,18 @@ class Hooded(Staffed):
         self.antenna_star(p)
 
 
-LOOKS: dict[str, type[Drawing]] = {"now": Drawing, "A": TabHead, "B": Pixels, "C": Mancer, "N1": Spirit, "N2": Staffed, "N2b": Tidy, "N2c": Worn, "N3": Hooded}
+LOOKS: dict[str, type[Drawing]] = {"now": Drawing, "A": TabHead, "B": Pixels, "C": Mancer, "N1": Spirit, "N2": Staffed, "N2b": Tidy, "N2c": Worn, "N3": Hooded,
+                                  "K1": Sly, "K2": Haunted, "K3": Attended}
 
 
-def wand_tip(look: str, pose: Pose) -> QPointF:
-    """Where its magic comes from in this pose, in Bit's own box (as bitfine.nozzles): N1 its star, N2 and N3 the staff's flame."""
-    kind = LOOKS[look]
+NOW = "K1"  # the look asked for where none is named
+
+
+def wand_tip(pose: Pose, look: str = "") -> QPointF:
+    """Where its magic comes from in this pose, in Bit's own box (as bitfine.nozzles): its staff's flame, else its star."""
+    kind = LOOKS[look or NOW]
     if not issubclass(kind, Spirit):
-        raise TypeError(f"no magic in the look {look}")
+        raise TypeError(f"no magic in the look {look or NOW}")
     at, part = kind(pose).wand()
     at = part.map(at)
     return QPointF(bitfine.BOX[0] / 2 + (at.x() - 55) * bitfine.SX, bitfine.BOX[1] - 1 + (at.y() - bitart.GROUND) * bitfine.SY)
