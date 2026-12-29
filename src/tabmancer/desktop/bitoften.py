@@ -7,8 +7,9 @@ from __future__ import annotations
 import random
 
 # On its jetpack. "across": from one floor to another, its four ways (bitpet.JET_STYLES) in turn; "float": in one place in
-# the air for a while. No flight comes right after another: a move on the floor is always between them.
-FLIGHTS = {"figure8": 8, "barrel": 6, "float": 10, "across": 27}
+# the air for a while; the rest are its tricks (bitstunts), never the same one twice on end, "show": two or three of them in
+# a row and a bow. No flight comes right after another: a move on the floor is always between them.
+FLIGHTS = {"figure8": 4, "barrel": 4, "loop": 4, "cork": 3, "dive": 3, "cut": 3, "show": 1, "float": 10, "across": 19}
 # On the floor, with nobody at work...
 ABOUT = {"walk": 54, "idle": 26, "look": 18, "sit": 20, "dangle": 7, "jump": 4, "coffee": 5, "tap": 4, "wave": 4, "whistle": 4,
          "skip": 4, "stretch": 4}
@@ -22,8 +23,10 @@ def flying(working: bool) -> float:
     return min(1.0, sum(FLIGHTS.values()) / max(1, sum((AT_WORK if working else ABOUT).values())))
 
 
-def flight(rng: random.Random) -> str:
-    return rng.choices(list(FLIGHTS), list(FLIGHTS.values()))[0]
+def flight(rng: random.Random, last: str = "") -> str:
+    """The next one; last: the trick it did last."""
+    kinds = [kind for kind in FLIGHTS if kind != last]
+    return rng.choices(kinds, [FLIGHTS[kind] for kind in kinds])[0]
 
 
 def move(rng: random.Random, working: bool) -> str:

@@ -1,4 +1,4 @@
-"""Bit off the floor: held by the mouse, falling, thrown, hopping from floor to floor, flying on its jetpack, and the
+"""Bit off the floor: held by the mouse, falling, thrown or in a trick (flown), hopping from floor to floor, flying on its jetpack, and the
 moment it is down again. Where it goes is its life's (bitpet.Life); here is how it holds itself on the way, as bitacts
 has it for the moves on a floor. Every pose goes smoothly into the next: nothing here is in steps."""
 
@@ -76,7 +76,7 @@ def held(b: Life) -> Frame:
     return Frame(replace(pose, lids=eyes("wide" if fast > 0.5 or t < 0.35 else "happy" if calm_now and t % 3.4 < 1.5 else "open")))
 
 
-# --- falling and being thrown ---------------------------------------------------------------------------
+# --- falling, and thrown or in its tricks ---------------------------------------------------------------------------
 
 def fall(b: Life) -> Frame:
     """Startled first; then the fall takes it, legs running on nothing; at the last its feet look for the floor (and
@@ -101,35 +101,58 @@ def fall(b: Life) -> Frame:
                       look=(within(b.vel_x * 0.6, 2.5), 3.0), antenna=within(-16.0 - 7 * flap - b.vel_x * 4.0, 28)))
 
 
-def fling(b: Life, wall_frames: int) -> Frame:
-    """Thrown: it goes round as it was let go, flat against a wall it meets, and off it again."""
-    t = b.beat / FPS
-    speed = math.hypot(b.fling_vx, b.fling_vy)
-    flail = math.sin(t * TAU * 2.9)
-    tight = ease((speed - 3.0) / 2.0) if not b.wall_squash else 0.0
-    eye = b.eyes if b.eyes in ("dizzy", "star", "surprised", "happy") else "surprised" if speed > 2.8 else "wide"
-    squash, head, lean = 1.02 + 0.05 * ease((speed - 1.5) / 2), 0.0, within(b.fling_vx * 4.2, 22)
-    marks: list[Effect] = []
-    if b.wall_squash > 0:
-        k, (wx, wy) = b.wall_squash / wall_frames, b.wall_dir
-        if wx:  # against its side: narrow and tall
-            squash, lean, head = 1.0 + 0.17 * k, -wx * 16.0 * k, -1.2 * k
-        elif wy > 0:  # its head on the ceiling: flat
-            squash, head = 1.0 - 0.18 * k, 2.8 * k
-        marks.append(Mark("bang", 51 - wx * 30, 10, size=0.9 + 0.3 * k, alpha=min(1.0, 2.5 * k), turn=-wx * 12))
-        marks += [Effect("spark", 51 - wx * 27 + 9 * (1 - k) * math.cos(a), 34 + 9 * (1 - k) * math.sin(a) - 14 * (wy > 0),
-                         size=0.7 + 0.5 * k, alpha=k) for a in (0.4, 2.1, 3.9, 5.4)]
-    if b.fling_bounces:
-        marks += [Mark("star", 51 + 26 * math.cos(a), 8 + 5 * math.sin(a), size=0.8, alpha=0.6 + 0.35 * math.sin(a),
-                       turn=math.degrees(a)) for a in (t * 7, t * 7 + math.pi)]
-    signed = eye in ("dizzy", "star", "surprised")
-    return Frame(base(b, lift=6.0, squash=squash, head_y=head, turn=b.fling_angle, lean=lean, tilt=within(b.fling_vy * 2.5, 13),
-                      knees=0.8 * tight, steps=(within(-b.fling_vx, 4) + 2 * flail, within(-b.fling_vx, 4) - 2 * flail),
-                      left_foot=(3.0 + 2.0 * flail) * (1 - tight), right_foot=(3.0 - 2.0 * flail) * (1 - tight),
-                      left=up(-14 + 15 * flail), right=up(-14 - 15 * flail), eyes=eye if signed else "open",
-                      lids=None if signed else eyes(eye), blush=b.fling_bounces >= 2,
-                      look=(within(b.fling_vx * 0.7, 3.0), within(b.fling_vy * 0.6, 2.5)), antenna=within(-b.fling_vx * 5.0, 28)),
-                 marks)
+def flown(b: Life) -> Frame:
+    """In a flight of bitflight's, thrown or in a trick: startled as it is let go, then glad of it. Which way up it is, the
+    flight says; here is the rest of it."""
+    n, t = b.now, b.air
+    wave_ = math.sin(t * TAU * 2.9)
+    if n is None:
+        return Frame(base(b, lift=6.0, left=up(-14), right=up(-14), eyes="surprised"))
+    d, act, flutter = 1 if n.speed[0] >= 0 else -1, n.act, math.sin(t * TAU * 4)
+    if act == "startled":
+        return Frame(base(b, lift=6.0, left=up(-14 + 15 * wave_), right=up(-14 - 15 * wave_), eyes="surprised", left_foot=3 + 2 * wave_,
+                          right_foot=3 - 2 * wave_, antenna=-20.0 * d))
+    if act == "crouch":
+        k = math.sin(math.pi * n.done)
+        return Frame(base(b, squash=1 - 0.13 * k, knees=0.7 * k, left=hang(30), right=hang(30), lids=eyes("focused"), look=(0.0, -2.5)),
+                     dust(n.done * 0.9, 1.15))
+    if act in ("glide", "boost", "slow"):
+        return Frame(base(b, lift=6.0, squash=1.05, turn=14.0 * d, body=8.0 * d, left=hang(16 + 3 * flutter), right=hang(16 - 3 * flutter),
+                          steps=(1.2 * flutter, -1.2 * flutter), lids=eyes("happy"), look=(0.0, -3.0), head_y=-0.6, antenna=10 * flutter))
+    if act == "loop":
+        return Frame(base(b, lift=6.0, squash=1.02, turn=12.0 * d, left=hang(58), right=hang(58), knees=0.6, eyes="star", look=(0.0, -2.0)))
+    if act == "turn":
+        return Frame(base(b, lift=5.0, squash=1.02, turn=-12.0 * d, knees=0.75, left=hang(44), right=hang(44), lids=eyes("focused"), look=(0.0, 2.6)))
+    if act == "brake":
+        return Frame(base(b, lift=5.0, squash=1.05, turn=-14.0 * d, knees=0.1, left_foot=1.0, right_foot=2.0, left=hang(56 + 4 * wave_),
+                          right=hang(56 - 4 * wave_), lids=eyes("squint" if n.done < 0.6 else "happy"), look=(0.0, 3.0), antenna=16 * wave_))
+    if act in ("climb", "eight", "pull"):
+        return Frame(base(b, lift=6.0, squash=1.03, turn=16.0 * d, body=9.0 * d, left=hang(26 + 3 * flutter), right=hang(26 - 3 * flutter),
+                          steps=(1.3 * flutter, -1.3 * flutter), left_foot=2.0, right_foot=1.5, lids=eyes("focused" if act == "climb" else "happy"),
+                          look=(2.0 * d, -1.0)))
+    if act == "barrel":
+        spin = 360 * sum(ease((n.done - at + 0.13) / 0.26) for at in (0.25, 0.75))
+        starry = 0.12 < n.done < 0.38 or 0.62 < n.done < 0.88
+        return Frame(base(b, lift=6.0, turn=spin, body=spin, left=hang(56), right=hang(56), eyes="star" if starry else "open",
+                          lids=None if starry else eyes("happy")))
+    if act == "cork":
+        spin = 360 * n.turns * n.done
+        return Frame(base(b, lift=6.0, turn=spin, body=spin, left=hang(12), right=hang(12), lids=eyes("happy"), look=(0.0, -2.0)))
+    if act == "peek":
+        return Frame(base(b, lift=6.0, left=up(0), right=up(0), lids=eyes("wide"), look=(1.5 * d, 3.0)))
+    if act == "dive":
+        return Frame(base(b, lift=6.0, squash=1.06, left=hang(8), right=hang(8), lids=eyes("focused"), look=(0.0, -3.0), antenna=10 * flutter))
+    if act == "cut":
+        late, float_ = n.done > 0.72, math.sin(t * 5)
+        return Frame(base(b, lift=6.0, left=up(-4 + 8 * float_), right=up(-4 - 8 * float_), left_foot=3 + math.sin(t * 4), right_foot=3 - math.sin(t * 4),
+                          lids=eyes("wide" if late else "happy"), look=(0.0, 2.0 if late else -2.0), antenna=14 * math.sin(t * 3)))
+    if act == "relight":
+        return Frame(base(b, lift=5.0, squash=1.05, left=hang(54), right=hang(54), lids=eyes("squint"), look=(0.0, 3.0)))
+    k, ride = n.done, math.sin(t * 4.2)  # down
+    out = 30 + 7 * ride + 16 * ease((k - 0.7) / 0.2)
+    return Frame(base(b, lift=mix(8.0, 1.0, ease((k - 0.7) / 0.3)), squash=1.02, turn=10 * (1 - k), left=hang(out), right=hang(out),
+                      left_foot=2.5 * (1 - k), right_foot=1.8 * (1 - k), steps=(1.5 * ride * (1 - k), -1.5 * ride * (1 - k)), lids=eyes("happy"),
+                      look=(0.0, 2.2 if k > 0.35 else 0.0), antenna=-8 * ride))
 
 
 def landed(b: Life, frames: int) -> tuple[dict, list[Effect]]:

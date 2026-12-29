@@ -988,6 +988,45 @@ def piece(p: QPainter, name: str, k: float = 1.0, lamp: Colour = bitart.ACCENT) 
     p.restore()
 
 
+TURNED = 2 * math.ceil(math.hypot(BOX[0] / 2 + max(OVER[0], OVER[2]), BOX[1] / 2 + max(OVER[1], OVER[3])))  # a side of its picture, flying any way up
+
+
+class Turned:
+    """Bit flying with its head any way up (degrees over to the right): drawn turned about the middle of its box, not a picture
+    turned after, which would blur it."""
+
+    def __init__(self, pose: Pose, ratio: float, roll: float, effects: Iterable[Effect] = (), jet: Jet | None = None) -> None:
+        drawing = Drawing(pose)
+        side = math.ceil(TURNED * ratio)
+
+        def on(image: QImage, painted: Callable[[QPainter], None]) -> None:
+            p = QPainter(image)
+            p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+            p.scale(ratio, ratio)
+            p.translate(TURNED / 2, TURNED / 2)
+            p.rotate(roll)
+            p.translate(0, BOX[1] / 2 - 1)
+            painted(p)
+            p.end()
+        figure = QImage(side, side, QImage.Format.Format_ARGB32_Premultiplied)
+        figure.fill(Qt.GlobalColor.transparent)
+        made = figure.copy()
+        on(figure, drawing.figure)
+        self.own = own_pixels(figure, ratio)
+        on(made, lambda p: drawing.under(p, 1.0, jet, False))
+        p = QPainter(made)
+        p.drawImage(0, 0, figure)
+        p.end()
+        on(made, lambda p: drawing.over(p, 1.0, jet, effects))
+        self.pixmap = QPixmap.fromImage(made)
+        self.pixmap.setDevicePixelRatio(ratio)
+
+
+def turned(box: QRect) -> QRect:
+    """Where such a picture goes for Bit's own box there."""
+    return QRect(box.x() + BOX[0] // 2 - TURNED // 2, box.y() + BOX[1] // 2 - TURNED // 2, TURNED, TURNED)
+
+
 def around(box: QRect, k: float = 1.0) -> QRect:
     """Where a picture goes for Bit's own box there (the box k times BOX)."""
     left, top, right, bottom = (round(side * k) for side in OVER)

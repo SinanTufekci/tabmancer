@@ -29,6 +29,7 @@ class Now:
     since: float  # seconds of it
     jet: float  # how hard the jetpack burns; 0: off
     roll: float  # degrees its head is over to the right
+    turns: float = 0.0  # how often round its own axis in this piece
 
 
 @dataclass
@@ -39,6 +40,7 @@ class Piece:
     jet: bool = True
     roll: Callable[[Now], float] | None = None  # which way up it wants to be; None: its flames against where it pushes
     burn: float = 0.0  # its jetpack burns so hard at the least
+    turns: float = 0.0
 
 
 def along(p0: Spot, v0: Spot, p1: Spot, v1: Spot, long: float, a0: Spot = (0.0, 0.0), a1: Spot = (0.0, 0.0)) -> Callable[[float], Spot]:
@@ -104,7 +106,7 @@ class Plan:
     def follow(self, curve: Callable[[float], Spot], pace: Callable[[Spot], float], act: str, roll: Callable[[Now], float] | None = None,
                burn: float = 0.0) -> Plan:
         """Along a curve (from 0 to 1), as fast as pace says for each place of it."""
-        many = 400
+        many = 200
         spots = [curve(n / many) for n in range(many + 1)]
         times = [0.0]
         for a, b in itertools.pairwise(spots):
@@ -157,7 +159,7 @@ class Flight:
         up = math.radians(self.roll)  # it burns for what of the push goes its own way up: falling faster than it would, not at all
         lifts = (push[0] * math.sin(up) - (push[1] - G) * math.cos(up)) / G
         burns = max(piece.burn, min(2.3, 0.45 + 0.2 * lifts) if piece.jet and lifts > 0.15 else 0.0)
-        return Now(piece.where(s), speed, push, piece.act, s / piece.long, s, burns, self.roll)
+        return Now(piece.where(s), speed, push, piece.act, s / piece.long, s, burns, self.roll, piece.turns)
 
     def by(self, dt: float) -> Now:
         """So many seconds on; its roll goes after what the piece wants, on a spring."""

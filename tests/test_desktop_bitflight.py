@@ -1,0 +1,302 @@
+"""Bit thrown, and in its tricks on the jetpack: the ways it goes (bitflight, bitstunts), and how its life and the window
+fly them."""
+
+from __future__ import annotations
+
+import itertools
+import math
+import random
+
+import pytest
+
+pytest.importorskip("PySide6")
+
+from PySide6.QtCore import QPoint, QRect, QSize
+from PySide6.QtWidgets import QLabel
+from test_desktop_bitpet import own_pixel, qapp, running, settle, stage  # noqa: F401 - fixtures too
+
+from tabmancer.bitart import ACCENT
+from tabmancer.desktop import bitfine, bitoften, bitpet, bitstunts
+from tabmancer.desktop.bitflight import Flight
+from tabmancer.desktop.bitstunts import Floor, Sky
+
+SIZES = ((1500, 900), (900, 600), (2500, 1400), (700, 400), (426, 228))
+
+
+def sky(wide: float, high: float) -> Sky:
+    return Sky(wide, high, (Floor("window", high - 24, 33, wide - 33), Floor("a", 60, 33, wide * 0.3),
+                            Floor("b", 40 + high * 0.45, wide * 0.35, wide - 33), Floor("slim", high * 0.3, wide * 0.4, wide * 0.4 + 5, True)))
+
+
+def flown(plan, room: Sky) -> list:
+    flight, seen = Flight(plan.pieces), []
+    while not flight.over():
+        now = flight.by(1 / 60)
+        assert 32 <= now.at[0] <= room.wide - 32 and 23 <= now.at[1] <= room.high - 23, now
+        seen.append(now)
+    return seen
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_throw_any_way_and_any_speed_stays_in_the_room_and_ends_on_a_floor_within_three_seconds(size):
+    rng, room = random.Random(3), sky(*size)
+    for _ in range(150):
+        at = rng.uniform(33, size[0] - 33), rng.uniform(24, size[1] - 24)
+        way, quick = rng.uniform(0, math.tau), rng.uniform(120, 4000)
+        plan, onto = bitstunts.throw(at, (quick * math.cos(way), quick * math.sin(way)), room)
+        seen = flown(plan, room)
+        assert len(seen) <= 3.05 * 60
+        for was, now in itertools.pairwise(seen):  # no jump, and through no floor on its way down but the one it lands on
+            assert math.dist(was.at, now.at) < 55 and abs(now.at[0] - was.at[0] - (was.speed[0] + now.speed[0]) / 120) < 8
+        if onto is not None:
+            floor = next(one for one in room.floors if one.name == onto)
+            assert abs(seen[-1].at[1] - floor.y) < 0.5 and floor.left - 0.5 <= seen[-1].at[0] <= floor.right + 0.5
+            assert math.hypot(*seen[-1].speed) < 60
+
+
+def test_thrown_harder_it_goes_faster_and_only_the_hardest_goes_round():
+    room, tops = sky(1500, 900), []
+    for quick in (500, 1000, 1700, 2300):
+        plan, _ = bitstunts.throw((300, 420), (quick * 0.95, -quick * 0.2), room)
+        tops.append(max(math.hypot(*now.speed) for now in flown(plan, room)))
+        assert ("loop" in [piece.act for piece in plan.pieces]) == (quick >= bitstunts.HARD)
+    assert tops == sorted(tops) and tops[0] >= 480 and tops[-1] >= 2200
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("names", [*((name,) for name in bitstunts.TRICKS), *bitstunts.SHOWS])
+def test_a_trick_stays_in_the_room_or_is_not_done(size, names):
+    rng, room = random.Random(5), sky(*size)
+    done = 0
+    for floor in [one for one in room.floors if not one.slim] * 4:
+        found = bitstunts.trick(names, (rng.uniform(floor.left, floor.right), floor.y), room, rng)
+        if found is None:
+            continue
+        done += 1
+        seen, onto = flown(found[0], room), next(one for one in room.floors if one.name == found[1])
+        assert not onto.slim and abs(seen[-1].at[1] - onto.y) < 0.5
+        assert max(math.hypot(*now.push) for now in seen) < 13_000
+    assert done >= 10 if size[1] >= 900 else done == 0 if size[1] < 300 else True
+
+
+def test_a_trick_keeps_off_faces_and_is_not_done_where_they_are_all_over():
+    room, faces = sky(1500, 900), [(600.0, 300.0, 660.0, 380.0), (1000.0, 500.0, 1060.0, 580.0)]
+    for seed in range(20):
+        found = bitstunts.trick(("figure8",), (400.0, 876.0), room, random.Random(seed), faces)
+        if found is not None:
+            assert bitstunts.seconds_over([now.at for now in flown(found[0], room)], 1 / 60, faces) < 0.6
+    everywhere = [(float(x), 0.0, x + 60.0, 800.0) for x in range(0, 1500, 120)]
+    assert bitstunts.trick(("figure8",), (400.0, 876.0), room, random.Random(1), everywhere) is None
+
+
+# --- its life -----------------------------------------------------------------------------------------------------
+
+WIDE, HIGH = 478.0, 284.0  # octant pixels: a window of 1500 x 900
+FLOORS = (bitpet.Ledge("left", 40.0, 0.0, 90.0), bitpet.Ledge("right", 40.0, 300.0, 460.0), bitpet.Ledge(bitpet.WINDOW_FLOOR, HIGH, 0.0, WIDE))
+
+
+def standing(seed: int = 3) -> bitpet.Life:
+    bit = bitpet.Life(random.Random(seed))
+    bit.set_ledges(FLOORS)
+    bit.put_on(bitpet.WINDOW_FLOOR, 0.5)
+    bit.rest()
+    return bit
+
+
+def fly(bit: bitpet.Life, wide: float = WIDE, high: float = HIGH, most: int = 900) -> int:
+    for n in range(most):
+        if bit.action not in bitpet.FLYING:
+            return n
+        bit.advance(wide, high, 1 / 60)
+        bit.picture(ACCENT)
+        assert 0 <= bit.x <= wide and 0 <= bit.y <= high
+    raise AssertionError("still flying")
+
+
+def test_every_trick_comes_never_the_same_twice_and_slower_by_itself_than_when_asked():
+    bit, seen, took = standing(), [], {}
+    for asked in (True, False):
+        for trick in (*bitstunts.TRICKS, "show"):
+            bit.rng.seed(8)
+            bit.put_on(bitpet.WINDOW_FLOOR, 0.5)
+            assert bit.start_trick(WIDE, HIGH, trick, asked=asked) and bit.action == "stunt" and bit.last_trick == trick
+            took[trick, asked] = fly(bit)
+            assert bit.on is not None
+    assert all(1.3 < took[trick, False] / took[trick, True] < 1.55 for trick in bitstunts.TRICKS)
+    last = ""
+    for _ in range(400):
+        kind = bitoften.flight(bit.rng, last)
+        assert kind != last
+        last = kind if kind not in ("across", "float") else last
+        seen.append(kind)
+    assert set(seen) == set(bitoften.FLIGHTS)
+    tricks = sum(often for kind, often in bitoften.FLIGHTS.items() if kind not in ("across", "float"))
+    assert tricks == 22 and sum(bitoften.FLIGHTS.values()) == 51  # more tricks, no more flights
+
+
+def test_after_its_show_it_bows():
+    bit = standing()
+    assert bit.start_trick(WIDE, HIGH, "show")
+    fly(bit)
+    for _ in range(40):
+        bit.advance(WIDE, HIGH)
+    assert bit.action == "bow"
+
+
+def test_by_itself_it_does_no_trick_where_it_would_be_in_the_way():
+    bit = standing()
+    bit.may_trick = False
+    for _ in range(300):
+        bit.put_on(bitpet.WINDOW_FLOOR, 0.5)
+        bit.rest()
+        bit.next_move(WIDE, HIGH)
+        assert bit.action != "stunt"
+
+
+@pytest.mark.parametrize("start", ("throw", "trick"))
+def test_the_window_smaller_or_its_floor_gone_while_it_flies_it_lands_in_what_there_is(start):
+    for frames in range(5, 130, 15):
+        for wide, high, floors in ((250.0, 150.0, (bitpet.Ledge(bitpet.WINDOW_FLOOR, 150.0, 0.0, 250.0),)), (WIDE, HIGH, FLOORS[2:]), (600.0, 400.0, FLOORS[:2])):
+            bit = standing(frames)
+            if start == "throw":
+                bit.lift()
+                bit.y = 120.0
+                bit.fling(12.0, -4.0)
+            else:
+                assert bit.start_trick(WIDE, HIGH, "dive")
+            for _ in range(frames):
+                bit.advance(WIDE, HIGH, 1 / 60)
+            if bit.action not in bitpet.FLYING:
+                continue
+            bit.set_ledges(floors)
+            assert fly(bit, wide, high) < 420 and bit.on in {one.name for one in floors}
+
+
+def test_somebody_needing_you_brings_it_down_and_then_it_calls():
+    bit = standing()
+    assert bit.start_trick(WIDE, HIGH, "show")
+    for _ in range(90):
+        bit.advance(WIDE, HIGH, 1 / 60)
+    bit.set_mood(1, 1)
+    assert bit.action == "stunt" and fly(bit) < 150 and bit.action == "call"
+    bit.start_trick(WIDE, HIGH, "loop")
+    bit.advance(WIDE, HIGH, 1 / 60)
+    bit.set_mood(1, 1)
+    bit.call()
+    bit.set_mood(1, 0)  # answered meanwhile
+    fly(bit)
+    assert bit.action != "call"
+
+
+# --- on the window --------------------------------------------------------------------------------------------------
+
+def test_a_picture_turned_is_whole_and_takes_a_click_on_its_own_pixels(qapp):  # noqa: F811
+    pose = standing().picture(ACCENT).pose
+    upright = bitfine.Turned(pose, 1.0, 0.0).own
+    for roll in (0.0, 45.0, 90.0, 180.0, -77.0):
+        made = bitfine.Turned(pose, 1.0, roll, (), (1.5, 1, 1))
+        box, size = made.own.boundingRect(), bitfine.TURNED
+        assert made.pixmap.size() == QSize(size, size) and QRect(2, 2, size - 4, size - 4).contains(box)
+        middle = (box.center().x() - size / 2, box.center().y() - size / 2)
+        assert math.hypot(*middle) < 14
+    flat = bitfine.Turned(pose, 1.0, 90.0).own.boundingRect()
+    assert abs(flat.width() - upright.boundingRect().height()) <= 3 and abs(flat.height() - upright.boundingRect().width()) <= 3
+
+
+def test_flying_in_the_window_it_has_more_frames_a_line_only_when_thrown_and_none_once_it_stands(qapp, stage):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    for thrown in (True, False):
+        if thrown:
+            pet.life.lift()
+            pet.life.x, pet.life.y = 80.0, 120.0
+            pet.life.fling(16.0, -2.0)
+        else:
+            assert pet.life.start_trick(*pet.room(), "loop", asked=True)
+        pet.go()
+        assert pet.ticker.interval() == bitpet.FLY_MS
+        lines = longest = 0
+        while pet.life.action in bitpet.FLYING:
+            pet.step()
+            trails = [trail for trail in pet.stage.glow.trails if trail[6] == 0.0]
+            lines = max(lines, len(trails))
+            longest = max(longest, sum(math.dist(trail[:2], trail[2:4]) for trail in trails))
+            assert all(math.dist(a[2:4], b[:2]) < 1.5 for a, b in itertools.pairwise(trails))  # one line, no gaps
+            assert not pet.stage.glow.rings
+        assert (lines > 5 and longest < 520) if thrown else lines == 0, (lines, longest)
+        settle(qapp, pet)
+        assert pet.ticker.interval() == bitpet.FRAME_MS and "frames" not in running(pet) and pet.life.on is not None
+
+
+def test_caught_in_flight_it_can_be_thrown_again(qapp, stage):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    pet.life.lift()
+    pet.life.x, pet.life.y = 60.0, 120.0
+    pet.life.fling(9.0, 0.0)
+    for _ in range(12):
+        pet.step()
+    assert pet.life.flight is not None
+    where = pet.stage.bit.mapToGlobal(own_pixel(pet.stage.bit))
+    pet.press(where)
+    assert not pet.ticker.isActive()  # it waits for what the hand does
+    pet.drag(where + QPoint(40, 0))
+    assert pet.life.action == "held" and pet.life.flight is None
+    pet.release(where + QPoint(40, 0))
+    settle(qapp, pet)
+    assert pet.life.on is not None
+
+
+def test_calm_or_no_motion_ends_a_flight_and_away_hides_it(qapp, stage):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
+    for change in (lambda: pet.set_way("calm"), lambda: pet.set_motion("off")):
+        settle(qapp, pet)
+        assert pet.life.start_trick(*pet.room(), "loop")
+        pet.go()
+        for _ in range(60):
+            pet.step()
+        change()
+        assert pet.life.action not in bitpet.FLYING
+        settle(qapp, pet)
+        assert pet.life.on is not None and "frames" not in running(pet)
+        assert not pet.command("trick")
+        pet.set_way("pixels")
+        pet.set_motion("full")
+
+
+def test_no_trick_by_itself_while_it_talks_somebody_waits_or_a_card_is_open(qapp, stage):  # noqa: F811
+    host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    pet.hush()
+    assert pet.tricks_now()
+    pet.say("words", "#ffffff", 5.0)
+    assert not pet.tricks_now()
+    pet.hush()
+    pet.set_mood(1, 1)
+    assert not pet.tricks_now()
+    pet.set_mood(1, 0)
+    assert pet.tricks_now()
+    card = QLabel("read me", host)
+    card.setObjectName("away-card")
+    card.show()
+    assert not pet.tricks_now()
+    card.hide()
+    assert pet.tricks_now()
+
+
+def test_news_while_it_flies_waits_till_it_is_down(qapp, stage):  # noqa: F811
+    _host, pet, _ = stage(1500, 900)
+    settle(qapp, pet)
+    assert pet.life.start_trick(*pet.room(), "show")
+    pet.go()
+    for _ in range(60):
+        pet.step()
+    pet.done(None, None, lambda: None, "a")
+    pet.aim()
+    assert pet.planned is not None and pet.aimer.isActive() and pet.life.action == "stunt"
+    for _ in range(160):
+        pet.step()
+        if pet.life.action not in bitpet.FLYING:
+            break
+    pet.aim()
+    assert pet.planned is None and pet.life.action in ("cheer", "dance", "spin")
