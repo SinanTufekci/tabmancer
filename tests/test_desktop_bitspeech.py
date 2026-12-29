@@ -586,3 +586,10 @@ def test_bit_says_where_it_is_going():
     life.put_on("floor", 0.1)
     life.run_to((150.0, 100.0), "call")
     assert life.bound_for() == (150.0, 100.0)
+
+
+def test_its_tail_is_clear_of_the_antenna_wherever_the_words_stand(speech, host):
+    for x in (bitpet.EDGE, 400, host.width() - bitpet.SPRITE_W - bitpet.EDGE):
+        over = bit(x, 300)
+        speech.say("Two sessions need you, and the longest has waited fifteen minutes.", look.TEXT, over)
+        assert speech.tip().x() + speech.x() - over.center().x() == bitspeech.LEAN

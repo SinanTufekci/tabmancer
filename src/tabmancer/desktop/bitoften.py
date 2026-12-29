@@ -16,6 +16,16 @@ ABOUT = {"walk": 54, "idle": 26, "look": 18, "sit": 20, "dangle": 7, "jump": 4, 
 # ...and while sessions work.
 AT_WORK = {"work": 46, "read": 26, "think": 21, "walk": 24, "hurry": 18, "look": 16, "idle": 12, "fix": 6, "carry": 5, "idea": 2}
 
+# A small spell (bitspells), whether they work or not: about so many times an hour, and never so soon after another (seconds).
+SPELLS, SPELLS_APART_S = 3, 12 * 60
+
+
+def spell(rng: random.Random, since: float, working: bool) -> bool:
+    """Whether the next move is one, the last so many seconds ago: the rest of its share of an hour comes at random."""
+    moves = sum(FLIGHTS.values()) + sum((AT_WORK if working else ABOUT).values())
+    waits = 3600 / SPELLS - SPELLS_APART_S
+    return since >= SPELLS_APART_S and rng.random() < 3600 / moves / waits
+
 
 def flying(working: bool) -> float:
     """How likely the next move flies, when the last one did not: so that flights and moves on the floor come as often as

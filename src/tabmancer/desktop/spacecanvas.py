@@ -1899,6 +1899,10 @@ class SpaceCanvas(QWidget):
         if not in_box.isNull():
             place(notes, in_box)
         show_if(notes, not in_box.isNull())
+        # right under Up next it is no floor: up there Tabmancer would stand on the last row's words
+        under = not act_rect.isNull() and 0 <= in_box.top() - act_rect.bottom() < bitpet.SPRITE_H and in_box.left() < act_rect.right()
+        notes.setProperty(bitpet.ROOM_LEFT, 0)
+        notes.setProperty(bitpet.ROOM_RIGHT, 0 if under else in_box.width())
 
         # Right contextual Preview drawer (starts at SKY_TOP for Bit roof!)
         if self.preview_open:
@@ -1930,7 +1934,11 @@ class SpaceCanvas(QWidget):
                 zh = 36
                 zx = w - zw - MARGIN
                 show_if(self.zoom_hud, True)
-                place(self.zoom_hud, QRect(zx, h - zh - MARGIN - 1, zw, zh))
+                at = QRect(zx, h - zh - MARGIN - 1, zw, zh)
+                place(self.zoom_hud, at)
+                over = [box.left() for box in (act_rect, in_box) if not box.isNull() and 0 <= at.top() - box.bottom() < bitpet.SPRITE_H]
+                self.zoom_hud.setProperty(bitpet.ROOM_LEFT, 0)
+                self.zoom_hud.setProperty(bitpet.ROOM_RIGHT, max(0, min([zw, *(left - zx for left in over)])))  # nor in front of a list over it
             else:
                 show_if(self.zoom_hud, False)
         else:

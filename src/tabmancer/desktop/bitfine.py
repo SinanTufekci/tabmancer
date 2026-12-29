@@ -1039,14 +1039,34 @@ class Drawing:
             _fill(p, _box(16, 1.3, 1.0, 55, 76.1), _q(bitart.LID_EDGE))
             return
         p.translate(x, y)
-        if f.prop == "mug":
+        if f.prop in ("mug", "cup"):  # the cup: one it conjured
+            tone = _q(bitart.ACCENT if f.prop == "mug" else (104, 226, 180))
+            if f.prop == "cup":
+                p.scale(1.7, 1.6)
+                for x, y in ((-1.4, -6.6), (0.9, -8.4), (-0.6, -10.4)):  # its steam
+                    _fill(p, _box(0.75, 0.8, 0.1, x, y), _q((214, 240, 230)))
             p.rotate(f.prop_turn)
             handle = QPainterPath()
             handle.addEllipse(QPointF(3.6, 0), 2.2, 2.2)
-            _line(p, handle, 1.5, _q(bitart.ACCENT))
+            _line(p, handle, 1.5, tone)
             _line(p, _box(3.4, 4.0, 1.2), 1.8, EDGE)
-            _fill(p, _box(3.4, 4.0, 1.2), _q(bitart.ACCENT))
+            _fill(p, _box(3.4, 4.0, 1.2), tone)
             _fill(p, _box(3.4, 0.8, 0.7, 0, -3.2), _q(RIM))
+        elif f.prop == "book":  # open in its hands; prop_turn: pages turned
+            p.scale(1.3, 1.15)
+            _line(p, _box(15.5, 9.4, 1.0, 0, 0.6), 1.8, EDGE)
+            _fill(p, _box(15.5, 9.4, 1.0, 0, 0.6), _q(CAPE))
+            for side in (-1, 1):
+                _fill(p, _shape(((0, -7.4), (side * 13.8, -8.6), (side * 13.8, 7.6), (0, 8.8))), _q(bitart.PAPER))
+                for i, end in enumerate((11.4, 9.0, 11.8, 7.0)):
+                    _line(p, _path((side * 2.4, i * 3.4 - 4.6), (side * end, i * 3.4 - 5.2)), 1.1, _q((104, 176, 150) if i == 0 else (150, 156, 168)))
+            _line(p, _path((0, -7.4), (0, 8.8)), 1.0, _q((176, 178, 186)))
+            page = f.prop_turn % 1
+            if 0.02 < page < 0.98:  # from the right over to the left
+                across, high = 13.8 * math.cos(math.pi * page), 5.0 * math.sin(math.pi * page)
+                leaf = _shape(((0, -7.4), (across, -8.6 - high), (across, 7.6 - high * 0.6), (0, 8.8)))
+                _line(p, leaf, 1.2, _q((150, 156, 168)))
+                _fill(p, leaf, _q((255, 255, 255)))
         elif f.prop == "clipboard":
             _line(p, _box(7.5, 9.5, 1.4), 1.8, EDGE)
             _fill(p, _box(7.5, 9.5, 1.4), _q(bitart.CARD_SHADE))
@@ -1275,8 +1295,10 @@ def spirits(p: QPainter, beat: int, long: float, wide: float, many: int) -> None
         _fill(p, _box(size, size, 0.01, round(x), round(long * k / 2) * 2), _q(LIT if i % 3 == 0 else SPIRIT))
 
 
-def ghost(p: QPainter, x: float, y: float, wave: float = 0.0, shut: bool = False, lean: float = 0.0, share: float = 1.0) -> None:
-    """The ghost of a closed tab, its middle there, in design pixels: a tab with its corner up, a hem that waves, two eyes."""
+def ghost(p: QPainter, x: float, y: float, wave: float = 0.0, shut: bool = False, lean: float = 0.0, share: float = 1.0,
+          face: str = "") -> None:
+    """The ghost of a closed tab, its middle there, in design pixels: a tab with its corner up, a hem that waves, two eyes. face:
+    "boo", its mouth wide open; "shy", its eyes down and its cheeks red."""
     wide, high = 10.5, 12.0
     p.save()
     p.translate(x, y)
@@ -1297,7 +1319,16 @@ def ghost(p: QPainter, x: float, y: float, wave: float = 0.0, shut: bool = False
     made.closeSubpath()
     _line(p, made, 2.2, EDGE)
     _fill(p, made, _q(_mix(SPIRIT, (255, 255, 255), 0.68), 240))
+    if face == "boo":
+        _disc(p, 0, 5.6, 2.4, _q(bitart.VISOR), 3.2)
     for side in (-1, 1):
+        if face == "boo":
+            _disc(p, side * 4.2, -2.0, 1.9, _q(bitart.VISOR), 2.7)
+            continue
+        if face == "shy":
+            _disc(p, side * 6.6, 4.2, 2.2, _q(bitart.PINK, 190), 1.5)
+            _line(p, _path((side * 3.9 - 1.8, 0.4), (side * 3.9, 1.8), (side * 3.9 + 1.8, 0.4)), 1.3, _q(bitart.VISOR))
+            continue
         _fill(p, _box(1.9, 0.8, 0.1, side * 3.9, 0.6) if shut else _box(1.35, 2.0, 1.0, side * 3.9, -0.4), _q(bitart.VISOR))
     p.restore()
 
