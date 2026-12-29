@@ -7,7 +7,9 @@
 - **Closed sessions come back before your eyes.** Open them from the window and, in Space, Tabmancer brings its staff down
   and their faces come together out of small squares; for up to three it writes a line of code for each. Nothing waits for
   it, and calm, away or with no motion sessions open as before.
-- **A throw leaves a green line, and a fall from high ends on one knee.**
+- **Its jetpack burns green, and now and then it rides its staff.** A throw leaves a green line, and a fall from high ends on one
+  knee. One of its own tricks in five it does sitting on its staff. **Right-click Tabmancer ▸ Flying trick** (it was *Jetpack
+  trick*) asks for one, in turns on its staff and on its jetpack.
 - **A calmer inbox.** A question a session ends its turn with now stands on the session itself (a bubble on its face, its words
   and `Answer` in its row, Up next), not in the inbox. The inbox lists what sessions leave on purpose, **Needs you** apart from
   **To know**. A closed session's question is listed, and **Settings ▸ Questions in the inbox too** lists them all. Sessions

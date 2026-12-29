@@ -420,3 +420,93 @@ def test_what_it_says_goes_softly_to_where_it_lands_and_waits_for_it_there(qapp,
     assert way > 300 and steps[0] < way * 0.03 and max(steps) < way * 0.07  # softly, not at once
     assert abs(speech.stood.center().x() - pet.at.center().x()) < speech.stood.width() / 2 + 20
     assert -20 < pet.at.top() - speech.stood.bottom() < 60
+
+
+# --- its two ways of flying: on its jetpack, and in some of its own tricks on its staff ------------------------------
+
+
+def test_one_in_five_of_its_own_tricks_is_on_its_staff_and_every_other_one_you_ask_for():
+    bit, rides = standing(), 0
+    for _ in range(600):
+        assert bit.start_trick(WIDE, HIGH, "loop")
+        rides += bit.mounted
+        bit.put_on(bitpet.WINDOW_FLOOR, 0.5)
+        bit.rest()
+    assert 0.14 < rides / 600 < 0.26
+    asked = []
+    for _ in range(4):
+        assert bit.start_trick(WIDE, HIGH, "loop", asked=True)
+        asked.append(bit.mounted)
+        bit.put_on(bitpet.WINDOW_FLOOR, 0.5)
+        bit.rest()
+    assert asked == [True, False, True, False]
+
+
+def test_thrown_called_or_with_something_to_give_it_never_flies_on_its_staff(monkeypatch):
+    monkeypatch.setattr(bitoften, "ON_STAFF", 1.0)
+    ways = {"thrown": lambda bit: bit.fling(14.0, -14.0), "floating": lambda bit: bit.start_hover(WIDE, HIGH),
+            "called": lambda bit: bit.start_hover(WIDE, HIGH, hold_frames=120), "giving": lambda bit: bit.small_trick(WIDE, HIGH, "figure8")}
+    for name, way in ways.items():
+        bit = standing()
+        assert bit.start_trick(WIDE, HIGH, "loop") and bit.mounted
+        for _ in range(60):
+            bit.advance(WIDE, HIGH)
+        assert bit.riding == 1.0, name
+        bit = standing()
+        way(bit)
+        assert bit.action in ("fling", "stunt", "hover", "fall"), name
+        for _ in range(90):
+            bit.advance(WIDE, HIGH)
+            assert not bit.mounted and bit.riding == 0.0 and bitfine.fine(bit.picture(ACCENT).pose).ride == 0.0, name
+
+
+@pytest.mark.parametrize("trick", ["figure8", "loop", "cork", "dive", "cut", "barrel", "small"])
+def test_its_staff_goes_under_it_round_and_back_into_its_hand_without_a_jump(trick):
+    bit = standing()
+    if trick == "small":
+        assert bit.small_trick(WIDE, HIGH, "figure8")
+        bit.ride(True)
+    else:
+        assert bit.start_trick(WIDE, HIGH, trick, asked=True) and bit.mounted
+    was, rode, turned = None, False, set()
+    for _ in range(1500):
+        bit.advance(WIDE, HIGH, 1 / 60)
+        pose = bit.picture(ACCENT).pose
+        rode |= bit.riding == 1.0
+        if bit.riding == 1.0:
+            turned.add(bit.facing_to)
+        ends = [end.toTuple() for end in bitfine.staff_ends(pose)]
+        if was is not None:  # in its own picture, 128 wide: from one side to the other in no less than a dozen frames
+            assert max(math.dist(a, b) for a, b in zip(was, ends, strict=True)) < 13, (trick, bit.action, bit.riding)
+        was = ends
+        if bit.action not in ("stunt", "hover") and bit.riding == 0:
+            break
+    assert rode and bit.riding == 0 and not bit.mounted and bit.on is not None
+    if trick == "small":
+        assert turned == {1, -1}
+
+
+def test_its_fire_is_green_and_there_is_no_jetpack_while_it_rides(qapp):  # noqa: F811
+    def colours(pose) -> tuple[int, int]:
+        picture = bitpet.sprite(bitpet.bitart.Frame(pose, ()), jetpack=(1.0, 2, 1)).toImage()
+        found = [picture.pixelColor(x, y) for x in range(0, picture.width(), 2) for y in range(picture.height() * 2 // 3, picture.height(), 2)]
+        seen = [one for one in found if one.alpha() > 120]
+        return (sum(one.green() > one.red() + 50 and one.green() > one.blue() for one in seen),
+                sum(one.red() > one.blue() + 60 for one in seen))
+
+    pose = bitfine.fine(bitpet.bitart.Pose())
+    green, orange = colours(pose)
+    assert green > 20 and orange == 0
+    green, orange = colours(bitfine.replace(pose, ride=1.0))
+    assert green > 0 and orange == 0
+
+
+def test_a_frame_of_either_flight_is_drawn_in_a_few_thousandths_of_a_second(qapp):  # noqa: F811
+    for ride in (0.0, 1.0):
+        took = []
+        for n in range(40):
+            pose = bitfine.replace(bitfine.fine(bitpet.bitart.Pose()), ride=ride, side=math.cos(n / 6), lean=n / 4)
+            begun = time.perf_counter()
+            bitpet.sprite(bitpet.bitart.Frame(pose, ()), jetpack=(1.0, n, 1))
+            took.append(time.perf_counter() - begun)
+        assert sorted(took)[20] < 0.012, ride  # about 1 ms here; a busy machine is slower
