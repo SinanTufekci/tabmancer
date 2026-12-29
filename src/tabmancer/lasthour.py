@@ -118,6 +118,8 @@ FILE, FORMAT = "hours.json", 1
 WAITS = (NEEDS, ASKS, WAITING, LIMIT)
 KEPT = 26 * 3600.0  # seconds a note is kept: today, and the hour before it
 SAVED_EVERY = 60.0  # a change is on disk after this long at most: at a crash no more than that is lost
+STAYS = 15 * 60.0  # seconds after a key, a click or a move of the mouse in its window for which you are taken to be there
+TOUCH_EVERY = 20.0  # seconds: a touch sooner after the last tells nothing new
 BLIND = 30.0  # seconds between two looks from which on nobody was looking (the computer slept)
 AWAY_LEAST = 5 * 60.0  # you were not away for less than this
 SLACK = 5.0  # seconds a state seen may lag behind what the transcript says
@@ -166,6 +168,8 @@ class Notes:
         self.waits: dict[str, list[Seen]] = {}
         self.looked: list[list[float]] = []
         self.front: list[list[float]] = []
+        self.touches: list[list[float]] = []  # from the first touch of the window to the last, none STAYS after the one before
+        self.since = 0.0  # from when on touches are known; 0.0: they are not
         self.changed = False
         self.saved = 0.0
         self.take(kept_json(FILE, aside=True) or {})
@@ -177,7 +181,8 @@ class Notes:
         try:
             waits = {str(sid): [Seen(float(a), float(b), str(state), bool(known), bool(met)) for a, b, state, known, met in rows if state in WAITS and a <= b]
                      for sid, rows in data["waits"].items()}
-            looked, front = _spans(data["looked"]), _spans(data["front"])
+            looked, front, touches = _spans(data["looked"]), _spans(data["front"]), _spans(data.get("touches"))
+            since = float(data.get("since") or 0.0)
         except (KeyError, TypeError, ValueError, AttributeError):
             return
         for sid, rows in waits.items():
@@ -185,6 +190,8 @@ class Notes:
             mine += [s for s in rows if not any(o.state == s.state and o.start <= s.end and (o.end is None or s.start <= o.end) for o in mine)]
             mine.sort(key=lambda s: s.start)
         self.looked, self.front = joined([*self.looked, *looked]), joined([*self.front, *front])
+        self.touches = joined([*self.touches, *touches], STAYS)
+        self.since = min(filter(None, (self.since, since)), default=0.0)
 
     def look(self, now: float, sessions: Iterable[Session]) -> None:
         """How the open sessions stand now."""
@@ -225,15 +232,36 @@ class Notes:
         if on and not was:
             self.front.append([now, now])
             self.changed = True
+            if self.since:
+                self.touch(now)  # you brought it there
         elif was and self.front:
             self.front[-1][1] = max(self.front[-1][1], now)
             self.changed = self.changed or not on
+
+    def touch(self, now: float) -> None:
+        """You did something in the window, at the front."""
+        self.since = self.since or now
+        self.touches = joined([*self.touches, [now, now]], STAYS)
+        self.changed = True
+
+    def there(self, now: float, front: bool) -> list[list[float]]:
+        """When you were at the window: it was in front, and for no longer than STAYS untouched. Before touches were known:
+        all the time it was in front. front: it is now, up to this moment."""
+        spans = [list(span) for span in self.front] + ([[now, now]] if front else [])
+        if not self.since:
+            return spans
+        if front and len(spans) > 1:
+            spans[-2:] = [[spans[-2][0], now]]
+        out = [[a, min(b, self.since)] for a, b in spans if a < self.since]
+        out += [[max(a, x), min(b, y + STAYS)] for a, b in spans for x, y in self.touches if x <= b and y + STAYS >= a]
+        return joined(out)
 
     def drop(self, before: float) -> None:
         self.waits = {sid: kept for sid, rows in self.waits.items() if (kept := [s for s in rows if s.end is None or s.end > before])}
         self.looked = [s for s in self.looked if s[1] > before]
         kept = [s for s in self.front if s[1] > before]
         self.front = [*self.front[:len(self.front) - len(kept)][-1:], *kept]  # and the last time before it, however long ago
+        self.touches = [s for s in self.touches if self.front and s[1] + STAYS >= self.front[0][0]]
 
     def save(self, now: float) -> None:
         """On disk, beside what another window put there meanwhile. A file that cannot be read now is left alone."""
@@ -247,6 +275,7 @@ class Notes:
                 self.take(there)
                 self.drop(now - KEPT)
                 write_json(FILE, {"format": FORMAT, "looked": _whole(self.looked), "front": _whole(self.front),
+                                  "touches": _whole(self.touches), "since": self.since,
                                   "waits": {sid: [[round(s.start), round(now if s.end is None else max(s.start, s.end)) , s.state, s.known, s.met]
                                                   for s in rows] for sid, rows in self.waits.items()}}, indent=None)
         except (Busy, OSError):
@@ -267,32 +296,42 @@ def _whole(spans: list[list[float]]) -> list[list[int]]:
 class Reader:
     """Reads the last hour, again and again. look() at every reading of the store, whichever view is shown, so that the
     waits are noted; read() while Live is shown. Both on a thread that is not the GUI's, the same for both or not;
-    front() from any thread, at once."""
+    front() and touched() from any thread, at once."""
 
     def __init__(self, clock: Callable[[], float] = time.time, acts: bool = True) -> None:
         self.clock = clock
         self.acts = acts  # this window holds the actor lock: it writes the notes
         self._lock = threading.Lock()
         self._notes: Notes | None = None
-        self._fronts: deque[tuple[float, bool]] = deque()
+        self._fronts: deque[tuple[float, bool | None]] = deque()  # when, and what: to the front, from it, or (None) touched
+        self._touched = 0.0
         self._front = False
         self._traces: dict[str, Trace] = {}
 
     def front(self, on: bool) -> None:
         """The window has come to the front (True) or left it."""
         self._fronts.append((self.clock(), on))
+        self._touched = 0.0
+
+    def touched(self) -> None:
+        """A key, a click or a move of the mouse in the window: only that there was one, for how long you are there."""
+        now = self.clock()
+        if not 0 <= now - self._touched < TOUCH_EVERY:
+            self._touched = now
+            self._fronts.append((now, None))
 
     def look(self, snap: DashSnapshot) -> None:
         with self._lock:
             self._look(snap, self.clock())
 
     def fronts(self) -> tuple[list[list[float]], bool]:
-        """(when the window was in front, now too, oldest first; whether it is in front now)."""
+        """(when you were at the window, oldest first; whether you are now). In front and left alone it is without you."""
         with self._lock:
             notes = self._notes = self._notes or Notes()
             self._take_fronts(notes)
             now = self.clock()
-            return [*(list(span) for span in notes.front), *([[now, now]] if self._front else [])], self._front
+            there = notes.there(now, self._front)
+            return there, self._front and bool(there) and there[-1][1] >= now
 
     def close(self) -> None:
         """The window goes: what was noted is kept."""
@@ -308,8 +347,11 @@ class Reader:
     def _take_fronts(self, notes: Notes) -> None:
         while self._fronts:
             at, on = self._fronts.popleft()
-            notes.at_front(at, on, self._front)
-            self._front = on
+            if on is not None:
+                notes.at_front(at, on, self._front)
+                self._front = on
+            elif self._front:
+                notes.touch(at)
 
     def _look(self, snap: DashSnapshot, now: float) -> Notes:
         notes = self._notes = self._notes or Notes()

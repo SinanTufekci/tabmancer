@@ -237,7 +237,8 @@ In detail:
   it opened again, to count them on your week's card (`W`). A summary of each day's work (`history.json`: tokens, time at work,
   sessions, tools, project folders, teams and their members), so the stats reach back past the day Claude Code deletes a
   transcript. The inbox's notes (`inbox`), gone 14 days after you put them away; they are read from the sessions' replies on
-  your machine, by rules, not by a model. The stats export calls the accounts "account 1", "account 2".
+  your machine, by rules, not by a model. When its window was in front and touched (not what you pressed), and which session
+  waited since when (`hours.json`), and when it last told you what happened while you were away (`away.json`): times only, no words. The stats export calls the accounts "account 1", "account 2".
 - **When a model is called.** An AI summary (`s`), a handover (`h`; a team's lead writes its team's, `h` twice on the team), a
   report (`r` in the stats), the router (`Ctrl+R` in `n` or `T`, which sends the prompt or goal, the project's file names and its
   README's start, the active teams in that project, and the enabled CLIs and quotas), and `Ctrl+E` there, which sends Sonnet (or
