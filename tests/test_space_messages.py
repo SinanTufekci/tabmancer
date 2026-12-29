@@ -277,6 +277,28 @@ def test_done_is_kept_when_its_work_is_in_git_and_an_answer_fits_a_question():
     assert not last(msg("api", "lead", "Yes, as you say.", 5)).fits
 
 
+def test_an_answer_said_to_all_is_one_to_who_asked():
+    """Its snail stayed, and said 'no answer yet'."""
+    now, seen = (T0 + timedelta(minutes=9)).timestamp(), SM.Messages()
+    seen.said(*world(), now)
+    told = [msg("lead", "api", "Which port is free?", 1)]
+    seen.said(*world(shop=told), now)
+    assert set(SM.open_questions(seen)) == {("shop/lead", "shop/api")}
+    told.append(msg("api", "all", "Port 8080 is free.", 2))
+    seen.said(*world(shop=told), now)
+    assert not SM.open_questions(seen)
+
+
+def test_the_same_words_fly_again_after_the_first_were_read_and_went():
+    """Read without another word coming, that was not noticed: the next like it was taken for the one still to be read."""
+    now, seen, flies = (T0 + timedelta(minutes=9)).timestamp(), SM.Messages(), [("shop/lead", "shop/api")]
+    seen.new(*world(), now)
+    assert seen.new(*world(shop=[msg("lead", "api", "go on", 1, delivered=False)]), now) == flies
+    assert seen.new(*world(shop=[msg("lead", "api", "go on", 1)]), now) == []
+    assert seen.new(*world(), now) == []  # its sender goes on in a new session
+    assert seen.new(*world(shop=[msg("lead", "api", "go on", 5)]), now) == flies
+
+
 def test_yours_are_known_for_thanks_or_one_word_to_several():
     messages = SM.Messages()
     messages.said(*world(prompts={"n": "go"}))

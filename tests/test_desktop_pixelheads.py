@@ -300,6 +300,37 @@ def test_a_snail_never_rests_on_the_words_under_a_head(space):
     assert seen > 20
 
 
+def test_a_snail_keeps_off_the_heads_it_passes(space):
+    """It stood half behind one that had nothing to do with its question."""
+    lead, api, ui = (space.space.nodes[f"shop/{name}"] for name in ("lead", "api", "ui"))
+    space.cam.s = 1.0
+    lead.x, lead.y, api.x, api.y, ui.x, ui.y = -220.0, 0.0, 220.0, 0.0, 10.0, -14.0
+    space.clear_ways()
+    space.way_of = lambda a, b: [(space.space.nodes[key].x, space.space.nodes[key].y) for key in (a, b)]  # straight, right by it
+    crawl = PH.Crawl("shop/lead", "shop/api", space.clock.at)
+    snail, spot = crawl.at(space.scenes.stage), space.scenes.stage.spot("shop/ui")
+    for step in range(snail.STEPS + 1):
+        left, top, right, bottom = snail.box(space.clock.at + snail.WAKES + (step + 0.9) * PH.STEP)
+        assert not (left < spot.x + spot.r and spot.x - spot.r < right and top < spot.y + spot.r and spot.y - spot.r < bottom), step
+    assert snail.stops == sorted(snail.stops) and snail.stops[-1] > snail.stops[0] + 100  # it goes on all the same
+    was = snail.stops
+    ui.y = -200.0  # out of its way: it needs no room any more
+    assert crawl.at(space.scenes.stage).stops != was
+
+
+def test_a_snail_is_as_small_as_the_rest_on_a_small_map(space):
+    """It alone kept its size there, and covered whole teams in a small panel."""
+    tall = {}
+    for zoom in (1.0, 0.5):
+        space.cam.s = zoom
+        snail = PH.Crawl("shop/lead", "blog/lead", space.clock.at).at(space.scenes.stage)
+        ys = [q.y for q in snail.squares(space.clock.at + 5) if q.ink != snail.dots]
+        tall[zoom] = max(ys) - min(ys)
+        _left, top, _right, bottom = snail.box(space.clock.at + 5)
+        assert bottom - top == pytest.approx(27.0 * space.flows.size())  # where the mouse finds it
+    assert tall[0.5] < 0.75 * tall[1.0]
+
+
 @pytest.mark.parametrize("kind", ["done", "report", "trouble", "handover"])
 def test_what_has_a_way_of_its_own_keeps_it_to_one_at_rest(space, kind):
     know(space, rested={"shop/ui": space.clock.at - 700})
@@ -315,6 +346,15 @@ def test_a_forgotten_question_has_none_and_five_are_the_most(space):
     assert not space.scenes.snails
     know(space, asked={(a, b): space.clock.at - 100 for a in keys for b in keys if a != b})
     assert len(space.scenes.snails) == PH.SNAILS
+
+
+def test_newer_questions_take_the_place_of_the_oldest_snail(space):
+    keys, at = [n.key for n in space.space.nodes.values() if n.key != YOU], space.clock.at
+    pairs = [(a, b) for a in keys for b in keys if a != b][:PH.SNAILS + 1]
+    know(space, asked={pair: at - 200 + k for k, pair in enumerate(pairs[:-1])})
+    assert set(space.scenes.snails) == set(pairs[:-1])
+    know(space, asked={pair: at - 200 + k for k, pair in enumerate(pairs)})
+    assert set(space.scenes.snails) == set(pairs[1:])
 
 
 def test_between_teams_a_bridge_and_to_all_cells_or_flowers(space):

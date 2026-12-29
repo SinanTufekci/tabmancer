@@ -122,6 +122,19 @@ def test_the_rows_are_rowwords_rows_over_the_sessions_shown(qapp, shown_table):
     assert listing.width == shown.width_now and shown.model_shown
 
 
+def test_in_a_narrow_list_two_headings_do_not_run_into_one(qapp, shown_table):
+    """'ContextLast' it read."""
+    shown = shown_table(world(), width=390)
+    header = shown.header()
+    assert header.textElideMode() is Qt.TextElideMode.ElideRight
+    picture = header.grab().toImage()
+    ratio, ground = picture.devicePixelRatio(), picture.pixelColor(0, 0)
+    for name in ("exit", "active"):
+        column = table.COLUMN[name]
+        end = round((header.sectionViewportPosition(column) + header.sectionSize(column)) * ratio)
+        assert all(picture.pixelColor(end - back, y) == ground for back in (1, 2, 3) for y in range(picture.height())), name
+
+
 def test_an_open_session_is_not_dimmed_like_a_finished_one(qapp, shown_table):
     shown = shown_table(world())
     listing = shown.listing

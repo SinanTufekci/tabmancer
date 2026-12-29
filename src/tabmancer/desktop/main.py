@@ -200,6 +200,7 @@ from .livehour import LiveHour
 from .loading import Loading, transcripts_words
 from .naming import PromptDialog, RenameDialog, Renamer, WorkspaceDialog
 from .opening import Opener
+from .panelparts import CutLabel
 from .permitcard import PermitCard
 from .rail import Rail, TokensPanel
 from .shows import hues
@@ -1075,8 +1076,9 @@ class MainWindow(QMainWindow):
             self.classic_view_btns[key_name] = btn
         row.addWidget(nav)
 
-        self.hint = text_label(HINTS[self.view], look.DIM, 8.5)
-        self.hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.hint = CutLabel(look.ui_font(8.5), look.DIM)  # in a narrow window it ends in dots
+        self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self.hint.say(HINTS[self.view])
         row.addWidget(self.hint, 1)
         self.filter_box = FilterBox()
         self.filter_box.setObjectName("filter")
@@ -1724,7 +1726,7 @@ class MainWindow(QMainWindow):
         if hasattr(self, "canvas"):
             self.canvas.set_list_view(name)
         self._sync_classic_view_btns()
-        self.hint.setText(HINTS[name])
+        self.hint.say(HINTS[name])
         self.sessions_shown.setCurrentWidget(self.shown_now())
         self.refilter()
         if picked:
