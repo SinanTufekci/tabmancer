@@ -213,7 +213,7 @@ from .shows import hues
 from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacearrange import NAMES as WHOLE_NAMES
 from .spacearrange import Ahead, RoomSlide, load_room
-from .spacebubble import AnswerCard
+from .spacebubble import AnswerCard, NoteCard
 from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .spacemessages import notes_to_you
 from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
@@ -978,6 +978,7 @@ class MainWindow(QMainWindow):
         self.canvas.activity_hud.item_clicked.connect(self.activity_picked)
         self.canvas.right_hud.reply_sent.connect(self.canvas_quick_reply)
         self.raisedesk = RaiseDesk(self, self.teams.space, self.pet, self.in_canvas_space, self.read_now, agy=not self.demo)  # closed ones brought back
+        self.note_card = None
         self.inbox = InboxDesk(self.canvas.inbox_hud, self.teams.space, demo=self.demo)
         self.inbox.changed.connect(self.tell_sign)
         self.inbox.changed.connect(self.sync_counts)
@@ -3783,9 +3784,27 @@ class MainWindow(QMainWindow):
         """What waits for you in the inbox, beside your ring in the space: each with the session it is of today. None in the
         classic panels, which have no inbox to read it in."""
         if (snap := self.snap) is not None:
+            self.teams.space.set_turn_asks({sid: note.words for sid, note in self.inbox.turn_questions().items()})
             self.teams.space.set_notes(notes_to_you(
                 (note, session.session_id if (session := whose(note, snap).session) is not None else "")
                 for note in (self.inbox.box.notes if self.inbox.seen else ())))
+
+    def canvas_turn_question(self, session_id: str) -> bool:
+        """The question a turn ended with, opened beside its head."""
+        note = self.inbox.turn_questions().get(session_id)
+        spot = self.canvas_answer_spot(session_id) if note is not None else None
+        if spot is None:
+            return False
+        if self.note_card is None:
+            self.note_card = NoteCard(self.accent, self.canvas)
+            self.note_card.note.answered.connect(self.inbox.answer)
+            self.note_card.note.tab_wanted.connect(self.inbox.go)
+            self.note_card.note.away_wanted.connect(self.inbox.put_away)
+            self.note_card.note.away_wanted.connect(self.note_card.hide)
+        self.note_card.show_for(self.inbox.slip(note), *spot, lively=self.teams.space.lively())
+        self.teams.space.set_opened(session_id)
+        self.inbox.box.read(note.id)
+        return True
 
     def open_inbox(self) -> None:
         self.inbox.show("")
@@ -5170,6 +5189,8 @@ class MainWindow(QMainWindow):
         answered from here; else to its tab, as Enter does on its dot, and why."""
         space = self.teams.space
         n = next((n for n in space.space.alive() if n.session == session_id), None)
+        if n is not None and n.state not in ("asks", "needs") and self.canvas_turn_question(session_id):
+            return
         if n is not None and n.state == "needs" and self.look_permit(session_id):
             return
         asked = asking.waiting().get(session_id)

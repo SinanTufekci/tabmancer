@@ -83,6 +83,7 @@ class InboxDesk(QObject):
         self.snap: DashSnapshot | None = None
         self.seen = True  # the window has a place for it: the classic panels have none, and it calls nobody there
         self.accounts = 0  # how many of Claude Code's there are on this computer
+        self.questions_too = False  # a turn's last question stands on its session, not in the inbox
         self.undo: list[str] = []  # put away a moment ago
         self.undo_timer = QTimer(self)
         self.undo_timer.setSingleShot(True)
@@ -109,8 +110,17 @@ class InboxDesk(QObject):
     def show_notes(self) -> None:
         if self.snap is not None:
             self.accounts = len(accounts.claude_folders())
-            self.panel.set_slips([self.slip(note) for note in self.box.notes])
+            self.panel.set_slips([self.slip(note) for note in self.box.notes if note.left or self.questions_too])
             self.changed.emit()
+
+    def turn_questions(self) -> dict[str, inbox.Note]:
+        """By session of today: what its turn ended by asking you, till you write to it or put it away."""
+        out: dict[str, inbox.Note] = {}
+        for note in self.box.notes if self.snap is not None and self.seen else ():
+            if not (note.left or note.away) and (session := whose(note, self.snap).session) is not None:
+                if session.exit is Exit.RUNNING:
+                    out.setdefault(session.session_id, note)
+        return out
 
     def slip(self, note: inbox.Note) -> Slip:
         who = whose(note, self.snap)

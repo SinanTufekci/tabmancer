@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 from .. import asking
 from ..asking import Asking, Question
 from . import look
+from .inboxnotes import NoteOpen
 from .listrows import RECOMMENDED
 from .spacecanvas import GlassCard, keeps_key
 from .teamgraph import ASK
@@ -292,6 +293,28 @@ class BesideCard(GlassCard):
 
     def mousePressEvent(self, event) -> None:
         event.accept()  # never through it to the space
+
+
+class NoteCard(BesideCard):
+    """What a session's turn ended by asking, beside its head: the note whole, with its answer line (inboxnotes)."""
+
+    def __init__(self, accent: str, parent: QWidget | None = None) -> None:
+        super().__init__("note-card", accent, parent)
+        self.note = NoteOpen(accent, faced=False)
+        self.note.head.folded.connect(self.hide)
+        self.col: QVBoxLayout | None = None
+
+    def show_for(self, slip, anchor: QRect, bounds: QRect, lively: bool) -> None:
+        if self.col is None:
+            self.col = self.new_body()
+            self.col.setContentsMargins(0, 0, 0, 0)
+            self.col.addWidget(self.note)
+        self.body.setFixedWidth(WIDE)
+        self.anchor, self.bounds = anchor, bounds
+        self.note.set(slip, time.time())
+        self.body.show()
+        self.note.said.fit()
+        self.come(lively)
 
 
 class AnswerCard(BesideCard):
