@@ -35,6 +35,7 @@ from .sessions import (
     closing_words,
     command_words,
     commits,
+    dialog_questions,
     path_of,
     question_words,
     questions_asked,
@@ -533,6 +534,8 @@ def _read_tail(records: list[dict], session: Session) -> None:
     turn_over = False
     latest_rate_limits: dict | None = None
     said = ""  # its last reply, as written
+    answers: list[list] = []  # Session.answers
+    dialogs: dict[str, list[str]] = {}  # the questions of a dialog with no answer yet, by its call's id
     left, ends = [], None  # the notes it left you (asks.rows); its last reply's own key, time and words
     calls: set[str] = set()  # tool calls that still run: their ids
     asking: dict[str, list[str]] = {}  # questions put to you with no answer yet: call id -> each one's words
@@ -564,8 +567,17 @@ def _read_tail(records: list[dict], session: Session) -> None:
                     session.committed = begun
             if pkind == "function_call_output":
                 asking.pop(str(payload.get("call_id")), None)
+                back = payload.get("output") if isinstance(payload.get("output"), str) else json.dumps(payload.get("output"), ensure_ascii=False)
+                put = dialogs.pop(str(payload.get("call_id")), None)
+                if at := _stamp(record.get("timestamp")):
+                    key = f"{session.session_id}:{record['timestamp']}"
+                    if put is not None:
+                        answers += asks.result_rows(key, at.timestamp(), put, back)
+                    elif asks.FROM_INBOX in back:
+                        answers += asks.said_rows(key, at.timestamp(), back)
             elif pkind == "function_call" and (asked := questions_asked(pname, _arguments(payload))):
                 asking[str(payload.get("call_id"))] = asked
+                dialogs[str(payload.get("call_id"))] = dialog_questions(_arguments(payload))
             elif (pkind == "function_call" and pname in SHELLS and isinstance(given := _arguments(payload), dict)
                     and commits(_cmd_text(given.get("command") or given.get("cmd")))):
                 committing[str(payload.get("call_id"))] = _stamp(record.get("timestamp"))
@@ -620,7 +632,9 @@ def _read_tail(records: list[dict], session: Session) -> None:
         if kind in CALL_EVENTS:
             (calls.add if kind.endswith("_begin") else calls.discard)(str(payload.get("call_id")))
         if message and message[0] == "user":
-            _asked(session, message[1], _with_picture(record), _stamp(record.get("timestamp")))
+            _asked(session, message[1], _with_picture(record), at := _stamp(record.get("timestamp")))
+            if at:
+                answers += asks.said_rows(f"{session.session_id}:{record['timestamp']}", at.timestamp(), message[1], ends[2] if ends else "")
             status, worked = Status.UNANSWERED, False
             live_state, turn_over, last_action = "busy", False, ""
         elif kind == "task_started":
@@ -671,6 +685,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
                 if message[0] == "assistant" and (at := _stamp(record.get("timestamp"))):
                     ends = (f"{session.session_id}:{record['timestamp']}", at.timestamp(), said)
                     left += asks.rows(*ends)
+                    answers += asks.settled_rows(*ends)
             if status is Status.UNANSWERED:
                 status = Status.CUT_OFF  # working on it, and nothing says it finished
         elif kind == "task_complete":
@@ -697,6 +712,7 @@ def _read_tail(records: list[dict], session: Session) -> None:
     session.closing = closing_words(asks.rest(said))
     session.turn_over = turn_over
     session.for_you = [*left[-asks.ROWS:], *(asks.last_row(*ends) if ends and status is Status.DONE else ())]
+    session.answers = answers[-asks.ROWS:]
     session.calling = bool(calls)
     session.due = scripts.due() if live_state == "busy" and not asking else None
     session.settled = settled
