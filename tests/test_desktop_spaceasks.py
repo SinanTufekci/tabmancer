@@ -88,6 +88,15 @@ def settle(space, clock):
     space.grab()
 
 
+def stood(space, clock, seconds=G.STANDS + 0.1):
+    """So long that a bubble that stands badly takes another place, and is there."""
+    space.redraw()
+    space.grab()
+    clock.at += seconds
+    space.redraw()
+    settle(space, clock)
+
+
 def pointer(space, point, kind=QEvent.Type.MouseMove, button=Qt.MouseButton.NoButton):
     event = QMouseEvent(kind, QPointF(point), space.mapToGlobal(QPointF(point)), button, button,
                         Qt.KeyboardModifier.NoModifier)
@@ -170,6 +179,7 @@ def test_a_bubble_covers_no_dot_no_word_and_no_bubble(qapp, monkeypatch, size, z
     if zoom != 1.0:
         space.zoom_by(zoom)
         settle(space, clock)
+        stood(space, clock)
     asking = [n for n in space.space.alive() if n.asks]
     assert len(asking) == 9 and set(space.bubbles) == {n.key for n in asking}
     sight = QRectF(space.rect())
@@ -191,7 +201,7 @@ def test_a_bubble_covers_no_dot_no_word_and_no_bubble(qapp, monkeypatch, size, z
 
 
 def test_a_bubble_goes_round_a_dot_and_a_bubble_where_it_would_come(qapp):
-    space, _clock = made([lone("a", "Per key or per user?"), lone("b", "Keep the old handler?"), lone("quiet")])
+    space, clock = made([lone("a", "Per key or per user?"), lone("b", "Keep the old handler?"), lone("quiet")])
     first = space.space.nodes["/a"]
     free = space.bubbles["/a"].way
     middle = space.to_world(space.bubbles["/a"].box.center())
@@ -200,10 +210,15 @@ def test_a_bubble_goes_round_a_dot_and_a_bubble_where_it_would_come(qapp):
     quiet.x, quiet.y = middle
     b.x, b.y = first.x + 6.0, first.y + 40.0
     space.place_bubbles([])
+    assert space.bubbles["/a"].way == free  # not for one that only comes by
+    clock.at += G.STANDS
+    space.place_bubbles([])
     ours, theirs = space.bubbles["/a"], space.bubbles["/b"]
     assert ours.way != free and not ours.box.intersects(theirs.box)
     b.x, b.y = first.x, first.y + 6.0  # one over the other: their bubbles still apart
     quiet.x, quiet.y = first.x + 900.0, first.y
+    space.place_bubbles([])
+    clock.at += G.STANDS
     space.place_bubbles([])
     assert not space.bubbles["/a"].box.intersects(space.bubbles["/b"].box)
 

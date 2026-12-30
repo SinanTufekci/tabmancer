@@ -187,6 +187,11 @@ GUEST_WAYS = ((1.0, 0.0), (-1.0, 0.0), (0.8, -0.8), (-0.8, -0.8), (0.0, -1.0), (
 GUEST_LIFTS = (4.0, 16.0, 32.0, 52.0)  # pixels from its rim
 BUBBLE_LIFTS = (0.0, 14.0, 30.0)  # farther off when nothing nearer is clear
 BOB, BOB_SECONDS, POP_SECONDS = 1.6, 2.8, 0.35
+# A bubble keeps its place: it takes another only from one that has been this bad (as covered() counts) for so long.
+BAD, STANDS, SLIDES = 60.0, 1.5, 0.35  # seconds, and as long as it slides there
+SIGN_STANDS = 10.0  # seconds a '?' alone stays that before there may be room for its words again
+STILL, STILL_TILL, TAIL_MOST = 60.0, 80.0, 240.0  # pixels: the pointer so near holds it still, till so far; a head gone so far does not
+ROUND_IT, SHAKE = 8.0, 24.0  # pixels: a click so near is on it; a hand moves so far between press and release
 ARROWS = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0), Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
 PICK_MORE = Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.ControlModifier  # with a click: one more
 SAID = ("bus", "cross")  # what two members said, of one team or of two: a line only while the pointer brings it
@@ -435,11 +440,32 @@ class Bubble:
     words: str  # after the '?' or '!'; '' when there is room for that alone
     box: QRectF
     tip: QPointF
-    way: tuple[int, int] = (0, 0)  # which way from the dot (BUBBLE_WAYS) and how far off: kept while it is clear
+    way: tuple[int, int] = (0, 0)  # which way from the dot (BUBBLE_WAYS) and how far off
+    slid: QPointF | None = None  # where it slides from, off its box
+    head: QPointF = field(default_factory=QPointF)  # its dot, as it was drawn
 
     def reach(self) -> QRectF:
-        """All it may draw on, its bob with it."""
-        return self.box.united(QRectF(self.tip.x() - 1, self.tip.y() - 1, 2, 2)).adjusted(-5, -5, 5, 5)
+        """All it may draw on, its bob and its way there with it."""
+        box = self.box if self.slid is None else self.box.united(self.box.translated(self.slid))
+        return box.united(QRectF(self.tip.x() - 1, self.tip.y() - 1, 2, 2)).adjusted(-5, -5, 5, 5)
+
+
+@dataclass
+class Seat:
+    """The place a question's bubble has at its head for as long as it is asked (GraphSpace.place_bubbles)."""
+
+    way: tuple[int, int]
+    phase: float  # of its bob
+    asked: str = ""  # the words there are
+    full: bool = True  # with its words, where they can be read; else its sign alone
+    near: bool = True  # whether they could be when it was drawn last
+    alone: float = -math.inf  # since when its sign is alone
+    bad: float | None = None  # since when it stands badly
+    stuck: bool = False  # and there is nothing better
+    slid: float = -math.inf  # since when it slides, from so far off
+    off: QPointF = field(default_factory=QPointF)
+    held: QRectF | None = None  # the pointer is near: here on the screen, whatever its head does
+    was: QRectF | None = None  # let go from here since it was drawn last
 
 
 @dataclass
@@ -683,6 +709,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.zoom_told = 0  # the percent last told (zoom_changed)
         self.many: list[str] = []  # the sessions picked together
         self.bubbles: dict[str, Bubble] = {}  # the questions put to you, where they were drawn last
+        self.seats: dict[str, Seat] = {}  # their places
+        self.hand: QPointF | None = None  # where the pointer is on this widget
+        self.by_hand = False  # you moved the view: the bubbles go with it, the pointer at them or not
         self.tail_to: QRect | None = None  # the card a tail leads to (set_opened)
         self.turn_asks: dict[str, str] = {}  # by session: what its turn ended by asking (set_turn_asks)
         self.permits: dict[str, str] = {}  # by session: what your OK can be given for from here (set_permits)
@@ -785,6 +814,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.unsaid = QTimer(self)  # calm, no motion: an answered question's bubble goes
         self.unsaid.setSingleShot(True)
         self.unsaid.timeout.connect(self.redraw)
+        self.reseat = QTimer(self)  # a bubble has stood badly for long enough then
+        self.reseat.setSingleShot(True)
+        self.reseat.timeout.connect(self.redraw)
         self.breaths = Breaths(self)  # on teamgraph's Beat with every other picture that breathes
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # T brings the keys here: T again makes a team
@@ -1585,8 +1617,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         return self.stir(now) * (poses.in_turn(n.key, now, self.resting) if n.face == "idle" else 1.0)
 
     def popping(self, now: float) -> bool:
-        """A question's bubble coming up."""
-        return any(0.0 <= now - n.asked < POP_SECONDS for n in self.space.alive())
+        """A question's bubble coming up, or going to another place."""
+        return any(0.0 <= now - n.asked < POP_SECONDS for n in self.space.alive()) or (
+            self.lively() and any(now - seat.slid < SLIDES for seat in self.seats.values()))
 
     def reshaping(self, now: float) -> bool:
         """Anything that changes the still picture itself: the springs, a drag, a member growing in or
@@ -1605,8 +1638,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             return True
         if self.fitting and self.space.alive():
             self.aim_fit()
-        c, a = self.cam, self.aim
-        return abs(c.x - a.x) * c.s > 0.3 or abs(c.y - a.y) * c.s > 0.3 or abs(c.s - a.s) / a.s > 0.002
+        return self.view_goes()
 
     def breathing(self) -> bool:
         """The heads' own small motion, on the Beat."""
@@ -3069,72 +3101,200 @@ class GraphSpace(Flights, Arranged, QWidget):
         return question(n.asks) if n.asks else self.turn_asks.get(n.session, "")
 
     def place_bubbles(self, words_at: list[QRectF]) -> None:
-        """Each question's bubble where it covers no dot, no word and no other bubble: the whole question at one of
-        BUBBLE_WAYS, else farther off, else its '?' alone, small and round (so too when the view is far out, or its words cannot be read). One already clear
-        stays where it is."""
+        """Each question's bubble. A new one stands where it covers no dot, no word and no other bubble: the whole question
+        at one of BUBBLE_WAYS, else farther off, else its '?' alone, small and round (so too when the view is far out, or its
+        words cannot be read). From then on it keeps its place at its head (Seat) whatever comes by, till it has stood
+        badly for STANDS and there is a better one; and it does not move at all while the pointer is near (hold_still)."""
+        free = self.hold_still(drawing=True)
         before, self.bubbles, self.said_at = self.bubbles, {}, words_at
         self.said_cam = Camera(self.cam.x, self.cam.y, self.cam.s)
         self.let_go(self.now())
         asking = sorted((n for n in self.space.alive() if n.live and (n.state == "asks" or self.wants_ok(n) or n.session in self.turn_asks
                                                              or n.key in self.answered)),
                         key=lambda n: n.key)
+        self.seats = {n.key: self.seats[n.key] for n in asking if n.key in self.seats}
+        self.reseat.stop()
         if not asking:
             return
         s, now = self.cam.s, self.now()
-        boxes = [spot.adjusted(HALO, HALO, -HALO, -HALO) for spot in words_at] + list(self.labels.values())
+        words = [spot.adjusted(HALO, HALO, -HALO, -HALO) for spot in words_at] + list(self.labels.values())
         dots, bars = [], {}
         for n in self.space.alive():
             spot, r = self.to_screen(n.x, n.y), n.radius * self.grow(n, now)
-            dots.append((spot, (r + 5.0) * s))
+            dots.append((n.key, spot, (r + 5.0) * s))
             if n.live and n.context is not None and n.context >= faces.HALF:  # its bar of context over it
                 box = self.bar_box(n, QPointF(0, 0), r)
                 bars[n.key] = QRectF(spot.x() + box.left() * s, spot.y() + box.top() * s, box.width() * s, box.height() * s)
-                boxes.append(bars[n.key])
         sky = self.open_sky()
+        metrics = QFontMetricsF(ui_px(11))
+        stand: dict[str, QRectF] = {}  # the bubbles that have their place
 
-        def covered(box: QRectF) -> float:
+        def covered(bubble: Bubble) -> float:
             """How much of what is there it would sit on; what sticks out of the open sky counts too."""
-            out = sum(hit.width() * hit.height() for other in boxes if not (hit := box.intersected(other)).isEmpty())
-            for spot, reach in dots:
+            box, tip = bubble.box.adjusted(0.0, -BOB - 1.0, 0.0, BOB + 1.0), bubble.tip  # wherever its bob takes it
+            boxes = [*((None, one) for one in words), *bars.items(), *((None, one) for key, one in stand.items() if key != bubble.key)]
+            out = sum(hit.width() * hit.height() for _, other in boxes if not (hit := box.intersected(other)).isEmpty())
+            for _, spot, reach in dots:
                 x, y = clamp_to(spot.x(), box.left(), box.right()), clamp_to(spot.y(), box.top(), box.bottom())
                 out += 100.0 * max(0.0, reach - math.hypot(x - spot.x(), y - spot.y()))
             inside = box.intersected(sky)
-            return out + 0.5 * (box.width() * box.height() - max(0.0, inside.width()) * max(0.0, inside.height()))
+            out += 0.5 * (box.width() * box.height() - max(0.0, inside.width()) * max(0.0, inside.height()))
+            near_x, near_y = clamp_to(tip.x(), box.left(), box.right()), clamp_to(tip.y(), box.top(), box.bottom())
+            for along in (0.35, 0.6, 0.85):  # its tail crosses no words and no other dot either (its own bar it may)
+                x, y = tip.x() + (near_x - tip.x()) * along, tip.y() + (near_y - tip.y()) * along
+                out += sum(20.0 for key, other in boxes if key != bubble.key and other.adjusted(-1.0, -1.0, 1.0, 1.0).contains(x, y))
+                out += sum(20.0 for key, at, clear in dots if key != bubble.key and math.hypot(x - at.x(), y - at.y()) < clear)
+            return out
 
-        metrics = QFontMetricsF(ui_px(11))
-        for n in asking:
+        def tipped(n: Node, said: str, box: QRectF, way: tuple[int, int]) -> Bubble:
             spot, reach = self.to_screen(n.x, n.y), (n.radius + 5.0) * s
-            said = clip(" ".join(self.words_of(n).split()), BUBBLE_MOST) if s >= LABEL_FROM else ""
-            was, best, least = before.get(n.key), None, math.inf
-            if (told := self.answered.get(n.key)) is not None:  # as it was till your tick is in; then your answer
-                said = was.words if now < told.lands and was is not None else clip(
-                    " ".join(told.words.split()), BUBBLE_MOST) if s >= LABEL_FROM else ""
-            for words in dict.fromkeys((said, "")):
-                wide = BUBBLE_TALL if not words else (24.0 if told is None else 27.0) + metrics.horizontalAdvance(words) + 7.0
-                ways = [(way, lift) for lift in range(len(BUBBLE_LIFTS)) for way in range(len(BUBBLE_WAYS))]
-                if was is not None:
-                    ways.sort(key=lambda at: at != was.way)
-                for way, lift in ways:
-                    box = self.bubble_box(spot, reach, wide, BUBBLE_WAYS[way], BUBBLE_LIFTS[lift])
-                    near_x, near_y = clamp_to(spot.x(), box.left(), box.right()), clamp_to(spot.y(), box.top(), box.bottom())
-                    off = max(1.0, math.hypot(near_x - spot.x(), near_y - spot.y()))
-                    tip = QPointF(spot.x() + (near_x - spot.x()) / off * (reach - 1.0),
-                                  spot.y() + (near_y - spot.y()) / off * (reach - 1.0))
-                    over = covered(box.adjusted(0.0, -BOB - 1.0, 0.0, BOB + 1.0))  # wherever its bob takes it
-                    for along in (0.35, 0.6, 0.85):  # its tail crosses no words and no other dot either (its own bar it may)
-                        x, y = tip.x() + (near_x - tip.x()) * along, tip.y() + (near_y - tip.y()) * along
-                        over += sum(20.0 for other in boxes if other is not bars.get(n.key)
-                                    and other.adjusted(-1.0, -1.0, 1.0, 1.0).contains(x, y))
-                        over += sum(20.0 for at, clear in dots if at != spot and math.hypot(x - at.x(), y - at.y()) < clear)
-                    if over < least - 0.01:
-                        best, least = Bubble(n.key, words, box, tip, (way, lift)), over
+            near_x, near_y = clamp_to(spot.x(), box.left(), box.right()), clamp_to(spot.y(), box.top(), box.bottom())
+            off = max(1.0, math.hypot(near_x - spot.x(), near_y - spot.y()))
+            return Bubble(n.key, said, box, QPointF(spot.x() + (near_x - spot.x()) / off * (reach - 1.0),
+                                                    spot.y() + (near_y - spot.y()) / off * (reach - 1.0)), way, head=spot)
+
+        def there(n: Node, said: str, way: tuple[int, int]) -> Bubble:
+            wide = BUBBLE_TALL if not said else (24.0 if n.key not in self.answered else 27.0) + metrics.horizontalAdvance(said) + 7.0
+            return tipped(n, said, self.bubble_box(self.to_screen(n.x, n.y), (n.radius + 5.0) * s, wide,
+                                                   BUBBLE_WAYS[way[0]], BUBBLE_LIFTS[way[1]]), way)
+
+        def best(n: Node, says: tuple[str, ...], first: tuple[int, int] | None = None, least_ok: float = 0.01) -> tuple[Bubble, float]:
+            """The first clear place, its present one before the others; else the least bad one."""
+            ways = [(way, lift) for lift in range(len(BUBBLE_LIFTS)) for way in range(len(BUBBLE_WAYS))]
+            if first is not None:
+                ways.sort(key=lambda at: at != first)
+            found, least = None, math.inf
+            for said in dict.fromkeys(says):
+                for way in ways:
+                    bubble = there(n, said, way)
+                    over = covered(bubble)
+                    if found is None or over < least - 0.01:
+                        found, least = bubble, over
                     if over < 0.01:
-                        break
-                if least < 0.01:
+                        return found, least
+                if least < least_ok:
                     break
-            if best is not None:
-                self.bubbles[n.key] = best
-                boxes.append(best.box.adjusted(-3.0, -3.0, 3.0, 3.0))
+            return found, least
+
+        for n in asking:  # those that have a place keep it: the others go round them
+            if (seat := self.seats.get(n.key)) is not None:
+                stand[n.key] = (seat.held or there(n, before[n.key].words if n.key in before else "", seat.way).box).adjusted(-3.0, -3.0, 3.0, 3.0)
+        due = math.inf
+        for n in sorted(asking, key=lambda n: n.key not in self.seats):
+            seat, was, told = self.seats.get(n.key), before.get(n.key), self.answered.get(n.key)
+            near = s >= LABEL_FROM * (0.94 if seat is not None and seat.near else 1.0)
+            said = clip(" ".join(self.words_of(n).split()), BUBBLE_MOST)
+            if told is not None:  # as it was till your tick is in; then your answer
+                said = was.words if now < told.lands and was is not None else clip(" ".join(told.words.split()), BUBBLE_MOST)
+            says = (said, "") if near else ("",)
+            if seat is None:
+                bubble, _ = best(n, says)
+                self.seats[n.key] = Seat(bubble.way, 0.37 * len(stand), said, bool(bubble.words) or not near or not said, near, now)
+            elif seat.held is not None:  # nothing of it changes but the words themselves
+                bubble = there(n, said if near and seat.full else "", seat.way)
+                bubble.box.moveTopLeft(seat.held.topLeft())
+                bubble = tipped(n, bubble.words, bubble.box, seat.way)
+            else:
+                bubble = there(n, said if near and seat.full else "", seat.way)
+                if told is None:
+                    new, over = None, covered(bubble)
+                    if near and (over >= BAD if seat.full and not seat.near else not seat.full and said != seat.asked):
+                        new, _ = best(n, says, seat.way, BAD)  # its words come: another box anyway
+                    elif over >= BAD:
+                        seat.bad = now if seat.bad is None else seat.bad
+                        if now - seat.bad >= STANDS - 0.001:
+                            new, least = best(n, says if seat.full else ("",), seat.way, BAD)
+                            seat.bad, seat.stuck = now, least > 0.5 * over
+                            new = None if seat.stuck else new
+                    else:
+                        seat.bad, seat.stuck = None, False
+                        if near and not seat.full and said and now - seat.alone > SIGN_STANDS:
+                            new, least = best(n, (said,), seat.way)
+                            new, seat.alone = new if least < 0.01 else None, now - 0.7 * SIGN_STANDS
+                    if new is not None:
+                        if new.way != seat.way and self.lively():
+                            seat.off = bubble.box.center() + self.slid_by(seat, now) - new.box.center()
+                            seat.slid = now
+                        if near and said:
+                            seat.full, seat.alone = bool(new.words), now
+                        seat.way, seat.bad, bubble = new.way, None, new
+                    if seat.bad is not None and not seat.stuck:
+                        due = min(due, seat.bad + STANDS)
+                    seat.near, seat.asked = near, said
+                if seat.was is not None:  # let go of: from where it was held to its place
+                    away = seat.was.center() - bubble.box.center() - QPointF(0.0, self.bob_of(seat, now))
+                    seat.was = None
+                    if self.lively() and math.hypot(away.x(), away.y()) > 0.5:
+                        seat.off, seat.slid = away, now
+            seat = self.seats[n.key]
+            bubble.slid = seat.off if seat.held is None and now - seat.slid < SLIDES else None
+            self.bubbles[n.key] = bubble
+            stand[n.key] = bubble.box.adjusted(-3.0, -3.0, 3.0, 3.0)
+        if not free:
+            self.hold_still(drawing=True)
+        if due < math.inf and self.can_move():
+            self.reseat.start(max(0, math.ceil((due - now) * 1000)) + 5)
+
+    def slid_by(self, seat: Seat, now: float) -> QPointF:
+        """How far from its place a bubble still is on its way there."""
+        share = clamp((now - seat.slid) / SLIDES)
+        return seat.off * (1.0 - ease(share)) if share < 1.0 and seat.held is None and self.lively() else QPointF()
+
+    def bob_of(self, seat: Seat, now: float) -> float:
+        return BOB * math.sin(2 * math.pi * (now / BOB_SECONDS + seat.phase)) if self.lively() and seat.held is None else 0.0
+
+    def drawn_box(self, key: str, now: float) -> QRectF:
+        """Where a question's bubble is to be seen now."""
+        seat, box = self.seats.get(key), self.bubbles[key].box
+        return box if seat is None else box.translated(self.slid_by(seat, now) + QPointF(0.0, self.bob_of(seat, now)))
+
+    def bubble_box_of(self, session: str) -> QRect | None:
+        """Where a session's question is to be seen now, on this widget; None: it has no bubble."""
+        key = next((n.key for n in self.space.alive() if n.session == session and n.key in self.bubbles), None)
+        return self.drawn_box(key, self.now()).toAlignedRect() if key is not None else None
+
+    def hold_still(self, drawing: bool = False) -> bool:
+        """The bubbles the pointer is near, or at whose heads it is, stand still on the screen, wherever their heads walk; the
+        others are let go. Not while you move the view or the heads yourself: then all are (True). drawing: called as they are
+        placed."""
+        now, let, moved = self.now(), False, self.by_hand or self.panning is not None
+        free = moved or bool(self.held)
+        if self.by_hand and self.panning is None and not self.view_goes():
+            self.by_hand = False
+        for key, seat in self.seats.items():
+            bubble, n = self.bubbles.get(key), self.space.nodes.get(key)
+            if bubble is None or n is None:
+                continue
+            head, r = self.to_screen(n.x, n.y), n.radius * self.cam.s
+            still = key == self.answering
+            if self.hand is not None and not free and not still:
+                far = STILL if seat.held is None else STILL_TILL
+                still = (off_box(self.hand, bubble.box) <= far or math.dist(self.hand.toTuple(), head.toTuple()) - r <= far) and (
+                    off_box(head, bubble.box) <= TAIL_MOST)
+            if still and seat.held is None:
+                seat.held = self.drawn_box(key, now)
+                bubble.box, bubble.slid, seat.slid, seat.was, seat.bad = QRectF(seat.held), None, -math.inf, None, None
+            elif not still and seat.held is not None:
+                was, seat.held = seat.held, None
+                if moved:  # the view went: from where it was at its head
+                    was = was.translated(head - bubble.head)
+                there = self.bubble_box(head, r + 5.0 * self.cam.s, was.width(), BUBBLE_WAYS[seat.way[0]], BUBBLE_LIFTS[seat.way[1]])
+                away = was.center() - there.center()
+                if drawing or math.hypot(away.x(), away.y()) > 2 * BOB + 0.5:  # its head went on meanwhile
+                    seat.was, let = was, True
+                    continue
+                bubble.box = there
+                if self.lively():
+                    seat.off, seat.slid = away - QPointF(0.0, self.bob_of(seat, now)), now
+                    bubble.slid = seat.off
+                    self.wake(physics=False)
+        if let and not drawing:
+            self.redraw()
+        return free
+
+    def view_goes(self) -> bool:
+        c, a = self.cam, self.aim
+        return abs(c.x - a.x) * c.s > 0.3 or abs(c.y - a.y) * c.s > 0.3 or abs(c.s - a.s) / a.s > 0.002
 
     def open_sky(self) -> QRectF:
         """What of the space no panel lies on, on the screen."""
@@ -3154,10 +3314,15 @@ class GraphSpace(Flights, Arranged, QWidget):
         return QRectF(x, bottom - BUBBLE_TALL, wide, BUBBLE_TALL)
 
     def bubble_at(self, point: QPointF) -> Node | None:
-        """Whose question is under the pointer."""
-        key = next((key for key, bubble in self.bubbles.items()
-                    if key not in self.answered and bubble.box.adjusted(-2, -3, 2, 3).contains(point)), None)
-        return self.space.nodes.get(key) if key is not None else None
+        """Whose question is under the pointer, or a little beside it: then the nearest, and no head nearer still."""
+        now = self.now()
+        near = min(((off_box(point, self.drawn_box(key, now)), key) for key in self.bubbles if key not in self.answered), default=None)
+        if near is None or near[0] > ROUND_IT:
+            return None
+        if near[0] > 0.0 and any(math.dist(point.toTuple(), self.to_screen(n.x, n.y).toTuple()) - n.radius * self.cam.s <= near[0]
+                                 for n in self.space.alive()):
+            return None
+        return self.space.nodes.get(near[1])
 
     def question_of(self, session: str) -> str:
         """What a session asks you ('' when nothing)."""
@@ -3195,11 +3360,11 @@ class GraphSpace(Flights, Arranged, QWidget):
         """The questions, over everything: a soft bob each at its own moment (still in calm and no motion)."""
         p.resetTransform()
         lively = self.lively()
-        for i, (key, bubble) in enumerate(self.bubbles.items()):
+        for key, bubble in self.bubbles.items():
             n = self.space.nodes.get(key)
             if n is None or n.gone is not None or (self.opened and n.session == self.opened):
                 continue
-            box, tip = bubble.box, bubble.tip
+            box, tip = self.drawn_box(key, now), bubble.tip
             up = clamp((now - n.asked) / POP_SECONDS) if lively else 1.0
             said = self.answered.get(key)
             told = said is not None and now >= said.lands
@@ -3213,8 +3378,6 @@ class GraphSpace(Flights, Arranged, QWidget):
                 p.translate(tip)
                 p.scale(max(0.05, size), max(0.05, size))
                 p.translate(-tip)
-            if lively:
-                box = box.translated(0.0, BOB * math.sin(2 * math.pi * (now / BOB_SECONDS + i * 0.37)))
             if said is not None and told and lively:  # it takes your answer in, says it, and goes into its head
                 at, home = box.center(), self.to_screen(n.x, n.y)
                 size = (1.0 + 0.09 * math.sin(math.pi * clamp((now - said.lands) / 0.28))) * (1.0 - folded)
@@ -3544,7 +3707,8 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def mousePressEvent(self, event) -> None:
         point = event.position()
-        self.pressed = point
+        self.pressed = self.hand = point
+        self.hold_still()
         key = self.node_at(point)
         if event.button() == Qt.MouseButton.LeftButton and event.modifiers() & PICK_MORE:
             named = self.team_at(point) if key is None else None
@@ -3623,7 +3787,8 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         self._left_while_pill = False
-        point = event.position()
+        point = self.hand = event.position()
+        self.hold_still()
         if self.adding is not None or self.answering is not None:
             return
         if self.frame_from is not None:
@@ -3641,7 +3806,8 @@ class GraphSpace(Flights, Arranged, QWidget):
         if self.panning is not None:
             dx, dy = point.x() - self.panning.x(), point.y() - self.panning.y()
             self.panning = point
-            self.fitting = False
+            self.fitting, self.by_hand = False, True
+            self.hold_still()
             self.hush_note()
             for c in (self.cam, self.aim):
                 c.x -= dx / self.cam.s
@@ -3694,7 +3860,11 @@ class GraphSpace(Flights, Arranged, QWidget):
             self.redraw()
             return
         if self.answering is not None:
-            asker, self.answering, self.pressed = self.bubble_at(point), None, None
+            key, pressed, self.answering, self.pressed = self.answering, self.pressed, None, None  # the one pressed, not what is there now
+            here = key in self.bubbles and key not in self.answered and (
+                off_box(point, self.drawn_box(key, self.now())) <= ROUND_IT
+                or (pressed is not None and math.dist(point.toTuple(), pressed.toTuple()) <= SHAKE))
+            asker = self.space.nodes.get(key) if here else None
             if asker is not None and asker.session:
                 self.chosen = asker.key
                 self.redraw()
@@ -4081,7 +4251,7 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def zoom_by(self, factor: float) -> None:
         s = max(0.2, min(4.0, self.aim.s * factor))
-        self.fitting = False
+        self.fitting, self.by_hand = False, True
         self.aim = Camera(self.aim.x, self.aim.y, s)
         self.cache = None
         self.wake(physics=False)
@@ -4091,7 +4261,7 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def pan_to_world(self, wx: float, wy: float) -> None:
         """Jump/pan camera centre directly to world coordinates (used by MinimapHud)."""
-        self.fitting = False
+        self.fitting, self.by_hand = False, True
         self.cam = Camera(wx, wy, self.cam.s)
         self.aim = Camera(wx, wy, self.aim.s)
         self.cache = None
@@ -4160,6 +4330,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             self._left_while_pill = True
             return
         self._left_while_pill = False
+        self.hand = None
+        self.hold_still()
         self.hover_talk((), QPointF())
         self.lines_go()
         if self.hovered is not None and self.dragging is None:
@@ -4172,7 +4344,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         point = event.position()
         wx, wy = self.to_world(point)
         s = max(0.2, min(4.0, self.aim.s * 1.0015 ** event.angleDelta().y()))
-        self.fitting = False
+        self.fitting, self.by_hand = False, True
         self.aim = Camera(wx - (point.x() - self.width() / 2) / s, wy - (point.y() - self.view_height() / 2) / s, s)
         self.cache = None
         self.wake(physics=False)
@@ -4184,7 +4356,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         """Every team in view again (a double click on the ground): any focus or spotlight let go."""
         self.focused, self.left = None, ""
         self.spotlight = None
-        self.fitting = True
+        self.fitting = self.by_hand = True
         if self.space.alive():
             self.aim_fit()
         self.redraw()
@@ -4297,6 +4469,11 @@ def doing(session: Session) -> str:
 def needs_words(label: str) -> str:
     """What one that needs you needs, as the table's column says it ('needs your OK')."""
     return label.lstrip("●▲◐✓‖○×!? ").strip()
+
+
+def off_box(point: QPointF, box: QRectF) -> float:
+    """How far a point is from a box; 0 in it."""
+    return math.hypot(clamp_to(point.x(), box.left(), box.right()) - point.x(), clamp_to(point.y(), box.top(), box.bottom()) - point.y())
 
 
 def clamp_to(x: float, low: float, high: float) -> float:

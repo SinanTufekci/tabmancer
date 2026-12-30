@@ -3843,7 +3843,9 @@ class MainWindow(QMainWindow):
             spot = spot[0], self.canvas.rect().adjusted(8, 8, -8, -8)
             taken += [one.geometry() for one in self.canvas.findChildren(GlassCard, options=Qt.FindChildOption.FindDirectChildrenOnly)
                       if one is not self.note_card and one.isVisible()]
-        self.note_card.show_for(self.inbox.slip(note), *spot, lively=space.lively(), taken=taken)
+        bubble = space.bubble_box_of(session_id) if in_space else None
+        by = QRect(self.canvas.mapFromGlobal(space.mapToGlobal(bubble.topLeft())), bubble.size()) if bubble is not None else None
+        self.note_card.show_for(self.inbox.slip(note), *spot, lively=space.lively(), taken=taken, by=by)
         card = self.note_card.geometry()
         space.set_opened(session_id, QRect(space.mapFromGlobal(self.canvas.mapToGlobal(card.topLeft())), card.size())
                          if in_space else None)
@@ -5336,7 +5338,7 @@ class MainWindow(QMainWindow):
                 if spot is None:
                     card.leave()
                 else:
-                    card.follow(*spot)
+                    card.follow(*spot, along=self.teams.space.by_hand)
 
     def canvas_spot_beside(self, session_id: str, size: QSize) -> QRect | None:
         """A free place for Bit by a session's head in Space, on the screen (GraphSpace.spot_beside): off the canvas's
