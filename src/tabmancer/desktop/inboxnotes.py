@@ -7,8 +7,8 @@ says one is wanted, and whoever sends it says sent() or refused() back; till the
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QTextLayout, QTextOption
@@ -24,17 +24,33 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import inbox
+from .. import asks, inbox
 from ..inbox import NEEDS, Note
 from . import look
+from .inboxteams import (
+    ASKED,
+    ASKING,
+    DECIDING,
+    FACE,
+    GOING,
+    INDENT,
+    NAME,
+    OPEN,
+    SMALL,
+    SQUARE,
+    TOLD,
+    WORDS,
+    Bundle,
+    Crew,
+    TeamRow,
+)
 from .panelparts import Act, Face, Painted, draw_face, lines_of, write
 
 SAYS = {NEEDS: "needs something", inbox.TELLS: "tells you"}
 INK = {NEEDS: look.RED, inbox.TELLS: look.BLUE}
 DEALT_WITH = "Dealt with meanwhile, in its tab or in another window."
-NAME, WORDS, SMALL = 9.4, 9.0, 8.5  # points
-FACE, SQUARE = 13.0, 7  # a face's half, pixels; the square of one you have not read
-INDENT = 42  # where a note's words begin, right of its face
+INSET = 12  # how far in the notes of an unfolded team stand
+TEAM = "team:"  # how the id of a team's row begins: no note's has a colon
 
 
 @dataclass(frozen=True)
@@ -47,6 +63,7 @@ class Slip:
     why_not: str = ""  # why it cannot be answered from here
     account: str = ""  # which of your accounts its session is under, where there are several
     tab: str = "Its tab"  # the button that goes to its session; "": there is none any more
+    crew: str = ""  # with whose others it stands in one row (Crew.key); "": it only tells, or is put away
 
 
 def owner(note: Note) -> str:
@@ -62,15 +79,38 @@ def unread(notes: Iterable[Note]) -> int:
     return sum(not note.read for note in there(notes))
 
 
-def open_ones(notes: Iterable[Note]) -> int:
-    """How many want something of you: what only tells is not counted."""
-    return sum(note.kind == NEEDS for note in there(notes))
-
-
 def calling(notes: Iterable[Note]) -> set[str]:
     """The sessions that need something of you in a note you have not read: for the counts, which are of sessions, so
     one that is up next already is not counted twice."""
-    return {owner(note) for note in there(notes) if note.kind == NEEDS and not note.read}
+    return {owner(note) for note in notes if note.waits and not note.read}
+
+
+def grouped(slips: Iterable[Slip]) -> dict[str, list[Slip]]:
+    """Those that stand in one row, by crew: two or more, or asked for already."""
+    crews: dict[str, list[Slip]] = {}
+    for slip in slips:
+        if slip.crew:
+            crews.setdefault(slip.crew, []).append(slip)
+    return {key: own for key, own in crews.items() if len(own) > 1 or own[0].note.asked}
+
+
+def bundle_of(crew: Crew, slips: list[Slip], now: float) -> Bundle:
+    """A crew's row: what still waits for you of these (newest first), else what was asked for."""
+    waits = [slip.note for slip in slips if slip.note.waits]
+    notes = waits or [slip.note for slip in slips]
+    state = (GOING if crew.going else DECIDING if crew.left else OPEN if waits else ASKING if crew.asking
+             else TOLD if notes[0].press.endswith(" decide") else ASKED)
+    return Bundle(crew.key, crew.name, crew.face, len(notes), ago(min(note.at for note in notes), now), notes[0].words,
+                  not all(asks.yours_alone(note.words) for note in notes), any(not note.read for note in notes), state, crew.left,
+                  bool(waits) and crew.rest >= {note.id for note in waits}, crew.why_not, crew.opens)
+
+
+def rows_waiting(slips: Iterable[Slip], crews: Mapping[str, Crew]) -> int:
+    """How many rows want something of you: a team's is one, however many notes it holds."""
+    slips = list(slips)
+    rows = grouped(slips)
+    return (sum(slip.note.waits and slip.crew not in rows for slip in slips)
+            + sum(any(slip.note.waits for slip in own) or key in crews and crews[key].asking for key, own in rows.items()))
 
 
 def ago(at: float, now: float) -> str:
@@ -129,6 +169,14 @@ class Inbox(QObject):
     def put_away(self, *ids: str) -> bool:
         return self._do(inbox.put_away, ids, "put away")
 
+    def asked(self, press: inbox.Press) -> bool:
+        """It went out: its notes wait for its session now."""
+        done = inbox.mark_asked(press)
+        self.look_again()
+        if not done:
+            self.failed.emit("It was sent, but the notes could not be marked: tabmancer's folder cannot be written to just now.")
+        return done
+
     def bring_back(self, *ids: str) -> bool:
         return self._do(inbox.bring_back, ids, "brought back")
 
@@ -141,7 +189,7 @@ class Order:
         self.ids: list[str] = []
         self.waiting = 0
 
-    def take(self, notes: list[Note], held: bool) -> list[Note]:
+    def take(self, notes: list, held: bool) -> list:
         by_id = {note.id: note for note in notes}
         if held and self.ids:
             out = [by_id[one] for one in self.ids if one in by_id]
@@ -167,20 +215,21 @@ class NoteRow(Painted):
         super().__init__()
         self.slip: Slip | None = None
         self.low, self.when, self.over = False, "", False
+        self.inset = 0
         self.lines: tuple[str, dict[int, list[str]]] = "", {}  # of these words, by width: asked for over and over
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setMouseTracking(True)
 
-    def set(self, slip: Slip, low: bool, now: float) -> None:
-        self.slip, self.low, self.when = slip, low, ago(slip.note.at, now)
-        if self.told((slip, low, self.when)):
+    def set(self, slip: Slip, low: bool, now: float, inset: int = 0) -> None:
+        self.slip, self.low, self.when, self.inset = slip, low, ago(slip.note.at, now), inset
+        if self.told((slip, low, self.when, inset)):
             fresh = "" if slip.note.read else ", not read"
             self.setAccessibleName(f"{slip.who} {SAYS[slip.note.kind]}, {self.when}{fresh}: {slip.note.words}")
 
     def tall(self, width: int) -> float:
         if self.low or self.slip is None:
             return self.LOW
-        return self.TOP + 18 + len(self.lines_at(width)) * QFontMetricsF(look.ui_font(WORDS)).lineSpacing() + 8
+        return self.TOP + 18 + len(self.lines_at(width - self.inset)) * QFontMetricsF(look.ui_font(WORDS)).lineSpacing() + 8
 
     def lines_at(self, width: int) -> list[str]:
         words = self.slip.note.words
@@ -198,6 +247,8 @@ class NoteRow(Painted):
         if self.slip is None:
             return
         note, tall = self.slip.note, self.tall(width)
+        p.translate(self.inset, 0)
+        width -= self.inset
         if self.over:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(look.HOVER))
@@ -460,7 +511,7 @@ class NoteOpen(QWidget):
         """faced: with its face at the left (a list); else its face stands beside it already."""
         super().__init__()
         self.slip: Slip | None = None
-        self.faced = faced
+        self.faced, self.inset = faced, 0
         policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
@@ -487,6 +538,11 @@ class NoteOpen(QWidget):
         self.back.clicked.connect(lambda: self._say(self.back_wanted))
         self.box.sent.connect(lambda words: self._say(self.answered, words))
         self.box.written.connect(lambda words: self._say(self.written, words))
+
+    def set_inset(self, inset: int) -> None:
+        if inset != self.inset:
+            self.inset = inset
+            self.layout().setContentsMargins(INDENT + inset, 7, 8, 9)
 
     def _say(self, signal, *more: str) -> None:
         if self.slip is not None:
@@ -548,8 +604,8 @@ class NoteOpen(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(look.RAISED))
-        p.drawRoundedRect(QRectF(self.rect()), look.RADIUS_SMALL, look.RADIUS_SMALL)
-        draw_face(p, self.slip.face, QPointF(20, 21), FACE, ring=False, badge=False)
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(self.inset, 0, 0, 0), look.RADIUS_SMALL, look.RADIUS_SMALL)
+        draw_face(p, self.slip.face, QPointF(20 + self.inset, 21), FACE, ring=False, badge=False)
         p.end()
 
 
@@ -577,6 +633,17 @@ class Quiet(Painted):
 # --- The list ----------------------------------------------------------------------------------------------
 
 
+@dataclass
+class Place:
+    """A row of the list: a note, or a crew's."""
+
+    id: str
+    at: float
+    slips: list[Slip]
+    crew: Crew | None = None
+    shown: list[str] = field(default_factory=list)  # the notes of it that are in sight
+
+
 class Notes(QWidget):
     """Notes under each other, one of them open. A note keeps its widget, its place while the pointer is on the list or
     an answer is being written, and the words written to it, whatever comes in meanwhile."""
@@ -589,13 +656,21 @@ class Notes(QWidget):
     resized = Signal()  # it is as high as another number of pixels now
     waits = Signal(int)  # so many came in that are not shown yet
     freed = Signal()  # the keys were in its line and are nowhere now
+    ask_wanted = Signal(str)  # a crew's key, as in the next three
+    decide_wanted = Signal(str)
+    undo_wanted = Signal(str)
+    crew_wanted = Signal(str)  # its tab, its question, or it opened again
 
     def __init__(self, accent: str, *, now: Callable[[], float] = time.time) -> None:
         super().__init__()
         self.accent, self.now, self.low = accent, now, False
         self.slips: list[Slip] = []
         self.open_id = ""
+        self.crews: dict[str, Crew] = {}
         self.order = Order()
+        self.inside: dict[str, Order] = {}  # the notes of the crews that are unfolded
+        self.placed: dict[str, float] = {}  # where a crew's row stands: as its newest note did when the row came
+        self.teams: dict[str, TeamRow] = {}
         self.rows: dict[str, NoteRow] = {}
         self.drafts: dict[str, str] = {}
         self.going: set[str] = set()  # answers on their way
@@ -634,9 +709,20 @@ class Notes(QWidget):
     def held(self) -> bool:
         return self.pointed or self.whole.writing()
 
-    def set(self, slips: list[Slip]) -> None:
+    @property
+    def waiting(self) -> int:
+        """How many came that are not shown yet."""
+        return self.order.waiting + sum(order.waiting for order in self.inside.values())
+
+    def anew(self) -> None:
+        """What is shown next stands in its own order, held or not."""
+        for order in (self.order, *self.inside.values()):
+            order.ids.clear()
+
+    def set(self, slips: list[Slip], crews: Mapping[str, Crew] | None = None) -> None:
         """The notes there are now, newest first. One you are writing to stays till you leave it, whoever dealt with it."""
         self.slips, self.lost = list(slips), False
+        self.crews = {**self.crews, **(crews or {})}
         open_one = self.whole.slip
         if (self.open_id and open_one is not None and self.open_id not in {slip.note.id for slip in slips}
                 and self.whole.writing() and self.whole.box.line.text().strip()):
@@ -667,11 +753,38 @@ class Notes(QWidget):
             self.low = low
             self.show_them()
 
+    def places(self) -> list[Place]:
+        """The rows there are, newest first. Held, what stood alone goes on doing so, and a crew's row stays one."""
+        known, rows = set(self.order.ids) if self.held else set(), grouped(self.slips)
+        together: dict[str, list[Slip]] = {}
+        for slip in self.slips:
+            key = slip.crew
+            if key in self.crews and (TEAM + key in known or key in rows and not any(one.note.id in known for one in rows[key])):
+                together.setdefault(key, []).append(slip)
+        self.placed = {key: self.placed.get(key, own[0].note.at) for key, own in together.items()}
+        self.crews = {key: crew for key, crew in self.crews.items() if any(slip.crew == key for slip in self.slips)}
+        out = [Place(slip.note.id, slip.note.at, [slip]) for slip in self.slips if slip.crew not in together]
+        out += [Place(TEAM + key, self.placed[key], own, self.crews[key]) for key, own in together.items()]
+        return sorted(out, key=lambda place: -place.at)
+
     def show_them(self) -> None:
-        by_id, now = {slip.note.id: slip for slip in self.slips}, self.now()
-        waited = self.order.waiting
-        shown = [note.id for note in self.order.take([slip.note for slip in self.slips], self.held)]
-        shown.sort(key=lambda one: by_id[one].note.kind != NEEDS)
+        by_id, now, held = {slip.note.id: slip for slip in self.slips}, self.now(), self.held
+        waited = self.waiting
+        places = self.order.take(self.places(), held)
+        places.sort(key=lambda place: place.slips[0].note.kind != NEEDS)
+        crews = {place.crew.key: place for place in places if place.crew is not None}
+        for key, place in crews.items():
+            if any(slip.note.id == self.open_id for slip in place.slips):
+                self.inside.setdefault(key, Order())
+            if key in self.inside:
+                place.shown = [note.id for note in self.inside[key].take([slip.note for slip in place.slips], held)]
+        self.inside = {key: order for key, order in self.inside.items() if key in crews}
+        for gone in self.teams.keys() - crews.keys():
+            row = self.teams.pop(gone)
+            self.col.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        shown = [one for place in places for one in (place.shown if place.crew is not None else [place.id])]
         for gone in self.rows.keys() - set(shown):
             row = self.rows.pop(gone)
             self.col.removeWidget(row)
@@ -680,21 +793,17 @@ class Notes(QWidget):
         if self.open_id not in shown:
             self.open_id = ""
         stand: list[QWidget] = []
-        for one in shown:
-            row = self.rows.get(one)
-            if row is None:
-                row = self.rows[one] = NoteRow()
-                row.opened.connect(self.open)
-                row.seen.connect(self.opened)
-            tells = by_id[one].note.kind != NEEDS
-            row.set(by_id[one], self.low or tells, now)  # what is only to know: one line
-            stand += [row, self.whole] if one == self.open_id else [row]
-        kinds = [by_id[one].note.kind == NEEDS for one in shown]
-        needs = sum(kinds)
-        self.needs.title.setText(f"NEEDS YOU  {needs}")
-        self.needs.setVisible(bool(needs))
-        self.tells.setVisible(needs < len(shown))
-        first = next((stand.index(self.rows[one]) for one in shown if by_id[one].note.kind != NEEDS), len(stand))
+        for place in places:
+            if place.crew is not None:
+                stand.append(self.team_row(place, now))
+            for one in place.shown if place.crew is not None else [place.id]:
+                stand += self.note_row(by_id[one], now, INSET if place.crew is not None else 0)
+        waits = sum(any(slip.note.waits for slip in place.slips) or place.crew is not None and place.crew.asking for place in places)
+        kinds = [place.slips[0].note.kind == NEEDS for place in places]
+        self.needs.title.setText(f"NEEDS YOU  {waits}" if waits else "NEEDS YOU")
+        self.needs.setVisible(any(kinds))
+        self.tells.setVisible(not all(kinds))
+        first = next((stand.index(self.rows[one]) for one in shown if one in self.rows and by_id[one].note.kind != NEEDS), len(stand))
         stand.insert(first, self.tells)
         stand.insert(0, self.needs)
         if self.open_id:
@@ -708,13 +817,51 @@ class Notes(QWidget):
         if not self.open_id:
             self.whole.let_go()
         self.whole.setVisible(bool(self.open_id))
-        self.none.setVisible(not shown)
+        self.none.setVisible(not places)
+        for row in self.teams.values():
+            row.setVisible(True)
         self.col.setEnabled(True)
         self.col.invalidate()
         self.updateGeometry()
         self.resized.emit()
-        if self.order.waiting != waited:
-            self.waits.emit(self.order.waiting)
+        if self.waiting != waited:
+            self.waits.emit(self.waiting)
+
+    def team_row(self, place: Place, now: float) -> TeamRow:
+        key = place.crew.key
+        row = self.teams.get(key)
+        if row is None:
+            row = self.teams[key] = TeamRow()
+            for signal, wanted in ((row.folded, self.unfold), (row.ask_wanted, self.ask_wanted), (row.decide_wanted, self.decide_wanted),
+                                   (row.undo_wanted, self.undo_wanted), (row.tab_wanted, self.crew_wanted)):
+                signal.connect(wanted)
+        row.set(bundle_of(place.crew, place.slips, now), key in self.inside)
+        return row
+
+    def note_row(self, slip: Slip, now: float, inset: int) -> list[QWidget]:
+        """Its row, and behind it the note whole where it is the open one."""
+        row = self.rows.get(slip.note.id)
+        if row is None:
+            row = self.rows[slip.note.id] = NoteRow()
+            row.opened.connect(self.open)
+            row.seen.connect(self.opened)
+        row.set(slip, self.low or slip.note.kind != NEEDS, now, inset)  # what is only to know: one line
+        if slip.note.id != self.open_id:
+            return [row]
+        self.whole.set_inset(inset)
+        return [row, self.whole]
+
+    def unfold(self, key: str) -> None:
+        """A crew's notes under its row; again: folded."""
+        if key in self.inside:
+            if any(slip.crew == key and slip.note.id == self.open_id for slip in self.slips):
+                self.whole.let_go()
+                self._left()
+                self.open_id = ""
+            del self.inside[key]
+        else:
+            self.inside[key] = Order()
+        self.show_them()
 
     def _stand(self, parts: list[QWidget]) -> None:
         """These in this order, first in the column; the opened note behind its row, which is hidden."""
@@ -760,8 +907,12 @@ class Notes(QWidget):
         """The pointer is on it (or on what stands round it): nothing moves."""
         if on != self.pointed:
             self.pointed = on
-            if not on and self.order.waiting:
+            if not on and self.regroups():
                 self.show_them()
+
+    def regroups(self) -> bool:
+        """Whether it would stand otherwise now that nothing holds it."""
+        return bool(self.waiting) or [place.id for place in self.places()] != self.order.ids
 
     def enterEvent(self, event) -> None:
         super().enterEvent(event)
@@ -775,5 +926,5 @@ class Notes(QWidget):
         """How high all of it is at this width."""
         whole = self.col.totalHeightForWidth(width)
         if self.open_id:  # its words are as high as at the width they have now
-            whole += self.whole.said.tall_at(width - INDENT - 8) - self.whole.said.height()
+            whole += self.whole.said.tall_at(width - INDENT - self.whole.inset - 8) - self.whole.said.height()
         return whole
