@@ -41,6 +41,18 @@ def test_a_dialog_of_another_matter(note, row):
     assert not settle.by_dialog(note, row)
 
 
+@pytest.mark.parametrize("picked", ["Not yet", "Later", "Skip this one", "I'm not sure", "Henüz yapmadım", "daha sonra bakarım", "Sonra", "Bekle",
+                                    "Şimdi aç", "Show me first", "Type something", "", "I haven't played it yet, ask me tomorrow"])
+def test_an_answer_that_puts_it_off_settles_nothing(picked):
+    assert not settle.by_dialog(BANNER, f"Banner\nWhich banner comes fourth, the basket on the shelf or the window?\n{picked}")
+    assert not settle.by_words(BANNER, picked or "?", True)
+
+
+@pytest.mark.parametrize("picked", ["The basket", "Önce sepet, sonra vitrin girsin, ikisi de olsun", "Neither", "Hayır", "I did not like either", "Beğenmedim"])
+def test_a_no_or_an_order_of_two_is_an_answer(picked):
+    assert settle.by_dialog(BANNER, f"Banner\nWhich banner comes fourth, the basket on the shelf or the window?\n{picked}")
+
+
 @pytest.mark.parametrize("typed, alone, answers", [
     ("the second", True, True), ("the second", False, False), ("go on", True, False), ("Devam et.", True, False), ("why?", True, False),
     ("/compact", True, False), ("show me the pictures", True, False), ("pass it on to the lead", True, False),
@@ -57,6 +69,38 @@ def test_what_you_type(typed, alone, answers):
     ("May I delete the old order table and its rows?", "The old order table and its rows: are they still used?", False)])
 def test_a_matter_told_anew(older, newer, same):
     assert settle.told_anew(older, newer) is same
+
+
+COLOUR = "Colour\nWhich colour shall the cart button have?\nBlue"
+GUEST = "Guests\nMay a guest pay without an account?\nYes"
+KEY = "Stripe key\nWhere is the Stripe test key?\nIn the settings now"
+
+
+@pytest.mark.parametrize("note, first, second", [
+    ("Which colour for the cart button? And may a guest pay without an account?", COLOUR, GUEST),
+    ("First, which colour for the cart button? Second, may a guest pay without an account? I would say blue and yes.", COLOUR, GUEST),
+    ("May a guest pay without an account? I also need the Stripe test key.", GUEST, KEY),
+    ("I need the Stripe test key and the colour of the cart button.", KEY, COLOUR),
+    ("Sayfa açılışı böyle olsun mu? Bir de yarın sabah Stripe'ı açmanız gerekecek.",
+     "Sayfa\nSayfanın açılışı ekrandaki gibi olsun mu?\nEvet", "Stripe\nStripe'ı yarın sabah açabilir misiniz?\nOnda"),
+    ("Sepet penceresi A mı B mi, ödeme penceresi A mı B mi?", "Sepet\nSepet penceresi hangi düzende olsun?\nB", "Ödeme\nÖdeme penceresi hangi düzende olsun?\nA"),
+])
+def test_a_note_with_two_asks_waits_for_both_answers(note, first, second):
+    one, other = ("dialog", first, False), ("dialog", second, False)
+    assert len(settle.asks_in(note)) == 2
+    assert not settle.answered(note, [one]) and not settle.answered(note, [other])
+    assert not settle.answered(note, [one, ("typed", "yes", True)])
+    assert settle.answered(note, [one, other]) and settle.answered(note, [other, one])
+
+
+@pytest.mark.parametrize("note", [BANNER, ICON, REPORT])
+def test_a_choice_with_its_reasons_is_one_ask(note):
+    assert len(settle.asks_in(note)) == 1
+
+
+def test_one_that_says_half_of_it_anew_does_not_replace_it():
+    both = "May a guest pay without an account? And which colour for the cart button?"
+    assert not settle.told_anew(both, "Before the release: may a guest really pay without an account, or not?")
 
 
 # --- where it was answered ---------------------------------------------------------------------------------
@@ -131,6 +175,15 @@ def test_one_brought_back_is_never_put_away_by_itself_again(tmp_path):
     inbox._unlike.clear()  # another start of tabmancer
     inbox.take([session], whose)
     assert open_now() == [BANNER]
+
+
+def test_two_answers_far_apart_close_a_note_with_two_asks(tmp_path):
+    left("Which colour for the cart button? And may a guest pay without an account?", team="")
+    turns = [you("go", NOW - 200), *dialog("Which colour shall the cart button have?", "Blue", NOW - 60, "Colour")]
+    inbox.take([claude(tmp_path, *turns)], whose)
+    assert len(open_now()) == 1
+    inbox.take([claude(tmp_path, *turns, *dialog("May a guest pay without an account?", "Yes", NOW - 40, "Guests"))], whose)
+    assert open_now() == []
 
 
 def test_a_message_that_came_over_the_bus_reached_it_too(tmp_path):

@@ -1046,9 +1046,16 @@ def quiet_workers_note(team: Team, member: Member) -> str:
             "the user messages you directly in this chat, answer them normally and in full.")
 
 
-def role(team: Team, member: Member, notes: bool = True) -> str:
-    """The system prompt a member starts with (from a file of its own: role_file); notes: with how to leave you one."""
-    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member), asks.TOLD if notes else ""]
+def note_words(team: Team, member: Member) -> str:
+    """How a member leaves you a note: one that has a lead sends its asks there."""
+    return asks.TOLD if member.lead or team.lead is None else asks.TOLD_MEMBER.format(lead=team.session_name(team.lead))
+
+
+def role(team: Team, member: Member, notes: str | None = None) -> str:
+    """The system prompt a member starts with (from a file of its own: role_file); notes: how it leaves you one, when not in
+    note_words(); "" for nothing."""
+    parts = [_role(team, member), worktree_note(team, member), quiet_workers_note(team, member),
+             note_words(team, member) if notes is None else notes]
     return " ".join(part for part in parts if part)
 
 
@@ -1289,7 +1296,7 @@ def suggested_size(answer: str, lines: str) -> tuple[int, bool, str]:
 ROLES = "roles"  # in tabmancer's folder: each member's role, <session name>.md
 
 
-def role_file(team: Team, member: Member, notes: bool = True) -> Path | None:
+def role_file(team: Team, member: Member, notes: str | None = None) -> Path | None:
     """The member's role in a file of its own, for --append-system-prompt-file; None when it cannot
     be written. On the command line itself a team's goal went once for each member: with a plan of a
     few pages pasted in as the goal, six tabs came to 38000 characters and none opened (Windows takes
@@ -1413,7 +1420,7 @@ def options(team: Team, member: Member, resumed: str = "") -> tuple[str, ...]:
         tools = rules + ("".join(f",mcp__{MCP_SERVER}__{t}" for t in MCP_ALLOWED) if served is not None else "")
     else:
         tools = "SendMessage,ListAgents" + (f",{rules}" if rules else "")
-    notes = inbox.may_tell(resumed)
+    notes = inbox.may_tell(resumed, note_words(team, member))
     path = role_file(team, member, notes)
     told = (("--append-system-prompt-file", str(path)) if path is not None else
             ("--append-system-prompt", " ".join(role(team, member, notes).split())))

@@ -6,6 +6,7 @@ sure, and one that is of two matters or in another language than its answer stay
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from difflib import SequenceMatcher
 
 from . import asks
@@ -14,11 +15,23 @@ from .messagekind import fold
 WORD = re.compile(r"\d+(?:\.\d+)+|[^\W_]+")
 FILE = re.compile(r"(?:[A-Za-z]:|~|\.{1,2})?(?:[\\/]?[\w.+-]+)?[\\/][^\s,;()]*")  # a path: only its last name says something
 ASKING = re.compile(r"[^.!?…]*(?:\.(?=\S)[^.!?…]*)*\?")  # a sentence that asks; the dot of a file or a version ends none
+# what begins another ask, and what is one without a question mark
+ANOTHER = re.compile(r"^\W*(?:also|besides|and also|another thing|in addition|bir de|ayrica|bunun disinda|(?:the )?(?:first|second|third|fourth)(?:ly)?"
+                     r"|birincisi|ikincisi|ucuncusu|\(?[1-9a-d][.)])(?=[\s,:])")
+WANTS = re.compile(r"\b(?:needs?|could you|please|gerek\w*|lazim)\b")
+PIECES = re.compile(r"[,;]\s+(?:and\s+|ve\s+)?|\s+(?:and|ve)\s+")
+SENTENCE = re.compile(r"(?<=[.!?…;])\s+|\s*\n\s*|\s·\s")
+PARTICLE = re.compile(r"\bm[iu]\b")
 STEM = 5
 SAME = 0.5  # more than this part of what the note asks must be in the answer's words
 ALIKE = 0.6  # of the words of two notes, in their order
 SHORT_ANSWER = 2  # words: "tamam", "the second"; three already ask for a picture, or send it on to somebody else
 GO_ON = re.compile(r"^\W*(?:(?:please|ok|okay|tamam|lutfen|hadi|haydi)\W+)?(?:continue|go(?= on\b|\W*$)|keep going|carry on|proceed|resume|devam(?: et\w*)?|surdur\w*)\b")
+# an answer that puts it off, or was left empty: a long one may say "first this, then (sonra) that", so there only the plain ones
+NOT_YET = re.compile(r"\b(?:not (?:\w+ ){0,2}yet|not now|haven t|have not|did ?n t|later|skip\w*|postpone\w*|undecided|not sure|don t know|no idea|remind me|type something"
+                     r"|henuz|simdi degil|daha sonra|sonraya|ertele\w*|kararsiz\w*|bilmiyorum|emin degil\w*|(?!begen)\w+m[ae]dim)\b")
+NOT_YET_SHORT = re.compile(r"\b(?:wait|sonra|bekle\w*|dursun|bakarim|bakacagim|dusun\w*"
+                           r"|show(?: me| it| them)?|open (?:it|them|now)|let me see|goster\w*|goreyim|simdi ac|ac bakayim)\b")
 COMMON = frozenset(word[:STEM] for word in ("""
 the and for with from this that these those what which when where who how why are was were will would should could shall can may must
 have has had not you your yours our its their them they then than there here into onto over under also only just still more most less
@@ -83,9 +96,68 @@ def _covered(note: str, said: frozenset[str]) -> bool:
     return common >= 3 and common > SAME * len(asked)
 
 
+def put_off(answer: str) -> bool:
+    """Whether an answer decides nothing: not yet, later, show me first, or nothing at all."""
+    said = WORD.findall(fold(answer))
+    return not said or bool(NOT_YET.search(" ".join(said)) or len(said) <= 4 and NOT_YET_SHORT.search(" ".join(said)))
+
+
+def _parted(sentence: str) -> list[str]:
+    """A question that asks two things: "A or B for the cart, C or D for the payment?"."""
+    pieces = re.split(r",\s+", sentence)
+    heads = [n for n, one in enumerate(pieces) if len(PARTICLE.findall(fold(one))) >= 2 or re.search(r"\bicin\b|^for (?:the )?\w", fold(one))]
+    if len(heads) < 2:
+        return [sentence]
+    return [", ".join(pieces[0 if n == 0 else at:end]) for n, (at, end) in enumerate(zip(heads, [*heads[1:], len(pieces)]))]
+
+
+def asks_in(note: str) -> list[str]:
+    """What a note asks, one by one: each needs its own answer. Its reasons and what goes on without you are none."""
+    out = []
+    for one in SENTENCE.split(FILE.sub(" ", note)):
+        plain = fold(one).strip()
+        if plain.rstrip(" .;").endswith("?"):
+            out += _parted(one)
+        elif WANTS.search(plain):
+            out += PIECES.split(one)
+        elif ANOTHER.match(plain):
+            out.append(one)
+    return [one for one in out if stems(one)] or [note]
+
+
+def _own(parts: list[str]) -> list[frozenset[str]]:
+    """The words of each ask that no other one has."""
+    each = [stems(one) for one in parts]
+    return [frozenset(s for s in one if not any(_in(s, other) for m, other in enumerate(each) if m != n)) for n, one in enumerate(each)]
+
+
+def _touched(own: frozenset[str], said: frozenset[str]) -> bool:
+    return not own or 3 * shared(own, said) >= len(own)
+
+
+def answered(note: str, rows: Iterable[tuple[str, str, bool]]) -> bool:
+    """Whether you answered all a note asks. rows: (kind, words, alone) as by_dialog() and by_words() take them, each
+    since the note: one of several asks may be answered in each."""
+    parts = asks_in(note)
+    if len(parts) < 2:
+        return any(by_dialog(note, words) if kind == "dialog" else by_words(note, words, alone) for kind, words, alone in rows)
+    own, open_yet = _own(parts), set(range(len(parts)))
+    for kind, words, _ in rows:
+        by = by_dialog if kind == "dialog" else _by_its_words
+        said, whole = stems(words), by(note, words)
+        open_yet -= {n for n in open_yet if whole and _touched(own[n], said) or by(parts[n], words)}
+    return len(open_yet) == 0
+
+
+def _by_its_words(note: str, typed: str) -> bool:
+    return by_words(note, typed, False)
+
+
 def by_dialog(note: str, row: str) -> bool:
     """Whether a question of a dialog and your answer (asks.answer_rows) were of what the note asks."""
     parts = row.split("\n")
+    if put_off(parts[-1]):
+        return False
     head, question = (stems(parts[0]), stems(" ".join(parts[1:-1]))) if len(parts) > 2 else (frozenset(), stems(parts[0]))
     head -= _versions(head)
     whole, picked, all_of_it = stems(note), stems(parts[-1]), stems(row)
@@ -107,6 +179,8 @@ def by_dialog(note: str, row: str) -> bool:
 def by_words(note: str, typed: str, alone: bool) -> bool:
     """Whether what you typed answers the note. alone: it is the only one of its session that waits, and this was the first
     you typed after it: a short answer is to that then, but for one that only says to go on."""
+    if put_off(typed):
+        return False
     said = stems(typed)
     if len(said) >= 2 and shared(said, stems(note)) == len(said) or _covered(note, said):
         return True
@@ -116,10 +190,11 @@ def by_words(note: str, typed: str, alone: bool) -> bool:
 
 def told_anew(older: str, newer: str) -> bool:
     """Whether a need says again what an older one said, in other words: two that are alike but for a word (with tax, without
-    tax) are two matters. One of a step that cannot be taken back only gives way to one that
-    speaks of that step too."""
+    tax) are two matters. One of a step that cannot be taken back only gives way to one that speaks of that step too, and
+    one with several asks to one that has them all."""
     if not asks.steps_of_yours(older) <= asks.steps_of_yours(newer):
         return False
     if SequenceMatcher(None, *(WORD.findall(fold(words)) for words in (older, newer)), autojunk=False).ratio() > ALIKE:
         return False
-    return _covered(older, stems(newer))
+    said, parts = stems(newer), asks_in(older)
+    return _covered(older, said) and (len(parts) < 2 or all(_touched(own, said) for own in _own(parts)))

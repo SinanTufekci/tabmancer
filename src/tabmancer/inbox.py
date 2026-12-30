@@ -275,6 +275,7 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
 # (its name, its team or "", whether what its turn ends with is for you); None: no notes of it, no tab shows it
 Whose = Callable[["Session"], "tuple[str, str, bool] | None"]
 TOLD = "inbox-told.md"  # asks.TOLD, for --append-system-prompt-file
+TOLD_BEFORE = "inbox-told-before.md"  # asks.TOLD_BEFORE: a file of its own, as tabs opened together may read either
 SINCE = "since"  # a file of the folder: when the first tabmancer with an inbox ran here
 _done: set[tuple[str, str]] = set()  # (folder, key): made into a note by this process, or known to be none
 
@@ -385,22 +386,22 @@ def _told_anew(note: Note, needs: list[Note], own: Mapping[str, Session], lead: 
 def _answered(note: Note, waiting: list[Note], own: Mapping[str, Session], others: list[Session]) -> bool:
     from .hourtrace import ours
 
+    rows, fresh = [], False
     for session in own.values():
         typed = 0
         for key, at, kind, words in session.answers:
             if at <= note.at or kind not in ("dialog", "typed", "replied") or kind != "dialog" and ours(words):
                 continue
             typed += 1
-            if not _first_look(note, key):
-                continue
-            if kind == "dialog" and settle.by_dialog(note.words, words):
-                return True
-            alone = kind == "typed" and typed == 1 and not any(
-                one is not note and one.session_id == note.session_id and one.at < at for one in waiting)
-            if kind != "dialog" and settle.by_words(note.words, words, alone):
-                return True
-    return any(kind == "dialog" and at > note.at and _first_look(note, key) and settle.by_dialog(note.words, words)
-               for session in others for key, at, kind, words in session.answers)
+            fresh = _first_look(note, key) or fresh
+            rows.append((kind, words, kind == "typed" and typed == 1 and not any(
+                one is not note and one.session_id == note.session_id and one.at < at for one in waiting)))
+    for session in others:
+        for key, at, kind, words in session.answers:
+            if kind == "dialog" and at > note.at:
+                fresh = _first_look(note, key) or fresh
+                rows.append((kind, words, False))
+    return fresh and settle.answered(note.words, rows)
 
 
 def _first_look(note: Note, key: str) -> bool:
@@ -447,32 +448,34 @@ def now_at(note: Note, sessions: Mapping[str, Session], team_states: Mapping[str
     return next((one for one in reversed(line) if one.exit.value == "running"), line[-1])
 
 
-def told_file() -> Path:
-    path = config.config_dir() / TOLD
-    if not path.is_file() or path.read_text(encoding="utf-8") != asks.TOLD:
-        config.write_text(TOLD, asks.TOLD)
+def told_file(words: str = asks.TOLD) -> Path:
+    name = TOLD if words == asks.TOLD else TOLD_BEFORE
+    path = config.config_dir() / name
+    if not path.is_file() or path.read_text(encoding="utf-8") != words:
+        config.write_text(name, words)
     return path
 
 
-def may_tell(session_id: str) -> bool:
-    """Whether a session opened now is told how to leave a note. Its system prompt stands before all it has said, so
-    another one has its whole context written into the cache anew. So one opened again is told when it was before (the
-    same prompt then), or when its cache is cold and nothing is lost: last used over an hour ago. "" is a new one, or
+def may_tell(session_id: str, words: str = asks.TOLD) -> str:
+    """What a session opened now is told of leaving a note: these words, the former ones, or "" for nothing. Its system prompt stands before all it has said, so
+    another one has its whole context written into the cache anew. So one opened again is told what it was before (the
+    same prompt then), or these words when its cache is cold and nothing is lost: last used over an hour ago. "" is a new one, or
     `claude --continue`, which tabmancer types only where it knows no recent session."""
     from . import sessions
 
     path = sessions.transcript_path(session_id) if session_id else None
     if path is None:
-        return True
+        return words
     try:
         if time.time() - path.stat().st_mtime > CACHE_WARM:
-            return True
+            return words
         with open(path, "rb") as f:  # what Claude Code last sent before the talk, kept in the transcript
             record = sessions._rfind_record(f, path.stat().st_size, b'"type":"prompt_snapshot"')
     except OSError:
-        return False  # a note less, never a context paid for twice
+        return ""  # a note less, never a context paid for twice
     given = ((record or {}).get("attachment") or {}).get("systemPrompt")
-    return any(asks.MARK in part for part in given if isinstance(part, str)) if isinstance(given, list) else False
+    said = "\n".join(part for part in given if isinstance(part, str)) if isinstance(given, list) else ""
+    return "" if asks.MARK not in said else asks.TOLD_BEFORE if asks.TOLD_BEFORE in said else words
 
 
 def _since() -> float:

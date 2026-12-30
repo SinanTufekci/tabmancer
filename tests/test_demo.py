@@ -105,13 +105,14 @@ def test_the_demos_sessions_left_you_notes_and_reading_them_adds_none(tmp_path, 
     live = demo.prepare(tmp_path / "home")
     notes = inbox.notes()
     assert [note.words for note in notes] == [words for _, _, _, words, _ in demo.INBOX]  # whole, the newest first
-    assert [note.kind for note in notes if not (note.read or note.away)] == ["needs", "needs", "needs", "tells"]
+    assert [note.kind for note in notes if not (note.read or note.away)] == ["needs"] * 5 + ["tells"]
+    assert [note.team for note in notes if note.waits] == [""] + ["shop"] * 4  # one alone, and a row of a team
     assert [note.away for note in notes].count(True) == 1 and max(len(note.words) for note in notes) > 400
     dash = store.DashboardStore()
     dash.poll()
     named = {session.session_id: session.title for session in dash.sessions.values()}
     assert inbox.notes() == notes and all(note.who == (named[note.session_id] if not note.team else note.who) for note in notes)
-    assert {(note.team, note.who) for note in notes if note.team} == {("shop", "tests"), ("shop", "lead")}
+    assert {(note.team, note.who) for note in notes if note.team} == {("shop", who) for who in ("tests", "ui", "api", "lead")}
 
 
 def test_improve_and_route_have_a_ready_answer_and_say_so(tmp_path, monkeypatch):
