@@ -179,7 +179,7 @@ def test_a_bubble_covers_no_dot_no_word_and_no_bubble(qapp, monkeypatch, size, z
     if zoom != 1.0:
         space.zoom_by(zoom)
         settle(space, clock)
-        stood(space, clock)
+    stood(space, clock)  # the view came nearer or went out to fit them: what stands badly since then has moved
     asking = [n for n in space.space.alive() if n.asks]
     assert len(asking) == 9 and set(space.bubbles) == {n.key for n in asking}
     sight = QRectF(space.rect())
