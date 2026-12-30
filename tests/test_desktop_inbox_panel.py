@@ -39,7 +39,7 @@ def win(qapp, tmp_path, monkeypatch):
     for module, name, value in demo.stand_ins(tmp_path, live, [].append):
         monkeypatch.setattr(module, name, value)
     monkeypatch.setattr(shutdowns, "open_at_shutdown", lambda listed, times: set())
-    monkeypatch.setattr(inbox, "take", lambda sessions, whose: None)  # only the notes of the test
+    monkeypatch.setattr(inbox, "take", lambda *given: None)  # only the notes of the test
     for note in inbox.notes():
         (inbox.folder() / f"{note.id}.json").unlink()
     made = main.MainWindow(start=False, demo=True, workspace="canvas")
