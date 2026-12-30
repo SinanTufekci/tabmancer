@@ -2994,9 +2994,10 @@ class MainWindow(QMainWindow):
             self.teams.space.show_talk_open(())
 
     def bit_over_space(self) -> list[QRect]:
-        """Where Bit stands, and the card of a question or a permission that is open, on the screen."""
+        """Where Bit stands, the card of a question or a permission that is open, and the menu at a head, on the screen."""
         at = self.pet.at
-        cards = [QRect(card.mapToGlobal(QPoint(0, 0)), card.size()) for card in (self.answer_card, self.permit_card) if card.isVisible()]
+        cards = [QRect(card.mapToGlobal(QPoint(0, 0)), card.size()) for card in
+                 (self.answer_card, self.permit_card, self.canvas.action_pill) if card.isVisible()]
         return cards if at.isNull() else [QRect(self.mapToGlobal(at.topLeft()), at.size()), *cards]
 
     def team_menu(self, name: str, at: QPoint) -> None:

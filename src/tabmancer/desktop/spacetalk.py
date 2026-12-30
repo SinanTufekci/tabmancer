@@ -200,6 +200,27 @@ def note_spot(point: QPointF, size: tuple[float, float], sky: QRectF, taken: lis
     return best
 
 
+def beside_team(point: QPointF, size: tuple[float, float], team: QRectF, sky: QRectF, taken: list[tuple[QRectF, float]]) -> QRectF | None:
+    """Where a note of that size stands beside a crowded team, off all of its faces, as near the point as may be; None: no
+    room there."""
+    wide, tall = size
+    x, y = max(team.left(), min(point.x() - wide / 2, team.right() - wide)), max(team.top(), min(point.y() - tall / 2, team.bottom() - tall))
+    ways = [(left, y + down) for left in (team.left() - wide - 8, team.right() + 8) for down in (0, -60, 60, -120, 120, -180, 180)]
+    ways += [(x + along, top) for top in (team.top() - tall - 8, team.bottom() + 8) for along in (0, -80, 80, -160, 160)]
+    best, least = None, math.inf
+    for left, top in ways:
+        box = QRectF(left, top, wide, tall)
+        if not sky.contains(box) or box.intersects(team):
+            continue
+        cost = math.dist((box.center().x(), box.center().y()), (point.x(), point.y()))
+        for other, weight in taken:
+            hit = box.intersected(other)
+            cost += 0.0 if hit.isEmpty() else hit.width() * hit.height() * weight
+        if cost < least:
+            best, least = box, cost
+    return best
+
+
 class TalkNote(QWidget):
     """The note: it takes no click and no key, and goes with the pointer's leaving."""
 

@@ -206,6 +206,7 @@ class Ground:
     told: bool = False  # whether the head's own line says what it does
     asks: bool = False  # it waits for you
     says: str = ""  # what is written at it
+    crowd: bool = False  # so many round it that more spots are worth a look
 
 
 LINK_STEP = 8.0
@@ -218,20 +219,37 @@ def spots(ground: Ground, w: int, h: int) -> list[tuple[float, float]]:
     low = max(head.bottom(), ground.words.bottom()) + GAP
     up, across = head.top() - h - GAP, (x - w / 2, x - 14, x - w + 14, x - 0.27 * w, x - 0.73 * w)
     side = max(head.right(), ground.words.right()) + GAP + 2, min(head.left(), ground.words.left()) - w - GAP - 2
-    return [*((left, up) for left in across), *((left, low) for left in across),
-            *((left, head.center().y() - h / 2) for left in side)]
+    out = [*((left, up) for left in across), *((left, low) for left in across),
+           *((left, head.center().y() - h / 2) for left in side)]
+    if ground.crowd:  # a little farther off, and between those
+        out += [(x - w * share, top) for top in (up - 14, low + 10) for share in (0.5, 0.06, 0.94, 0.27, 0.73)]
+        out += [(left + way * more, head.center().y() - h * share) for left, way in zip(side, (1, -1), strict=True) for more in (0, 16)
+                for share in (0.1, 0.9)]
+    return out
 
 
-def hidden(box: QRectF, ground: Ground) -> float:
-    """How much of what is there a menu here would hide: its own head and words first of all, then the others', then links."""
+def hidden(box: tuple[float, float, float, float], ground: Ground, others: list[tuple[float, float, float, float]],
+           links: list[tuple[float, float]], least: float = math.inf) -> float:
+    """How much of what is there a menu here (left, top, right, bottom) would hide: its own head and words first of all,
+    then the others', then links. Not counted on once it is more than least."""
+    x0, y0, x1, y1 = box
 
-    def under(other: QRectF) -> float:
-        hit = box.intersected(other)
-        return 0.0 if hit.isEmpty() else hit.width() * hit.height()
+    def under(other: tuple[float, float, float, float]) -> float:
+        return max(0.0, min(x1, other[2]) - max(x0, other[0])) * max(0.0, min(y1, other[3]) - max(y0, other[1]))
 
-    own = under(ground.head) + under(ground.words)
-    return (20.0 * own + (4000.0 if own > 1.0 else 0.0) + sum(under(other) + (250.0 if under(other) > 1.0 else 0.0) for other in ground.heads)
-            + 45.0 * sum(box.contains(spot) for spot in ground.links))
+    own = under(edges(ground.head)) + under(edges(ground.words))
+    cost = 20.0 * own + (4000.0 if own > 1.0 else 0.0)
+    for other in others:
+        if other[0] < x1 and x0 < other[2] and other[1] < y1 and y0 < other[3]:
+            much = under(other)
+            cost += much + (250.0 if much > 1.0 else 0.0)
+    if cost < least:
+        cost += 45.0 * sum(x0 <= x <= x1 and y0 <= y <= y1 for x, y in links)
+    return cost
+
+
+def edges(box: QRectF) -> tuple[float, float, float, float]:
+    return box.left(), box.top(), box.right(), box.bottom()
 
 
 def best_way(ground: Ground, w: int, h: int, room: QRect, sky: tuple[int, int] | None, keep: int = -1) -> tuple[int, QPoint]:
@@ -239,12 +257,14 @@ def best_way(ground: Ground, w: int, h: int, room: QRect, sky: tuple[int, int] |
     head is. keep: the one it is at now, held unless another is much better: a reading must not send it round the head."""
     best, least = (0, QPoint()), math.inf
     x_of = ground.head.center().x()
+    others, links = [edges(box) for box in ground.heads], [(spot.x(), spot.y()) for spot in ground.links]
     for way, (x, y) in enumerate(spots(ground, w, h)):
         x = max(room.left(), min(room.right() + 1 - w, x))
         if sky is not None and w <= sky[1] - sky[0] and sky[0] - 20 <= x_of <= sky[1] + 20:
             x = max(sky[0], min(sky[1] - w, x))
         y = max(room.top(), min(room.bottom() + 1 - h, y))
-        cost = hidden(QRectF(x, y, w, h), ground) + 25.0 * way - (1500.0 if way == keep else 0.0)
+        more = 25.0 * way - (1500.0 if way == keep else 0.0)
+        cost = hidden((x, y, x + w, y + h), ground, others, links, least - more) + more
         if cost < least:
             best, least = (way, QPoint(round(x), round(y))), cost
     return best
