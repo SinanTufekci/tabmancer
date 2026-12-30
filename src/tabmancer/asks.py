@@ -173,10 +173,10 @@ def wanted(reply: str) -> str:
 NEEDS, TELLS = "needs", "tells"
 MARK = f"[inbox {NEEDS}]"  # in TOLD, however it is worded: a prompt with it told its session
 TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
-    "When the user has a choice to make and the work can go on, go on with what you recommend and put it on a list. Ask all of it at once "
+    "When the user has a choice to make and the work can go on, do what you recommend and put it on a list. Ask it all at once "
     "when they ask for it, or when the work ends. Only when the work stands still without them, or before a step that cannot be undone, "
-    f"write one line in your reply that begins with {MARK} and names all you need: they may be in another tab. Harm if they wait goes the "
-    "same way, with [inbox tells]. Each line must make sense by itself. No note for progress, or for what you end your turn by asking.")
+    f"write one line in your reply that begins with {MARK} and names all it waits for, none of the list: they may be in another tab. "
+    "Harm if they wait goes the same way, with [inbox tells]. Each line makes sense by itself. No note for progress, or for what you end your turn by asking.")
 TOLD_MEMBER = (  # instead, to a member that has a lead: its name goes in
     "What only the user can give or decide goes to {lead}, who asks them: send it there with what you recommend, and go on with that where "
     "you can. Write no [inbox needs] line yourself. Only harm if the user waits goes in a line of your reply that begins with [inbox tells] "
