@@ -1017,6 +1017,7 @@ class MainWindow(QMainWindow):
         self.canvas.zoom_hud.fit_view.connect(self.teams.space.fit)
         self.canvas.left_hud.layout_changed.connect(self.save_canvas_prefs)
         self.canvas.stats_requested.connect(self.stats_key)
+        self.canvas.accounts_requested.connect(self.accounts_key)
         self.canvas.mode_changed.connect(self._on_canvas_mode_changed)
         self.canvas.set_list_view(self.view)
         self.table.picked.connect(self.focus_picked)  # a team's row: the Teams panel eases onto it
@@ -3711,7 +3712,7 @@ class MainWindow(QMainWindow):
             self.front.show_bit(alerts.Bit("say", STAYS_ARMED.format(names=names), tone="plain", seconds=10))
 
     def accounts_key(self) -> None:
-        """A (or a click on the top bar's accounts): the Claude accounts you use (AccountsDialog), as the terminal
+        """A (or a click on the top bar's accounts or limits): the Claude accounts you use (AccountsDialog), as the terminal
         dashboard's A lists them, read on a thread first."""
         if not self.reading_accounts:
             self.reading_accounts = True

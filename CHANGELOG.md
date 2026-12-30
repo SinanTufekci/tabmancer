@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1 (not released yet)
+
+- A click on your plan limits, at the right of the top bar, opens your accounts (`A`) and no longer Stats, which `u` and its own
+  button at the bottom open.
+
 ## 0.9.0
 
 - **The robot has a new name and a new look.** Bit is now Tabmancer, a small necromancer: a tab for a head, cursors for

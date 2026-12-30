@@ -56,7 +56,7 @@ session to finish, asked for in both, is handed over once.
 
 ### Another account
 
-`A` (in the classic window a click on the account in the top bar too) lists the Claude accounts you have used, with their
+`A` (or a click on the plan limits in the top bar, in the classic window on the account) lists the Claude accounts you have used, with their
 plans. There are two ways to use more than one.
 
 **Switch account: one at a time.** Pick an account and press `Enter`: Claude Code's own sign-in opens

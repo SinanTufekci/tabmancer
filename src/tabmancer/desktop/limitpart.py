@@ -88,8 +88,11 @@ def draw(p: QPainter | None, row: Row, box: QRectF, level: int, times: float, ro
     return x - 4
 
 
+CLICK = "\nA click: your accounts (A)"
+
+
 def told(row: Row) -> str:
-    return row.tip() + (f"\nSigned in as {row.who} (A: your accounts)" if row.who else "")
+    return row.tip() + (f"\nSigned in as {row.who}" if row.who else "")
 
 
 def beside(rows: Sequence[Row], level: int, act: Callable[[], None]) -> list[Part]:
@@ -104,7 +107,7 @@ def beside(rows: Sequence[Row], level: int, act: Callable[[], None]) -> list[Par
 
         if parts:
             parts.append(B.bar(f"bar-{row.name}", 5.0))
-        parts.append(Part(f"use-{row.name}", rest, paint, told(row), act, full if full > rest else 0.0, 5.0 if parts else 0, (row, level)))
+        parts.append(Part(f"use-{row.name}", rest, paint, told(row) + CLICK, act, full if full > rest else 0.0, 5.0 if parts else 0, (row, level)))
     return parts
 
 
@@ -119,7 +122,7 @@ def under(rows: Sequence[Row], level: int, act: Callable[[], None]) -> list[Part
             draw(p, row, QRectF(box.left(), top + BAND * k, box.width(), BAND), level, 0.0, room)
 
     rest = max(draw(None, row, QRectF(), level, 0.0, room) for row in rows)
-    return [Part("uses", rest, paint, "\n\n".join(told(row) for row in rows), act, gap=0, says=(tuple(rows), level))]
+    return [Part("uses", rest, paint, "\n\n".join(told(row) for row in rows) + CLICK, act, gap=0, says=(tuple(rows), level))]
 
 
 def tall(rows: Sequence[Row]) -> int:

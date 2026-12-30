@@ -334,6 +334,13 @@ def test_a_twice_before_the_accounts_are_read_opens_one_dialog(qapp, window, mon
     assert len(shown_dialogs(shown)) == 1 and not shown.reading_accounts
 
 
+def test_a_click_on_the_limits_in_the_top_bar_opens_the_accounts(qapp, window):
+    shown = window()
+    shown.canvas.top_hud.usage_clicked.emit()
+    until(qapp, lambda: shown_dialogs(shown))
+    assert isinstance(shown_dialogs(shown)[0], AccountsDialog)
+
+
 def test_the_sign_in_waits_for_todays_claude_update_and_the_demo_says_only_what_would_have_opened(qapp, monkeypatch):
     ran, said, opened = [], [], []
     monkeypatch.setattr(claudeupdate, "before_opening", lambda say=None: ran.append(say))

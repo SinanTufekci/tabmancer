@@ -1575,6 +1575,7 @@ class SpaceCanvas(QWidget):
     list_view_requested = Signal(str)
     open_clicked = Signal()
     stats_requested = Signal()
+    accounts_requested = Signal()  # a click on the limits in the top bar
     team_start_requested = Signal(str)
     menu_requested = Signal()
     clear_filters_requested = Signal()
@@ -1642,7 +1643,7 @@ class SpaceCanvas(QWidget):
         self.top_hud.filter_clear_clicked.connect(self.clear_filters_requested)
         self.top_hud.untick_clicked.connect(self.untick_requested)
         self.top_hud.ticked_clicked.connect(self.open_ticked_requested)
-        self.top_hud.usage_clicked.connect(self.stats_requested)
+        self.top_hud.usage_clicked.connect(self.accounts_requested)
         self.top_hud.layout_changed.connect(self.layout_huds)
         self.bottom_hud.stats.connect(self.stats_requested)
         self.right_hud.closed.connect(self.close_preview)

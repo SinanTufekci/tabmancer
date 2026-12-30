@@ -76,7 +76,7 @@ def test_every_picture_does_what_it_says(canvas, qapp):
     top, dock, zoom = canvas.top_hud, canvas.bottom_hud, canvas.zoom_hud
     for name, signal in (("menu", canvas.menu_requested), ("needs", top.needs_you_clicked), ("open", canvas.open_clicked), ("limit", top.limit_clicked),
                          ("clear", canvas.clear_filters_requested), ("untick", canvas.untick_requested), ("ticked", canvas.open_ticked_requested),
-                         ("stats", canvas.stats_requested), ("new", dock.new_session), ("team", dock.new_team), ("find", dock.search),
+                         ("stats", canvas.stats_requested), ("accounts", canvas.accounts_requested), ("new", dock.new_session), ("team", dock.new_team), ("find", dock.search),
                          ("wrapped", dock.wrapped), ("more", zoom.zoom_in), ("less", zoom.zoom_out), ("fit", zoom.fit_view), ("physics", zoom.physics)):
         signal.connect(lambda name=name: told.append(name))
     top.set_limits(ROWS[:1])
@@ -89,7 +89,7 @@ def test_every_picture_does_what_it_says(canvas, qapp):
             assert told.pop() == key and not told
     press(top.left, "narrowed")
     press(top.right, top.right.parts[0].key)
-    assert told == ["clear", "stats"]
+    assert told == ["clear", "accounts"]
 
 
 @pytest.mark.parametrize("wide", [1920, 1280])
@@ -226,6 +226,22 @@ def test_a_clis_part_says_under_the_pointer_when_its_windows_start_anew(canvas, 
     QTest.mouseMove(top.right, top.right.rect_of("use-Claude").center())
     assert top.right.width() > slim and sum("resets in" in words for words in drawn(monkeypatch, top.right)) == 4  # three of Claude's, Codex's near its end
     assert "Signed in as you@example.com · Max 5x" in top.right.parts[0].tip and "you@" not in top.right.parts[-1].tip
+
+
+@pytest.mark.parametrize("wide", [900, 2200])
+def test_a_click_on_the_limits_asks_for_the_accounts_not_for_the_stats(canvas, qapp, wide):
+    told = []
+    canvas.accounts_requested.connect(lambda: told.append("accounts"))
+    canvas.stats_requested.connect(lambda: told.append("stats"))
+    canvas.resize(wide, 760)
+    canvas.top_hud.set_limits([*FULL, WORK])
+    qapp.processEvents()
+    right = canvas.top_hud.right
+    keys = [part.key for part in right.parts if part.key.startswith("use")]
+    assert keys and all(right.parts[0].tip.count("your accounts (A)") == 1 for _ in keys)
+    for key in keys:
+        QTest.mouseClick(right, Qt.MouseButton.LeftButton, pos=right.rect_of(key).center())
+    assert told == ["accounts"] * len(keys)
 
 
 def test_a_second_account_is_cut_where_it_is_long_and_whole_in_its_tip():
