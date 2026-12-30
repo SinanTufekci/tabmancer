@@ -5,14 +5,16 @@ python.exe beside it (teambus.console_python). Nothing is started: the command l
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from tabmancer import agyplugin, browsers, teambus, teams
+from tabmancer import agyplugin, browsers, teambus, teams, typein
 
 
 @pytest.fixture
@@ -73,6 +75,16 @@ def test_agys_plugin_runs_on_python(windowless):
 def test_the_sign_in_tabs_browser_launcher_runs_on_python(windowless):
     env = dict(browsers.login_environment("chrome:Default"))
     assert env[browsers.PYTHON] == str(windowless)
+
+
+def test_nothing_is_started_detached():
+    """A venv's python.exe only starts the real one. Started with DETACHED_PROCESS it has no console to share, so that one opens a
+    window: a black one flashed at each answer sent from tabmancer. CREATE_NO_WINDOW starts both without."""
+    for path in Path(typein.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            named = getattr(node, "attr", None) or getattr(node, "id", None) or (node.value if isinstance(node, ast.Constant) else None)
+            assert named != "DETACHED_PROCESS", f"{path.name}:{node.lineno}"
+    assert typein.CREATE_NO_WINDOW == getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
 
 def test_the_typing_helper_runs_on_python(windowless, monkeypatch):

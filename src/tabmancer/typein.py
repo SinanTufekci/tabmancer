@@ -3,7 +3,7 @@
 Windows only. A session open in a Windows Terminal tab reads its keys from a console of its own
 (the pseudoconsole behind the tab). A process with no console can attach to that one and write
 key presses into its input, which the session reads like any typing: no window comes to the
-front, and no other window can get the keys. The dashboard has a console of its own, so a short
+front, and no other window can get the keys. The dashboard may have a console of its own, so a short
 helper process does the writing (this module, run with -m).
 
 Only a session Claude Code lists as open is typed into. Its pid file says which process it is
@@ -21,7 +21,9 @@ from ctypes import wintypes
 
 from .sessions import _registry_sessions
 
-DETACHED_PROCESS = 0x00000008  # the helper starts with no console, so it can attach to the session's
+# The helper has a console nobody sees, and leaves it for the session's. Not DETACHED_PROCESS: a venv's python.exe only starts
+# the real one, which then has no console to share and opens a window of its own (a black one, at each answer sent).
+CREATE_NO_WINDOW = 0x08000000
 ENTER_AFTER = 0.5  # seconds between the words and Enter: arriving together, they would read as a paste
 HELPER_SECONDS = 15
 
@@ -66,7 +68,7 @@ def write_keys(pid: int, text: str) -> bool:
     try:
         result = subprocess.run([console_python(), "-m", "tabmancer.typein", str(pid)], input=text,
                                 capture_output=True, text=True, encoding="utf-8", timeout=HELPER_SECONDS,
-                                check=False, creationflags=DETACHED_PROCESS)
+                                check=False, creationflags=CREATE_NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0

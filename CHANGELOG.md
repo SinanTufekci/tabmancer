@@ -9,6 +9,8 @@
   in doubt, a note stays.
 - **Sessions leave fewer notes.** Sessions opened from now on collect what stops nothing and ask it all at once, when you ask
   or when their work ends; a note is for what stops the work or cannot be undone.
+- **Faces stay large when many sessions are open:** they no longer shrink with the way out.
+- **No black window flashes** any more when you send an answer from tabmancer.
 
 ## 0.9.1
 

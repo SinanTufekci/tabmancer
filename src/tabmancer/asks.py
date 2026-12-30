@@ -112,6 +112,8 @@ NOT_NEEDED = re.compile(
     r"|\bgerek (?:yok|kalmadi|kalmaz|olmadi)\b|\bgerekmiyor\b|\bgerekmez\b|\bbeklemi?yor (?:degil)\b|\bister(?:sen|seniz)\b|\bdilersen\w*\b|\bihtiyac\w* (?:yok|kalmadi)\b")
 
 
+LACKING = re.compile(  # "These need information from me": said of what stands in the sentence before it
+    r"\b(?:bilgi|karar|onay|yanit|cev[ab]b|liste|dosya|anahtar|sifre|adres|izn|erisim)\w*(?: \w+)? ihtiyacim var\b")
 _KEY = r"(?:keys?|tokens?|passwords?|credentials?|secrets?|logins?|certificates?|licen[cs]es?)"
 MISSING = re.compile(  # it went on without something only you have, or leaves you a step: said as an open point, not asked
     rf"\bi (?:still )?(?:don't|do not) (?:yet )?have (?:the|your|an?|its)?\b(?: \S+){{0,5}}? ?\b(?:{_KEY}|address|url|link|files?|access|permission|account|city|region|domain|username|logo)\b"
@@ -159,6 +161,8 @@ def wanted(reply: str) -> str:
                 if TO_YOU.search(plain) or last and (n == len(said) - 1 or WHICH.search(plain)):
                     before = sentences[k - 1] if k else said[n - 1].sentences[-1] if n and not part.listed else ""
                     out.append(_whole(sentence, before if before not in out else ""))
+            elif LACKING.search(plain) and not NOT_NEEDED.search(plain):
+                out.append(" ".join([*sentences[max(0, k - 1):k], sentence]))
             elif not NOT_NEEDED.search(plain) and (NEEDED.search(plain) or (
                     n >= len(said) - OPEN_POINTS and MISSING.search(plain) and not IN_CASE.search(plain))):
                 out.append(sentence)
@@ -173,10 +177,10 @@ def wanted(reply: str) -> str:
 NEEDS, TELLS = "needs", "tells"
 MARK = f"[inbox {NEEDS}]"  # in TOLD, however it is worded: a prompt with it told its session
 TOLD = (  # to a session tabmancer opens; its members have it in their role. No quotes, no semicolon: a role may stand on a command line
-    "When the user has a choice to make and the work can go on, go on with what you recommend and put it on a list. Ask all of it at once "
+    "When the user has a choice to make and the work can go on, do what you recommend and put it on a list. Ask it all at once "
     "when they ask for it, or when the work ends. Only when the work stands still without them, or before a step that cannot be undone, "
-    f"write one line in your reply that begins with {MARK} and names all you need: they may be in another tab. Harm if they wait goes the "
-    "same way, with [inbox tells]. Each line must make sense by itself. No note for progress, or for what you end your turn by asking.")
+    f"write one line in your reply that begins with {MARK} and names all you need: they may be in another tab. "
+    "Harm if they wait goes the same way, with [inbox tells]. Each line makes sense by itself. No note for progress, or for what you end your turn by asking.")
 TOLD_MEMBER = (  # instead, to a member that has a lead: its name goes in
     "What only the user can give or decide goes to {lead}, who asks them: send it there with what you recommend, and go on with that where "
     "you can. Write no [inbox needs] line yourself. Only harm if the user waits goes in a line of your reply that begins with [inbox tells] "
