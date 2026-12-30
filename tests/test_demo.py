@@ -3,7 +3,8 @@
 import os
 import sys
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
+from itertools import pairwise
 
 import pytest
 from conftest import demo_as_of_now, modules_gone
@@ -215,3 +216,23 @@ def test_the_tests_demo_is_as_of_now_however_long_ago_it_was_imported(tmp_path, 
     assert 55 < ago["cli-tool"] < 90 and 235 < ago["api-server"] < 270
     down = demo.SHUTDOWN.timestamp()
     assert [round(down - ended) for sid, *_, ended, _ in demo.SESSIONS if sid in ("pcb-router", "web-app")] == [30, 12]
+
+
+@pytest.mark.parametrize("at", ["00:00", "03:00", "07:59", "08:00", "08:30", "14:00", "14:58", "19:59", "20:00", "23:00"])
+def test_the_demos_limits_were_read_a_few_minutes_ago_whatever_the_time_is(tmp_path, monkeypatch, at):
+    """Opened in the morning or at night, its last reading was hours old, and the limits said that they had reset since."""
+    from tabmancer import usage
+
+    now = datetime(2026, 12, 30, *map(int, at.split(":")))
+    demo.made_up_limits(now)
+    own, work = demo._account(demo.ACCOUNT).key, demo._account(demo.WORK).key
+    last = usage.latest(now=now, account=own)
+    assert last is not None and all(limit.resets >= now + timedelta(minutes=20) for limit in last)
+    assert last[0].percent < 95 and "reset since" not in usage.last_words(now - timedelta(minutes=3), last, now)
+    mine = [r for r in usage.history(now=now, account=own) if r.label == "week"]
+    assert [r.percent for r in mine] == sorted(r.percent for r in mine) and mine[0].percent < 25 and mine[-1].percent > 75
+    session = [r.percent for r in usage.history(now=now, account=own) if r.label == "session"]
+    assert sum(b < a for a, b in pairwise(session)) >= 8  # it rose and reset
+    theirs = {now - r.at for r in usage.history(now=now, account=work)}
+    assert theirs == {timedelta(hours=h) for h in range(5, 10)}
+    assert not any(timedelta(hours=5) <= now - r.at <= timedelta(hours=9) for r in mine)

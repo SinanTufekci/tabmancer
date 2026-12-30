@@ -244,29 +244,42 @@ def build_home(home: Path) -> None:
         os.utime(path, (ended, ended))
 
 
-def made_up_limits() -> None:
+def made_up_limits(now: datetime | None = None) -> None:
     """Four days of plan-limit readings, as the dashboard would have taken them: the week
     fills during working hours, the five-hour session limit rises and resets. This morning, from
-    nine to five hours ago, it was signed in with the work account: those readings are that one's."""
+    nine to five hours ago, it was signed in with the work account: those readings are that one's.
+    The last is a few minutes old whatever the time is: at night the days are told as if it were 17:00."""
     from . import accounts, usage
 
-    now = datetime.now().replace(second=0, microsecond=0)
-    work = _account(WORK)
+    now = (now or datetime.now()).replace(second=0, microsecond=0)
+    work, own = _account(WORK), _account(ACCOUNT).key
     accounts.remember(work, (now - timedelta(hours=5)).isoformat(timespec="seconds"))
     week_resets = now + timedelta(days=2, hours=5)
+    minute = now.hour * 60 + now.minute
+    if not 8 * 60 <= minute < 20 * 60:
+        behind = timedelta(minutes=minute - 17 * 60)
+    else:  # about to reset: a little before, so that it does not while you look
+        behind = timedelta(minutes=30 if minute % 300 >= 270 else 0)
+
+    def read(moment: datetime, of: datetime) -> None:
+        """A reading taken at this moment, what it says as of then."""
+        told = of - behind
+        session = (told.hour * 60 + told.minute) % 300 * 100 // 300
+        usage.record([usage.Limit("session", session, of + timedelta(minutes=300 - session * 3), ""),
+                      usage.Limit("week", min(99, round(week)), week_resets, "")], now=moment, account=own)
+
     week = 18.0
     for step in range(4 * 48):
         moment = now - timedelta(days=4) + timedelta(minutes=30 * step)
-        if not 8 <= moment.hour < 20 or timedelta(hours=5) <= now - moment <= timedelta(hours=9):
+        if not 8 <= (moment - behind).hour < 20 or timedelta(hours=5) <= now - moment <= timedelta(hours=9):
             continue  # the dashboard was closed at night; on the work account this morning
         week += 0.75
-        session = (moment.hour * 60 + moment.minute) % 300 * 100 // 300
-        usage.record([usage.Limit("session", session, moment + timedelta(minutes=300 - session * 3), ""),
-                      usage.Limit("week", min(99, round(week)), week_resets, "")], now=moment, account=_account(ACCOUNT).key)
+        read(moment, moment)
     for hours in range(9, 4, -1):
         moment = now - timedelta(hours=hours)
         usage.record([usage.Limit("session", 4 + (9 - hours) * 2, now - timedelta(hours=4), ""),
                       usage.Limit("week", 43 + 9 - hours, now + timedelta(days=4), "")], now=moment, account=work.key)
+    read(now - timedelta(minutes=3), now)
 
 
 TEAM = [  # (member, focus, live state, context tokens)
