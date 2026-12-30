@@ -307,3 +307,84 @@ def test_its_question_makes_the_row_say_so_and_opens_once_only_when_nothing_is_w
     shop.open_asked()
     shop.open_asked()
     assert opened == [("shop", sid)]
+
+
+# --- who is asked after a handover, under an old name, and when typing is all there is ---
+
+def typing(shop, monkeypatch, works=True):
+    """No bus: what is typed into a tab is kept; works: whether it got there."""
+    typed = []
+    monkeypatch.setattr(shop.inbox, "on_bus", lambda who: False)
+    monkeypatch.setattr(shop.inbox, "types", lambda: True)
+    monkeypatch.setattr(inboxdesk.sys, "platform", "win32")
+    monkeypatch.setattr(inboxdesk, "asks_now", lambda session: False)
+    monkeypatch.setattr(typein, "type_into", lambda session_id, words, *, cli: typed.append((session_id, words, cli)) or works)
+    return typed
+
+
+def settle(shop):
+    until(QApplication.instance(), lambda: not shop.inbox.going)
+
+
+def test_after_a_handover_the_fresh_lead_is_asked(shop, monkeypatch):
+    notes, typed = three(shop), typing(shop, monkeypatch)
+    old = member(shop, "lead")
+    fresh = replace(shop.snap.sessions[old], session_id="fresh-lead-0001")
+    shop.snap.sessions[fresh.session_id] = fresh
+    shop.snap.team_states["shop"].sessions["lead"] = fresh
+    look_again(shop)
+    row(shop).ask.click()
+    settle(shop)
+    assert [sid for sid, _, _ in typed] == [fresh.session_id] and all(now_of(shop, note).asked for note in notes)
+
+
+def test_a_new_team_under_an_old_name_is_asked_nothing_of_the_old_ones(shop, monkeypatch):
+    notes, typed = three(shop), typing(shop, monkeypatch)
+    state = shop.snap.team_states["shop"]
+    for name, session in list(state.sessions.items()):
+        fresh = replace(session, session_id=f"new-{name}-0001")
+        shop.snap.sessions[fresh.session_id] = fresh
+        state.sessions[name] = fresh
+    made = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()  # well after the old notes, past teams.SKEW
+    state.team = replace(state.team, created=made, first=made)
+    look_again(shop)
+    shop.inbox.ask("shop")
+    settle(shop)
+    assert not typed and all(now_of(shop, note).waits for note in notes)
+
+
+@pytest.mark.parametrize("cli", ["claude", "agy"])
+def test_a_lead_at_a_permission_is_not_typed_into(shop, monkeypatch, cli):
+    notes, typed = three(shop), typing(shop, monkeypatch)
+    lead_is(shop, monkeypatch, cli=cli, live_state="waiting", waits_for="permission prompt")
+    look_again(shop)
+    assert row(shop).bundle.why_not == "Its lead waits for your OK first." and not row(shop).ask.isVisible()
+    shop.inbox.ask("shop")
+    settle(shop)
+    assert not typed and all(now_of(shop, note).waits for note in notes)
+
+
+def test_a_codex_lead_without_the_bus_is_asked_in_its_tab_by_you(shop, monkeypatch):
+    notes, typed = three(shop), typing(shop, monkeypatch)
+    lead_is(shop, monkeypatch, cli="codex")
+    look_again(shop)
+    assert row(shop).bundle.why_not and not row(shop).ask.isVisible() and row(shop).tab.isVisible()
+    shop.inbox.ask("shop")
+    assert not typed and all(now_of(shop, note).waits for note in notes)
+
+
+@pytest.mark.parametrize("cli", ["agy", "codex"])
+def test_a_lead_of_another_cli_on_the_bus_is_not_told_of_a_dialog(shop, monkeypatch, cli):
+    three(shop)
+    lead_is(shop, monkeypatch, cli=cli)
+    look_again(shop)
+    row(shop).ask.click()
+    assert len(shop.sent) == 1 and "AskUserQuestion" not in shop.sent[0][3]
+
+
+def test_what_did_not_reach_the_tab_marks_nothing_and_can_be_pressed_again(shop, monkeypatch):
+    notes, typed = three(shop), typing(shop, monkeypatch, works=False)
+    row(shop).ask.click()
+    settle(shop)
+    assert len(typed) == 1 and all(now_of(shop, note).waits for note in notes)
+    assert row(shop).bundle.state == inboxteams.OPEN and row(shop).ask.isVisible()

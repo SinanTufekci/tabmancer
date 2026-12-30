@@ -166,3 +166,10 @@ def test_an_answer_from_before_the_note_closes_nothing(tmp_path):
     left(CITY, ago=10)
     look(tmp_path, *dialog("Which city is the office in?", "Izmir", time.time() - 100), reply("Right.", time.time() - 90))
     assert state() == {CITY: "open"}
+
+
+@pytest.mark.parametrize("picked", ["Not done yet", "Henüz yapmadım", "Later", "Skip"])
+def test_a_dialog_answered_with_not_yet_settles_nothing(tmp_path, picked):
+    left("The maps key for the contact page is missing.")
+    look(tmp_path, *dialog("Have you added the maps key for the contact page?", picked, time.time() + 1), reply("All right.", time.time() + 3))
+    assert state() == {"The maps key for the contact page is missing.": "open"}
