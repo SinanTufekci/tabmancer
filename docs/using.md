@@ -392,7 +392,17 @@ next, keeps what sessions **leave there on purpose** until you have dealt with i
   read, a click opens it, and `Clear` puts them all away.
 
 Sessions that tabmancer opens are told how: a line in their reply that begins with `[inbox needs]` or `[inbox tells]`. A line
-that ends with a colon takes the list after it.
+that ends with a colon takes the list after it. They are told to leave one only when the work stands still without you, or
+before a step that cannot be undone; what else you should decide they keep on a list and ask all at once, when you ask them or
+when the work ends. A team's members tell their lead, who asks you.
+
+**A team is one row.** With two or more notes of one team waiting, the box shows one row: the team, how many, since when, and
+the newest words. A click unfolds them. On the row:
+
+- **Ask me**: the lead gathers what is still open and asks it in one question with choices (an Antigravity or Codex session
+  writes it at the end of its reply).
+- **You decide**: the lead goes on with what it would recommend. Never with releasing or publishing, pushing, deleting,
+  spending money, or what only you can do, such as signing in: those stay yours. It waits a few seconds, with `undo`.
 
 **A question a session ends its turn with is not listed.** It was asked in the tab already, so it stands on the session: a
 speech bubble on its face in Space, its words and `Answer` in its row of the Table, its words in Up next. A click opens it beside
@@ -408,7 +418,9 @@ tab, or put it away.
 - The answer goes to a team's member over the team bus, else into the session's tab as if you typed it, and the note is put away.
   Typing into a tab works on Windows, for Claude Code and Antigravity; elsewhere the note says so and takes you to the tab.
   A session that asks a question or waits for your OK gets nothing typed: answer that first. What could not go stays in the box.
-- A question read off a turn is put away by itself once you write to that session, or once it asks something newer. A note left on purpose stays.
+- A question read off a turn is put away by itself once you write to that session, or once it asks something newer.
+- A note you answered in the tab goes out of the box by itself: the answer to its question, or a message to that session
+  about the same thing. The same thing told anew takes the older note's place. When in doubt, the note stays.
 - `undo` brings back what you put away a moment ago, `put away` shows the older ones. They go after 14 days.
 - A note is plain text: tabmancer never runs what stands in it.
 

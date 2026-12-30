@@ -1,5 +1,11 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.9.2
+- The inbox shows a team as one row. Ask me: its lead asks you what is still open, all at once, with choices.
+- You decide: the lead goes on with what it recommends. Releasing, pushing, deleting and spending stay yours.
+- What you answered in the tab goes out of the box by itself.
+- Sessions opened from now on leave a note only for what stops them, and ask the rest together.
+
 ## 0.9.1
 - A question's bubble in Space keeps its place and stands still under the mouse: it can be clicked in peace.
 - Rest the mouse on somebody of a busy team: only their own lines come, the numbers stand under the names, and nothing stutters.
