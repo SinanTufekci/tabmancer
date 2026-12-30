@@ -1,5 +1,10 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.9.1
+- A question's bubble in Space keeps its place and stands still under the mouse: it can be clicked in peace.
+- Rest the mouse on somebody of a busy team: only their own lines come, the numbers stand under the names, and nothing stutters.
+- A click on your plan limits in the top bar opens your accounts. Stats has its own button at the bottom, or press u.
+
 ## 0.9.0
 - The robot is now called Tabmancer and looks new: a small necromancer with a tab for a head, a cape and a staff.
 - Open closed sessions and watch them come back in Space: Tabmancer brings its staff down and their faces gather again.

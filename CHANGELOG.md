@@ -1,10 +1,14 @@
 # Changelog
 
-## 0.9.1 (not released yet)
+## 0.9.1
 
 - **A question's bubble in Space keeps its place.** It no longer jumps aside for whatever comes by, slides when it must go
   elsewhere, and stands still while the pointer is near it; a click beside it counts too. The card a click opens stands near
   its session.
+- **A busy team is readable under the pointer.** On somebody of a team where many talk, only their own lines come, and what two
+  said to each other stands under the other's name; the team's whole web comes on the team's name, thin and without numbers. The
+  last message and the menu stand clear of the faces where there is room. It no longer slows the window down: a picture that
+  took 50 ms takes 14 in a team of 13. Small teams look as before.
 - A click on your plan limits, at the right of the top bar, opens your accounts (`A`) and no longer Stats, which `u` and its own
   button at the bottom open.
 
