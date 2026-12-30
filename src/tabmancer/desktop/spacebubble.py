@@ -52,12 +52,15 @@ from .teamgraph import ASK
 
 NOTE_WIDE = 300  # a note's card: narrow, to fit between the heads
 SHORT_TAIL, FAR = 50, 30  # pixels from its head that cost nothing; each one more, as so many covered ones
+LONG_TAIL, TOO_FAR = 100, 400  # past this no other head is worth it: only where there is no room at all nearer
+BY_BUBBLE = 6  # each pixel from the bubble that was clicked, as so many covered ones: of two such places the one there
 WIDE, WIDE_PLAN = 360, 620  # pixels; with previews or a plan
 TALL_PLAN = 440  # a plan's text at the most: it scrolls
 LOOKS = 300  # milliseconds between two looks at the question
 LINGERS = 2200  # milliseconds "answered in its tab" stands before the card goes by itself
 DEAF = 0.4  # seconds after it opens in which nothing is taken: the second click of a double one
 OPENS = 150  # milliseconds it takes to open
+STRAYS = 140  # pixels its head may walk off from an open card before it goes after it
 GAP, UNDER = 14, 48  # pixels from the head; under it, clear of its words
 KEPT = 8  # questions closed half way: what you picked and typed in them
 HEADINGS = {1: 12.5, 2: 11.0, 3: 10.0}  # points, a plan's
@@ -168,6 +171,11 @@ class PlanText(QTextBrowser):
         return None
 
 
+def gap_of(a: QRect, b: QRect) -> float:
+    """Pixels between two boxes; 0 where they touch."""
+    return math.hypot(max(a.left() - b.right(), b.left() - a.right(), 0), max(a.top() - b.bottom(), b.top() - a.bottom(), 0))
+
+
 class BesideCard(GlassCard):
     """A card that opens at a head, or at a row (anchor), and stands beside it, inside bounds: what it holds is its body."""
 
@@ -180,6 +188,7 @@ class BesideCard(GlassCard):
         self.anchor, self.bounds = QRect(), QRect()
         self.fitted = QSize()  # the room it was laid out for
         self.tallest = 0  # pixels, of all it shows one after another
+        self.side, self.drift = "", QPoint()  # of its head, kept while it is open; and how far off that place its head left it
         self.since = 0.0  # when it opened
         self.body: QWidget | None = None
         self.opening = QVariantAnimation(self)
@@ -194,6 +203,7 @@ class BesideCard(GlassCard):
     def come(self, lively: bool) -> None:
         """Seen from now on: it grows out of its anchor, or is there at once."""
         self.since, self.fitted = time.monotonic(), self.bounds.size()
+        self.side, self.drift = "", QPoint()
         self.show()
         self.raise_()
         if lively:
@@ -212,9 +222,14 @@ class BesideCard(GlassCard):
         col.setSpacing(7)
         return col
 
-    def follow(self, anchor: QRect | None, bounds: QRect) -> None:
-        """Its head stands elsewhere on the screen now; None: it is not in Space any more."""
+    def follow(self, anchor: QRect | None, bounds: QRect, along: bool = True) -> None:
+        """Its head stands elsewhere on the screen now; None: it is not in Space any more. along: you moved the view, and it goes
+        with it; else its head walked, and it stays where it is while that is still beside it."""
         if self.isVisible() and anchor is not None and (anchor, bounds) != (self.anchor, self.bounds):
+            if not along and self.side and self.body is not None:
+                before = self.spot_at(self.side)
+                self.anchor = anchor
+                self.drift += before - self.spot_at(self.side)
             self.anchor, self.bounds = anchor, bounds
             self.fit_anew()
             self.raise_()
@@ -261,23 +276,40 @@ class BesideCard(GlassCard):
         out.clicked.connect(slot)
         return out
 
+    def spot_at(self, side: str) -> QPoint:
+        """Its corner on this side of its head."""
+        wide, tall, b, a = self.body.width(), self.body.sizeHint().height(), self.bounds, self.anchor
+        most = max(self.tallest, tall)
+        if side in ("right", "left"):
+            x = a.right() + GAP if side == "right" else a.left() - GAP - wide
+        else:
+            x = max(b.left(), min(b.right() - wide, a.center().x() - wide // 4))
+        if side == "above":
+            return QPoint(x, a.top() - GAP - tall)
+        return QPoint(x, a.bottom() + UNDER if side == "below" else max(b.top(), min(b.bottom() - most, a.center().y() - most // 2)))
+
+    def pick_side(self) -> str:
+        """Over its head, or under it, wherever it fits; beside it, or over it when there is no room there either."""
+        b, a, wide = self.bounds, self.anchor, self.body.width()
+        room = {"above": a.top() - GAP - self.tallest >= b.top(), "below": a.bottom() + UNDER + self.tallest <= b.bottom(),
+                "right": a.right() + GAP + wide <= b.right(), "left": a.left() - GAP - wide >= b.left()}
+        if room.get(self.side):
+            return self.side
+        return next((side for side, fits in room.items() if fits), "on")
+
     def place(self, _share: object = None) -> None:
-        """Over its head, or under it, wherever it fits; never on the head while there is room beside it."""
+        """On its side of its head; never on the head while there is room beside it. Open, it stays there."""
         if self.body is None:
             return
-        size, b, a = self.body.sizeHint(), self.bounds, self.anchor
+        size, a = self.body.sizeHint(), self.anchor
         self.body.setFixedHeight(size.height())
         wide, tall = self.body.width(), size.height()
-        most = self.tallest = max(self.tallest, tall)
-        x = max(b.left(), min(b.right() - wide, a.center().x() - wide // 4))
-        above, below = a.top() - GAP - most >= b.top(), a.bottom() + UNDER + most <= b.bottom()
-        if above or below:
-            y = a.top() - GAP - tall if above else a.bottom() + UNDER
-        else:  # beside it, or over it when there is no room there either
-            y = max(b.top(), min(b.bottom() - most, a.center().y() - most // 2))
-            right = a.right() + GAP + wide <= b.right()
-            if right or a.left() - GAP - wide >= b.left():
-                x = a.right() + GAP if right else a.left() - GAP - wide
+        self.tallest = max(self.tallest, tall)
+        at = QRect(self.spot_at(self.side) + self.drift, QSize(wide, tall)) if self.side else QRect()
+        if at.isEmpty() or self.drift.isNull() or at.intersects(a) or not self.bounds.contains(at) or gap_of(at, a) > STRAYS:
+            self.side, self.drift = self.pick_side(), QPoint()
+            at = QRect(self.spot_at(self.side), QSize(wide, tall))
+        x, y, above = at.x(), at.y(), self.side == "above"
         share = self.opening.currentValue() if self.opening.state() != QVariantAnimation.State.Stopped else 1.0
         w, h = round(wide * (0.55 + 0.45 * share)), round(tall * (0.12 + 0.88 * share))
         self.setGeometry(x + round((wide - w) * 0.25), y + (tall - h if above else 0), w, h)  # it grows out of the bubble
@@ -314,6 +346,7 @@ class NoteCard(BesideCard):
         self.note.head.folded.connect(self.hide)
         self.col: QVBoxLayout | None = None
         self.taken: list[QRect] = []  # the other heads: better not on them
+        self.by = QRect()  # the bubble that was clicked
 
     def place(self, _share: object = None) -> None:
         """Where it covers the fewest of the others, near its own head; there at once."""
@@ -329,19 +362,20 @@ class NoteCard(BesideCard):
         own = a.adjusted(-60, -8, 60, 32)  # its head and name
 
         def cost(spot: QRect) -> int:
-            """What it covers of the others, and how long the tail to it is beyond a short one."""
+            """What it covers of the others, and how long the tail to it is beyond a short one: near by all the same."""
             covered = sum(hit.width() * hit.height() for other in (*self.taken, own) if not (hit := spot & other).isEmpty())
-            dx = max(spot.left() - a.right(), a.left() - spot.right(), 0)
-            dy = max(spot.top() - a.bottom(), a.top() - spot.bottom(), 0)
-            return covered + FAR * max(0, round(math.hypot(dx, dy)) - SHORT_TAIL)
+            away = round(gap_of(spot, a))
+            return (covered + FAR * max(0, away - SHORT_TAIL) + TOO_FAR * max(0, away - LONG_TAIL)
+                    + BY_BUBBLE * (round(gap_of(spot, self.by)) if not self.by.isEmpty() else 0))
 
         spots = [QRect(x, y, wide, tall) for x in range(b.left(), max(b.left(), b.right() - wide) + 1, 24)
                  for y in range(b.top(), max(b.top(), b.bottom() - tall) + 1, 24)]
         self.setGeometry(min(spots, key=cost))
         self.body.move(0, 0)
 
-    def show_for(self, slip, anchor: QRect, bounds: QRect, lively: bool, taken: list[QRect] | None = None) -> None:
-        self.taken = taken or []
+    def show_for(self, slip, anchor: QRect, bounds: QRect, lively: bool, taken: list[QRect] | None = None,
+                 by: QRect | None = None) -> None:
+        self.taken, self.by = taken or [], by or QRect()
         if self.col is None:
             self.col = self.new_body()
             self.col.setContentsMargins(0, 0, 0, 0)
