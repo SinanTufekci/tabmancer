@@ -39,11 +39,10 @@ def test_words_of_a_note_cannot_break_out_of_the_message():
 
 
 def test_ask_me_asks_for_one_dialog_and_a_cli_without_one_answers_in_its_reply():
-    claude = inbox.ask_me(notes())
-    assert "question" in claude.lower()
+    assert "question dialog" in inbox.ask_me(notes()).lower()
     for cli in ("agy", "codex"):
-        other = inbox.ask_me(notes([f"{words} ({cli})" for words in ASKED], cli=cli))
-        assert "reply" in other.lower()
+        other = inbox.ask_me(notes(cli=cli), cli).lower()
+        assert "end of this turn" in other and "dialog" not in other
 
 
 @pytest.mark.parametrize("never", [("releas", "publish"), ("push",), ("delet",), ("money",), ("sign in", "sign-in", "only they", "only the user")])
@@ -53,7 +52,7 @@ def test_you_decide_leaves_alone_what_stays_yours(never):
 
 
 def test_a_note_is_not_asked_for_until_you_ask():
-    assert notes()[0].asked is False
+    assert not notes()[0].asked
 
 
 def test_sessions_are_told_to_collect_and_to_ask_all_at_once():
@@ -74,7 +73,7 @@ def test_it_numbers_them_and_asks_for_the_settled_ones_back(name):
         assert line.lstrip(" -*").startswith(str(number)), line
         places.append(sent.index(words))
     assert places == sorted(places)
-    assert "[inbox settled]" in sent
+    assert f"[inbox settled {sent.id}]" in sent
 
 
 @pytest.mark.parametrize("line", ["[inbox settled] 1, 3", "- **[inbox settled]** 2", "[inbox settled] 1 3 9", "[inbox settled]"])
