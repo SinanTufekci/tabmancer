@@ -148,6 +148,8 @@ NOW = time.time()
 
 @pytest.fixture(autouse=True)
 def own_folder(tmp_path, monkeypatch):
+    global NOW
+    NOW = time.time()  # of this test: in a full run it comes minutes after the file was read, and "a moment ago" must be so
     monkeypatch.setenv("TABMANCER_CONFIG_DIR", str(tmp_path / "config"))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setattr(inbox, "_done", set())
