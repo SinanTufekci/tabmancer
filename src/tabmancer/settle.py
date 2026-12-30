@@ -20,6 +20,7 @@ ANOTHER = re.compile(r"^\W*(?:also|besides|and also|another thing|in addition|bi
                      r"|birincisi|ikincisi|ucuncusu|\(?[1-9a-d][.)])(?=[\s,:])")
 WANTS = re.compile(r"\b(?:needs?|could you|please|gerek\w*|lazim)\b")
 PIECES = re.compile(r"[,;]\s+(?:and\s+|ve\s+)?|\s+(?:and|ve)\s+")
+ASIDE = re.compile(r"\([^()]*\)")
 SENTENCE = re.compile(r"(?<=[.!?…;])\s+|\s*\n\s*|\s·\s")
 PARTICLE = re.compile(r"\bm[iu]\b")
 STEM = 5
@@ -113,15 +114,20 @@ def _parted(sentence: str) -> list[str]:
 
 def asks_in(note: str) -> list[str]:
     """What a note asks, one by one: each needs its own answer. Its reasons and what goes on without you are none."""
-    out = []
-    for one in SENTENCE.split(FILE.sub(" ", note)):
+    out: list[str] = []
+    sentences = [one for one in SENTENCE.split(ASIDE.sub(" ", FILE.sub(" ", note))) if stems(one)]
+    for one in sentences:
         plain = fold(one).strip()
-        if plain.rstrip(" .;").endswith("?"):
+        if plain.rstrip(" .;").endswith("?") and not WANTS.search(plain):
             out += _parted(one)
         elif WANTS.search(plain):
             out += PIECES.split(one)
         elif ANOTHER.match(plain):
+            if not out and one is not sentences[0]:
+                out = PIECES.split(sentences[0])  # what this one is besides
             out.append(one)
+    if not out and sentences:
+        out = PIECES.split(sentences[0])  # only what it needs, one after the other: "The price list, the address, the shop's name."
     return [one for one in out if stems(one)] or [note]
 
 

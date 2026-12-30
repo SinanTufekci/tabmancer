@@ -93,7 +93,22 @@ def test_a_note_with_two_asks_waits_for_both_answers(note, first, second):
     assert settle.answered(note, [one, other]) and settle.answered(note, [other, one])
 
 
-@pytest.mark.parametrize("note", [BANNER, ICON, REPORT])
+@pytest.mark.parametrize("note, asks", [  # as Haiku and Sonnet wrote theirs when they were told to name all they need (2026-12-30)
+    ("Fiyat listesi (ürün adı ve fiyatlar), dükkânın gerçek adı, adres ve telefon, altta adres mi harita mı seçimi. Bunlar gelmeden sayfa eksik kalır.", 4),
+    ("Site için fiyat listesi (dosya yolu ya da metin), açık adres ve harita seçimi, dükkânın adı; ayrıca renk #9a4a1c için onay.", 4),
+    ("The price list, the shop's address and its name. Without them the page stays half done.", 3),
+    ("Could you give me the price list, the shop's address and its name?", 3)])
+def test_a_list_of_what_it_needs_does_not_go_with_the_first_of_them(note, asks):
+    assert len(settle.asks_in(note)) >= asks
+    for given in ("Fiyat listesi\nFiyat listesi nerede?\nMetin olarak yapıştırıyorum", "Price list\nWhere is the price list?\nI paste it here",
+                  "Address\nWhat is the shop's address?\nMain street 4"):
+        assert not settle.answered(note, [("dialog", given, False)])
+
+
+@pytest.mark.parametrize("note", [BANNER, ICON, REPORT,
+    "Bu hafta bir seçim yapmanız lazım: fatura düzeltmesi yeni sürüme girsin mi? Ayrıntısı altta.",
+    "Dükkânın simgesi hangisi olsun: A (lambanın önünde fincan, altında tabak) mı, B (sokaktan bakınca fincanlar ve raf) mi? Ben B'yi öneriyorum.",
+    "Yeni tabağı (shop/shots/tabak.png) beğendin mi? Beğenirsen iki çeşit daha çiziyoruz, içine sinmeyen bir yer varsa önce orası düzelir."])
 def test_a_choice_with_its_reasons_is_one_ask(note):
     assert len(settle.asks_in(note)) == 1
 
