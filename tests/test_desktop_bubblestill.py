@@ -48,17 +48,19 @@ def put_on_bubble(space, other, key="/a"):
 
 def test_a_minute_of_heads_and_words_coming_by_moves_no_bubble(qapp):  # noqa: F811
     space, clock = made(crowd())
+    for _ in range(16):  # one with no good place at first takes a better one now; how many do hangs on the fonts
+        draw(space, clock, 0.25)
     asking = list(space.bubbles)
     passer = space.space.nodes["/Nightly"]
-    ways, moves = {k: (b.way, bool(b.words)) for k, b in space.bubbles.items()}, 0
+    ways, moves = {k: (b.way, bool(b.words)) for k, b in space.bubbles.items()}, []
     for i in range(240):  # a head goes from bubble to bubble, half a second on each
         if i % 2 == 0:
             put_on_bubble(space, passer, asking[i // 2 % len(asking)])
         draw(space, clock, 0.25)
         now = {k: (b.way, bool(b.words)) for k, b in space.bubbles.items()}
-        moves += sum(now[k] != ways[k] for k in now)
+        moves += [(i / 4, k, ways[k], now[k]) for k in now if now[k] != ways[k]]
         ways = now
-    assert moves <= 1, f"{moves} changes of place in a minute"
+    assert not moves, f"changes of place in a minute (second, whose, from, to): {moves}"
 
 
 def test_one_that_stands_badly_for_long_slides_to_another_place(qapp):  # noqa: F811
