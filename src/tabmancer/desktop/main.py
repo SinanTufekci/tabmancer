@@ -999,6 +999,8 @@ class MainWindow(QMainWindow):
         self.inbox.sent.connect(self.note_card_away)
         self.teams.space.background_clicked.connect(self.note_card_away)
         self.inbox.open_wanted.connect(self.note_to_open)
+        self.inbox.answer_wanted.connect(self.canvas_answer)
+        self.asked_shown: set[tuple[str, str, float]] = set()  # the questions you asked for that opened by themselves
         self.away = AwayDesk(self)
         self.canvas.preview_closed.connect(self.talk_closed)
         self.teams.space.set_guests(self.bit_over_space)
@@ -1568,6 +1570,7 @@ class MainWindow(QMainWindow):
         self.refilter()
         self.hours.refresh(snap, self.engine.state.acts and not self.demo)
         self.away.refresh(snap)
+        self.open_asked()
         self.pick_new_team()
         if starting:
             self.loaded()
@@ -3818,6 +3821,19 @@ class MainWindow(QMainWindow):
     def note_to_open(self, session: Session) -> None:
         self.open_all([session], self.snap)
 
+    def open_asked(self) -> None:
+        """The question you asked for with Ask me opens by itself, once, where it stands in Space: only while you look at
+        this window and nothing in it is open or being written."""
+        wanted = [one for one in self.inbox.questions_there() if one not in self.asked_shown]
+        if not wanted or not self.in_canvas_space() or not self.away.free():
+            return
+        for one in wanted:
+            team, session_id, _at = one
+            if session_id in asking.waiting() and self.canvas_answer_spot(session_id) is not None:
+                self.asked_shown.add(one)
+                self.canvas_answer(team, session_id)
+                return
+
     def keys_back(self) -> None:
         """The line they were in has gone: to what is in sight."""
         (self.shown_now() if self.canvas.mode == "list" else self.teams.space).setFocus()
@@ -5628,6 +5644,7 @@ class MainWindow(QMainWindow):
         self.timer.stop()
         self.ticker.stop()
         self.actor_timer.stop()
+        self.inbox.stop()
         self.stop_every()
         if self.popup is not None:
             self.popup.close()

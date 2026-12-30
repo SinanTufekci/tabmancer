@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.2
+
+- **An inbox you can cope with.** A team's notes are one row, with **Ask me** (the lead asks you what is still open, in one
+  question with choices) and **You decide** (it goes on with what it recommends; never with releasing, pushing, deleting,
+  spending money or what only you can do).
+- **What you answered in the tab goes out of the box by itself,** and so does a note that the same thing was told anew. When
+  in doubt, a note stays.
+- **Sessions leave fewer notes.** Sessions opened from now on collect what stops nothing and ask it all at once, when you ask
+  or when their work ends; a note is for what stops the work or cannot be undone.
+
 ## 0.9.1
 
 - **A question's bubble in Space keeps its place.** It no longer jumps aside for whatever comes by, slides when it must go

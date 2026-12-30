@@ -119,7 +119,7 @@ class Note(NamedTuple):
 def notes_to_you(notes: Iterable[tuple[inbox.Note, str]]) -> list[Note]:
     """What waits for you of the inbox, the oldest first: what needs something till it is put away, what only tells till you
     have read it. Each comes with the session it is of today."""
-    waits = [(note, session) for note, session in notes if not note.away and (note.kind == inbox.NEEDS or not note.read)]
+    waits = [(note, session) for note, session in notes if (note.waits if note.kind == inbox.NEEDS else not (note.away or note.read))]
     return [Note(note.mark, session, note.kind == inbox.NEEDS, len(note.words), note.at)
             for note, session in sorted(waits, key=lambda one: one[0].at)]
 

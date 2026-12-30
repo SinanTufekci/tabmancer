@@ -34,7 +34,8 @@ from PySide6.QtWidgets import (
 from .. import clis
 from . import bars, bitpet, faces, look, signs
 from .barstrip import Strip
-from .inboxnotes import Notes, Slip, open_ones
+from .inboxnotes import Notes, Slip, rows_waiting
+from .inboxteams import Crew
 from .paint import ASK
 from .panelparts import Act, Face, Painted, draw_face, write
 from .panelslide import Slide
@@ -748,6 +749,7 @@ class InboxHud(GlassCard):
         super().__init__(radius=float(look.RADIUS), parent=parent)
         self.setObjectName("canvas-inbox-hud")
         self.slips: list[Slip] | None = None  # None: not read yet
+        self.crews: dict[str, Crew] = {}
         self.collapsed = self.short = self.insists = self.cramped = self.button = self.bin = self.undoes = False
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -813,9 +815,9 @@ class InboxHud(GlassCard):
         """Its line or its button alone: folded by hand, or for want of room."""
         return self.collapsed if not self.short else not self.insists
 
-    def set_slips(self, slips: list[Slip]) -> None:
-        """All the notes there are, the ones put away too."""
-        first, self.slips = self.slips is None, list(slips)
+    def set_slips(self, slips: list[Slip], crews: dict[str, Crew] | None = None) -> None:
+        """All the notes there are, the ones put away too; crews: who answers for them (Slip.crew)."""
+        first, self.slips, self.crews = self.slips is None, list(slips), crews or {}
         self.show_slips()
         if first:
             self.layout_changed.emit()
@@ -824,15 +826,15 @@ class InboxHud(GlassCard):
         slips = self.slips or []
         if self.bin and not any(slip.note.away for slip in slips):
             self.bin = False
-        self.notes.set([slip for slip in slips if slip.note.away == self.bin])
+        self.notes.set([slip for slip in slips if slip.note.away == self.bin], self.crews)
         self.tell()
 
     def tell(self) -> None:
         """Its first line: how many still want you, and what there is room for beside that."""
         notes = [slip.note for slip in self.slips or []]
-        away, waiting, folded = sum(note.away for note in notes), self.notes.order.waiting, self.folded
-        self.badge.setText(str(open_ones(notes)))
-        stand = [slip for slip in self.slips or [] if not slip.note.away]
+        away, waiting, folded = sum(note.away for note in notes), self.notes.waiting, self.folded
+        self.badge.setText(str(rows_waiting(self.slips or [], self.crews)))
+        stand = [slip for slip in self.slips or [] if not (slip.note.away or slip.note.asked)]
         newest = next((slip for slip in stand if not slip.note.read), stand[0] if stand else None)
         self.gist.say("" if not folded or self.button else "Nothing left for you." if newest is None
                       else f"{newest.who}: {' '.join(newest.note.words.split())}", newest is not None and not newest.note.read)
@@ -889,12 +891,12 @@ class InboxHud(GlassCard):
             self.undo_wanted.emit()
             return
         self.bin = not self.bin
-        self.notes.order.ids.clear()  # other notes: none of them stood there before
+        self.notes.anew()  # other notes: none of them stood there before
         self.show_slips()
 
     def show_new(self) -> None:
         """The ones that came while the pointer was on the list."""
-        self.notes.order.ids.clear()
+        self.notes.anew()
         self.notes.show_them()
         self.scroll.verticalScrollBar().setValue(0)
         self.tell()

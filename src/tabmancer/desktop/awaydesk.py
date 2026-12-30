@@ -283,7 +283,7 @@ class AwayDesk(QObject):
         """What it wrote you that it needs, and still does."""
         window = self.window()
         for note in window.inbox.box.notes:
-            if note.kind == inbox.NEEDS and not note.away:
+            if note.waits:
                 now = whose(note, window.snap).session
                 if session_id in (note.session_id, now.session_id if now is not None else ""):
                     return note
