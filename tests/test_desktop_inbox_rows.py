@@ -106,6 +106,15 @@ def test_asking_for_a_sessions_note_unfolds_its_row_and_your_ring_shows_the_rows
     assert shop.inbox.show(member(shop, "api")) and listed.open_id == notes[1].id and listed.whole.isVisible()
 
 
+def test_a_row_is_one_wherever_it_is_counted_and_leads_to_a_note_of_it(shop):
+    of_member(shop, "ui", "Above or below?")
+    of_member(shop, "api", "Refunds too?")
+    look_again(shop)
+    lead = member(shop, "lead")
+    assert shop.inbox.callers() == [lead] and list(shop.inbox.calls_with()) == [lead]
+    assert shop.inbox.show(lead) and shop.canvas.inbox_hud.notes.whole.slip.note.words == "Refunds too?"
+
+
 # --- nothing moves under the pointer ---
 
 def test_held_a_lone_note_stays_where_it_stands_when_a_second_of_its_team_comes(shop):
@@ -187,7 +196,7 @@ def test_a_note_that_comes_after_asking_opens_the_row_again_and_calls(shop):
     of_member(shop, "ui", "Above or below?")
     look_again(shop)
     assert (row(shop).bundle.state, row(shop).bundle.count, row(shop).bundle.words) == (inboxteams.OPEN, 1, "Above or below?")
-    assert shop.canvas.inbox_hud.badge.text() == "1" and shop.inbox.callers() == [member(shop, "ui")]
+    assert shop.canvas.inbox_hud.badge.text() == "1" and shop.inbox.callers() == [member(shop, "lead")]
 
 
 def test_when_the_others_are_settled_the_row_says_how_many_are_left(shop):

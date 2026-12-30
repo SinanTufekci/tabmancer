@@ -196,26 +196,35 @@ class InboxDesk(QObject):
         state = self.snap.team_states.get(who.team) if who.team and self.snap is not None else None
         return state is not None and state.team.uses_bus
 
-    def callers(self) -> list[str]:
-        """The sessions with a note that needs something of you, not read yet: their ids of today, one each, none hidden."""
+    def called_by(self) -> list[tuple[str, inbox.Note]]:
+        """Each note that calls you (it needs something, is not read), with the session it counts for: its own of today, or
+        where it stands in a row with others the one that is asked for them all, so that a row is one everywhere."""
         if self.snap is None or not self.seen:
             return []
-        wanted, out = calling(self.box.notes), []
+        wanted, rows, out = calling(self.box.notes), self.together(), []
         for note in self.box.notes:
             if owner(note) in wanted and note.waits and not note.read:
                 session = whose(note, self.snap).session
-                out.append(session.session_id if session is not None else owner(note))
-        return [one for one in dict.fromkeys(out) if one not in self.snap.hidden]
+                if note.id in rows:
+                    session = self.answers_for(rows[note.id]).session or session
+                out.append((session.session_id if session is not None else owner(note), note))
+        return out
+
+    def together(self) -> dict[str, str]:
+        """The notes that stand in a row with others, by id: whose row."""
+        return {slip.note.id: key for key, own in grouped(self.slip(note) for note in self.listed()).items() for slip in own}
+
+    def callers(self) -> list[str]:
+        """The sessions with a note that needs something of you, not read yet: their ids of today, one each, none hidden."""
+        return [one for one in dict.fromkeys(one for one, _ in self.called_by()) if one not in self.snap.hidden]
 
     def calls_with(self) -> dict[str, str]:
         """Those of the callers that do not wait for you in their tab as well, each with its newest such note's words."""
-        calls, found = set(self.callers()), {}
-        for note in self.box.notes if calls else ():
-            session = whose(note, self.snap).session
-            one = session.session_id if session is not None else owner(note)
-            if one in calls and one not in found and note.waits and not note.read \
-                    and not (session is not None and VM.needs_attention(session)):
-                found[one] = note.words
+        found: dict[str, str] = {}
+        for one, note in self.called_by():
+            session = self.snap.sessions.get(one)
+            if one not in self.snap.hidden and not (session is not None and VM.needs_attention(session)):
+                found.setdefault(one, note.words)
         return found
 
     # --- a team's notes at once ------------------------------------------------------------------------------
@@ -396,14 +405,18 @@ class InboxDesk(QObject):
     def show(self, session_id: str) -> bool:
         """The inbox open, at the newest unread note of this one ("": the newest there is); a question that stands on its
         session is opened there instead."""
-        found = next((note for note in self.box.notes if not (note.read or note.away or note.asked) and self.snap is not None and (
-            not session_id or session_id in (note.session_id, getattr(whose(note, self.snap).session, "session_id", "")))), None)
+        fresh = [note for note in self.box.notes if not (note.read or note.away or note.asked)] if self.snap is not None else []
+        found = next((note for note in fresh if not session_id or session_id in (
+            note.session_id, getattr(whose(note, self.snap).session, "session_id", ""))), None)
+        rows = self.together() if self.snap is not None else {}
+        if found is None:  # it calls for the others of its row
+            found = next((note for note in fresh if note.id in rows
+                          and getattr(self.answers_for(rows[note.id]).session, "session_id", "") == session_id), None)
         if found is not None and found not in self.listed():
             self.face_wanted.emit(whose(found, self.snap).session.session_id)
             return True
         self.panel.unfold()
-        if not session_id and found is not None and found.id in {
-                slip.note.id for own in grouped(self.slip(note) for note in self.listed()).values() for slip in own}:
+        if not session_id and found is not None and found.id in rows:
             return True  # its team's row is there, with all it asks
         if found is not None and self.panel.notes.open_id != found.id:
             self.panel.notes.open(found.id)
