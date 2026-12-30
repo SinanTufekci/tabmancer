@@ -791,13 +791,19 @@ def test_a_png_and_its_colours() -> None:
 
 
 @pytest.mark.parametrize("key", [Key.Key_Escape, "W", "q"])
-def test_closing_gives_the_film_up(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, key: Qt.Key | str) -> None:
+def test_closing_gives_the_film_up(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                   key: Qt.Key | str) -> None:
+    # ffmpeg takes nothing till the window is closed: the test's film is 40 frames, and on a slow runner all of it was
+    # made within the wait below, to be kept, being whole (CI, 2026-12-30).
+    closed = threading.Event()
+    monkeypatch.setattr(ffmpeg, "write", lambda self, data: closed.wait(5))
     w = window().open()
     w.key("v")
     film = w.dialog.filming
     QTest.qWait(20)
     w.key(key)
     assert w.dialog.result() == QDialog.DialogCode.Rejected and film.over.is_set()
+    closed.set()
     film.thread_.join(5)
     assert not film.thread_.is_alive() and not list(tmp_path.iterdir()) and not w.stage.timer.isActive()
 
