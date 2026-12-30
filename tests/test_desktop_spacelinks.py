@@ -5,9 +5,10 @@ signs of why a session stopped. Skipped without the desktop extra."""
 import importlib
 import math
 import os
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta
-from itertools import pairwise
+from itertools import combinations, pairwise
 from types import SimpleNamespace
 
 import pytest
@@ -18,14 +19,15 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from tabmancer import teams
-from tabmancer.desktop import faces, look, spacepixels
+from tabmancer.desktop import faces, look, spaceacts, spacepixels
 from tabmancer.desktop import graphspace as G
+from tabmancer.desktop.spacecanvas import NodeActionPill
 from tabmancer.desktop.spacemessages import Unread, Wire
 from tabmancer.desktop.spacetalk import Said
 
@@ -253,6 +255,130 @@ def test_the_numbers_stand_on_what_the_pointer_brought(qapp, monkeypatch):
     space.cache = None
     space.grab()
     assert sorted(said) == ["1 · 1m ago", "4 · now", "40 · 1m ago"]  # two teams' talk is one: all of it, and its last
+
+
+# --- a team with many links among its own ---------------------------------------------------------------------
+
+MANY = ("api", "ui", "docs", "tests", "ios", "web", "perf", "data")
+
+
+def crowd():
+    """A lead and eight, everyone tied to everyone, and one of them to another team."""
+    names = ["lead", *MANY]
+    wires = {G.pair(f"shop/{a}", f"shop/{b}"): Wire("lead" if a == "lead" else "bus", 10 * i + j, NOW - 60 * (i + j), f"shop/{b}")
+             for i, a in enumerate(names) for j, b in enumerate(names) if i < j}
+    wires[G.pair("shop/api", "docs/ui")] = Wire("cross", 7, NOW - 90, "shop/api")
+    return [*team("shop", *MANY), *team("docs", "api", "ui", "web")], wires
+
+
+def under(space, key):
+    """What is written under a face now."""
+    lit = space.neighbours(space.hovered) if space.hovered else set()
+    spots = space.word_spots(space.now(), list(space.space.nodes.values()), lit)
+    return ["".join(run[0] for run in runs) for n, runs, _, _ in spots if n.key == key][1:]
+
+
+@pytest.mark.parametrize("over", ["shop/lead", "shop/api"])
+def test_in_a_crowd_a_head_brings_its_own_lines_and_the_faces_say_the_numbers(qapp, monkeypatch, over):
+    members, wires = crowd()
+    space, _ = made(members, wires)
+    monkeypatch.setattr(space, "clock", lambda: NOW)
+    space.grab()
+    before = under(space, "shop/ui")
+    move(space, head(space, over))
+    threads, links = space.lines()
+    assert not threads and links == {k for k, wire in wires.items() if over in k and wire.kind != "lead"}
+    canvas = QImage(space.size(), QImage.Format.Format_ARGB32)
+    painter = QPainter(canvas)
+    assert space.draw_talk(painter, over, []) == []  # no number on a line
+    painter.end()
+    for other in ("ui", "web", "data"):
+        wire = wires[G.pair(over, f"shop/{other}")]
+        assert under(space, f"shop/{other}") == [G.talk_words(wire.count, wire.at, NOW)]
+    assert (under(space, "docs/ui") == ["7 · 1m ago"]) == (over == "shop/api")
+    space.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert under(space, "shop/ui") == before
+
+
+def test_in_a_crowd_the_teams_name_brings_the_web_without_a_number(qapp):
+    members, wires = crowd()
+    space, _ = made(members, wires)
+    space.grab()
+    was = under(space, "shop/ui")
+    move(space, space.labels["shop"].center())
+    threads, links = space.lines()
+    assert threads == {("docs", "shop")} and links == {k for k, wire in wires.items() if wire.kind == "bus"}
+    canvas = QImage(space.size(), QImage.Format.Format_ARGB32)
+    painter = QPainter(canvas)
+    assert space.draw_talk(painter, "", []) == [] and under(space, "shop/ui") == was
+    painter.end()
+    assert {f"shop/{name}" for name in ("lead", *MANY)} <= space.lit()
+
+
+def test_a_small_teams_numbers_stay_on_its_lines(qapp):
+    names = ("lead", "api", "ui", "web")
+    wires = {G.pair(f"shop/{a}", f"shop/{b}"): Wire("lead" if a == "lead" else "bus", 5, NOW - 60, f"shop/{a}") for a, b in combinations(names, 2)}
+    space, _ = made(team("shop", *names[1:]), wires)
+    space.grab()
+    move(space, head(space, "shop/lead"))
+    assert len(wires) == G.CROWD_FROM and not space.in_crowd("shop/lead") and not space.told_words()
+    canvas = QImage(space.size(), QImage.Format.Format_ARGB32)
+    painter = QPainter(canvas)
+    assert len(space.draw_talk(painter, "shop/lead", [])) == len(wires)
+    painter.end()
+
+
+def test_the_last_message_stands_beside_a_crowded_team_not_on_it(qapp):
+    members, wires = crowd()
+    wires[G.pair("shop/lead", "shop/api")] = Wire("lead", 5, time.time() - 5, "shop/api")
+    space, _ = made(members, wires)
+    space.set_talk(lambda pairs: [Said("shop/api", "shop/lead", teams.Message(T0, "api", "lead", "The endpoints are ready."))])
+    space.grab()
+    move(space, head(space, "shop/lead"))
+    space.show_note()
+    assert space.note.isVisible() and not space.team_box("shop").intersects(QRectF(space.note.geometry()))
+
+
+def test_the_menu_at_a_head_counts_what_is_drawn_and_in_a_crowd_a_face_twice(qapp):
+    members, wires = crowd()
+    space, _ = made(members, wires)
+    space.grab()
+    move(space, head(space, "shop/api"))
+    ground = space.round_head("shop", "shop-api", space)
+    assert ground.crowd and len(spaceacts.spots(ground, 224, 59)) > len(spaceacts.spots(replace(ground, crowd=False), 224, 59))
+    boxes = [box.getRect() for box in ground.heads]
+    face = next(box for box in boxes if box[0] < head(space, "shop/ui").x() < box[0] + box[2] and box[1] < head(space, "shop/ui").y() < box[1] + box[3])
+    assert boxes.count(face) == 2
+    far = space.space.links.pop(G.pair("shop/ui", "shop/web"))  # not drawn while the pointer is on another: no matter
+    assert len(space.round_head("shop", "shop-api", space).links) == len(ground.links) and far.kind == "bus"
+
+
+def test_the_menu_in_a_crowd_finds_the_free_spot_near_by_and_stays_there():
+    head_, words = QRectF(480, 380, 40, 40), QRectF(470, 425, 60, 30)
+    ring = [QRectF(500 + 95 * math.cos(turn) - 18, 400 + 95 * math.sin(turn) - 18, 36, 36)
+            for turn in (math.radians(deg) for deg in (0, 45, 90, 135, 180, 225, 315))]  # a gap at the top
+    ground = spaceacts.Ground(head_, words, ring, crowd=True, faces=ring)
+    room, w, h = QRect(0, 0, 1000, 800), 60, 50
+    hides = lambda at: [face for face in (*ring, head_, words) if face.intersects(QRectF(at.x(), at.y(), w, h))]
+    spot = spaceacts.free_way(ground, w, h, room, None)
+    assert spot is not None and not hides(spot)
+    wide = spaceacts.Ground(head_, words, [*ring, QRectF(440, 340, 120, 30)], crowd=True, faces=ring)  # words over the head now
+    way, at = spaceacts.best_way(wide, w, h, room, None)
+    assert way == spaceacts.FREE and not hides(at) and not QRectF(440, 340, 120, 30).intersects(QRectF(at.x(), at.y(), w, h))
+    assert spaceacts.best_way(wide, w, h, room, None, spaceacts.FREE, at + QPoint(1, 0)) == (spaceacts.FREE, at + QPoint(1, 0))
+    full = [QRectF(400, 300, 200, 60), QRectF(400, 460, 200, 60), QRectF(400, 300, 60, 200), QRectF(540, 300, 60, 200)]
+    assert spaceacts.free_way(spaceacts.Ground(head_, words, full, crowd=True, faces=full), w, h, room, None) is None  # past nobody's face
+
+
+@pytest.mark.parametrize("way, least", [(0, 420), (spaceacts.FREE, 800)])
+def test_a_menu_farther_off_waits_longer_for_the_pointer(qapp, way, least):
+    pill = NodeActionPill("#d97757")
+    pill.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    pill.show()
+    pill._way = way
+    pill.schedule_hide()
+    assert pill._hide_timer.isActive() and pill._hide_timer.interval() == least
+    pill.close()
 
 
 def test_old_talk_draws_a_still_space_no_more(qapp, monkeypatch):

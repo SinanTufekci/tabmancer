@@ -39,7 +39,7 @@ from .paint import ASK
 from .panelparts import Act, Face, Painted, draw_face, write
 from .panelslide import Slide
 from .rail import COUNTING, Rail
-from .spaceacts import ActButton, Ground, best_way
+from .spaceacts import FREE, ActButton, Ground, best_way
 from .spaceshapes import ShapeRow
 
 GLASS_HOVER = look.LIFTED
@@ -1390,13 +1390,15 @@ class NodeActionPill(GlassCard):
         size = self.sizeHint()
         top = min(bounds.top() + SKY_TOP + 6, max(bounds.top() + 8, bounds.bottom() - 66 - size.height()))
         room = QRect(QPoint(bounds.left() + 8, top), QPoint(bounds.right() - 8, max(top + size.height(), bounds.bottom() - 66)))
-        self._way, at = best_way(ground, size.width(), size.height(), room, sky, self._way if same else -1)
+        self._way, at = best_way(ground, size.width(), size.height(), room, sky, self._way if same else -1, self.pos())
         self.setGeometry(at.x(), at.y(), min(size.width(), room.width()), size.height())
         self.show()
         self.raise_()
 
     def schedule_hide(self, ms: int = 420) -> None:
         if self.isVisible():
+            if self._way == FREE:  # it stands a little farther off: time to get there
+                ms = max(ms, 800)
             self._hide_timer.start(ms)
 
     def enterEvent(self, event) -> None:

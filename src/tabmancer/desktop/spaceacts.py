@@ -206,10 +206,13 @@ class Ground:
     told: bool = False  # whether the head's own line says what it does
     asks: bool = False  # it waits for you
     says: str = ""  # what is written at it
+    crowd: bool = False  # so many round it that more spots are worth a look
+    faces: list[QRectF] = field(default_factory=list)  # the other heads: none is to be passed on the way to the menu
 
 
 LINK_STEP = 8.0
 GAP = 6
+FREE, FREE_MOST = 99, 125.0  # best_way's number for a spot found between the others, and how far off its head, in pixels
 
 
 def spots(ground: Ground, w: int, h: int) -> list[tuple[float, float]]:
@@ -218,35 +221,97 @@ def spots(ground: Ground, w: int, h: int) -> list[tuple[float, float]]:
     low = max(head.bottom(), ground.words.bottom()) + GAP
     up, across = head.top() - h - GAP, (x - w / 2, x - 14, x - w + 14, x - 0.27 * w, x - 0.73 * w)
     side = max(head.right(), ground.words.right()) + GAP + 2, min(head.left(), ground.words.left()) - w - GAP - 2
-    return [*((left, up) for left in across), *((left, low) for left in across),
-            *((left, head.center().y() - h / 2) for left in side)]
+    out = [*((left, up) for left in across), *((left, low) for left in across),
+           *((left, head.center().y() - h / 2) for left in side)]
+    if ground.crowd:  # a little farther off, and between those
+        out += [(x - w * share, top) for top in (up - 14, low + 10) for share in (0.5, 0.06, 0.94, 0.27, 0.73)]
+        out += [(left + way * more, head.center().y() - h * share) for left, way in zip(side, (1, -1), strict=True) for more in (0, 16)
+                for share in (0.1, 0.9)]
+    return out
 
 
-def hidden(box: QRectF, ground: Ground) -> float:
-    """How much of what is there a menu here would hide: its own head and words first of all, then the others', then links."""
+def hidden(box: tuple[float, float, float, float], ground: Ground, others: list[tuple[float, float, float, float]],
+           links: list[tuple[float, float]], least: float = math.inf) -> float:
+    """How much of what is there a menu here (left, top, right, bottom) would hide: its own head and words first of all,
+    then the others', then links. Not counted on once it is more than least."""
+    x0, y0, x1, y1 = box
 
-    def under(other: QRectF) -> float:
-        hit = box.intersected(other)
-        return 0.0 if hit.isEmpty() else hit.width() * hit.height()
+    def under(other: tuple[float, float, float, float]) -> float:
+        return max(0.0, min(x1, other[2]) - max(x0, other[0])) * max(0.0, min(y1, other[3]) - max(y0, other[1]))
 
-    own = under(ground.head) + under(ground.words)
-    return (20.0 * own + (4000.0 if own > 1.0 else 0.0) + sum(under(other) + (250.0 if under(other) > 1.0 else 0.0) for other in ground.heads)
-            + 45.0 * sum(box.contains(spot) for spot in ground.links))
+    own = under(edges(ground.head)) + under(edges(ground.words))
+    cost = 20.0 * own + (4000.0 if own > 1.0 else 0.0)
+    for other in others:
+        if other[0] < x1 and x0 < other[2] and other[1] < y1 and y0 < other[3]:
+            much = under(other)
+            cost += much + (250.0 if much > 1.0 else 0.0)
+    if cost < least:
+        cost += 45.0 * sum(x0 <= x <= x1 and y0 <= y <= y1 for x, y in links)
+    return cost
 
 
-def best_way(ground: Ground, w: int, h: int, room: QRect, sky: tuple[int, int] | None, keep: int = -1) -> tuple[int, QPoint]:
+def edges(box: QRectF) -> tuple[float, float, float, float]:
+    return box.left(), box.top(), box.right(), box.bottom()
+
+
+def free_way(ground: Ground, w: int, h: int, room: QRect, sky: tuple[int, int] | None, now: QPoint | None = None) -> QPoint | None:
+    """The nearest spot to a crowded head where a menu hides no face and no word, and is reached past nobody's face; None:
+    there is none. now: where it is, and stays while that is one."""
+    left, top, right, bottom = edges(ground.head)
+    x_of, y_of = (left + right) / 2, (top + bottom) / 2
+    low, high = (room.left(), room.right() + 1) if sky is None else (max(room.left(), sky[0]), min(room.right() + 1, sky[1]))
+    reach = left - w - FREE_MOST, top - h - FREE_MOST, right + w + FREE_MOST, bottom + h + FREE_MOST
+    there = [box for box in {edges(one) for one in (*ground.heads, ground.head, ground.words)}
+             if box[0] < reach[2] and reach[0] < box[2] and box[1] < reach[3] and reach[1] < box[3]]
+    faces = [edges(face) for face in ground.faces]
+
+    def off(x: float, y: float) -> tuple[float, float]:
+        """From the head's middle to the nearest of a menu there."""
+        return max(x, min(x_of, x + w)) - x_of, max(y, min(y_of, y + h)) - y_of
+
+    def good(x: float, y: float) -> bool:
+        if x < low or x + w > high or y < room.top() or y + h > room.bottom() + 1:
+            return False
+        if any(box[0] < x + w and x < box[2] and box[1] < y + h and y < box[3] for box in there):
+            return False
+        dx, dy = off(x, y)
+        far = math.hypot(dx, dy)
+        way = [(x_of + dx * i / 12, y_of + dy * i / 12) for i in range(13)]
+        return far <= FREE_MOST + (right - left) / 2 and not any(
+            face[0] <= px <= face[2] and face[1] <= py <= face[3] for px, py in way for face in faces)
+
+    if now is not None and good(now.x(), now.y()):
+        return now
+    across = {x_of - w / 2, *(math.ceil(box[2]) + 2 for box in there), *(math.floor(box[0]) - w - 2 for box in there)}
+    down = {y_of - h / 2, *(math.ceil(box[3]) + 2 for box in there), *(math.floor(box[1]) - h - 2 for box in there)}
+    ways = sorted((math.hypot(*off(round(x), round(y))), round(x), round(y)) for x in across for y in down)
+    return next((QPoint(x, y) for _, x, y in ways if good(x, y)), None)
+
+
+def best_way(ground: Ground, w: int, h: int, room: QRect, sky: tuple[int, int] | None, keep: int = -1,
+             now: QPoint | None = None) -> tuple[int, QPoint]:
     """Which of its spots hides the least, and where that is: whole inside the room, and between the side panels where the
-    head is. keep: the one it is at now, held unless another is much better: a reading must not send it round the head."""
+    head is. keep: the one it is at now, held unless another is much better: a reading must not send it round the head.
+    In a crowd where each of them hides somebody, a free one a little farther off (free_way; FREE); now: where that is."""
+    if keep == FREE and ground.crowd and now is not None and free_way(ground, w, h, room, sky, now) == now:
+        return FREE, now
     best, least = (0, QPoint()), math.inf
     x_of = ground.head.center().x()
+    others, links = [edges(box) for box in ground.heads], [(spot.x(), spot.y()) for spot in ground.links]
     for way, (x, y) in enumerate(spots(ground, w, h)):
         x = max(room.left(), min(room.right() + 1 - w, x))
         if sky is not None and w <= sky[1] - sky[0] and sky[0] - 20 <= x_of <= sky[1] + 20:
             x = max(sky[0], min(sky[1] - w, x))
         y = max(room.top(), min(room.bottom() + 1 - h, y))
-        cost = hidden(QRectF(x, y, w, h), ground) + 25.0 * way - (1500.0 if way == keep else 0.0)
+        more = 25.0 * way - (1500.0 if way == keep else 0.0)
+        cost = hidden((x, y, x + w, y + h), ground, others, links, least - more) + more
         if cost < least:
             best, least = (way, QPoint(round(x), round(y))), cost
+    if ground.crowd:
+        x, y = best[1].x(), best[1].y()
+        if any(box[0] < x + w and x < box[2] and box[1] < y + h and y < box[3] for box in others) and (
+                spot := free_way(ground, w, h, room, sky)) is not None:
+            return FREE, spot
     return best
 
 
