@@ -197,7 +197,7 @@ def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
         return [], reply
     out: list[tuple[str, str]] = []
     others: list[str] = []
-    fenced, going_on, listing = False, False, False  # listing: a note ended with a colon, and takes the items after it
+    fenced, going_on, listing, shut = False, False, False, False  # shut: a line of settled() was left out; listing: a note ended with a colon, and takes the items after it
     for line in reply.splitlines():
         if FENCE.match(line):
             fenced, going_on, listing = not fenced, False, False
@@ -205,6 +205,9 @@ def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
             going_on = False  # an item may still follow, a paragraph is no part of it
         elif fenced or not line.strip():
             going_on = False
+        elif _SETTLED.match(line):
+            going_on, listing, shut = False, False, True
+            continue
         elif found := _LINE.match(line):
             out.append((found[1].lower(), found[2]))
             going_on, listing = True, found[2].rstrip(" *_").endswith(":")
@@ -222,7 +225,7 @@ def _apart(reply: str) -> tuple[list[tuple[str, str]], str]:
         others.append(line)
     said = ((kind, " ".join(MARKUP.sub(lambda m: m[1] or "", words).split())) for kind, words in out)
     notes = [(kind, words) for kind, words in said if len(re.findall(r"\w+", words)) > 1]  # "[inbox needs] ...": how it is written
-    return notes, re.sub(r"\n{3,}", "\n\n", "\n".join(others)).strip() if out else reply
+    return notes, re.sub(r"\n{3,}", "\n\n", "\n".join(others)).strip() if out or shut else reply
 
 
 def same_matter(one: str, other: str) -> bool:
@@ -234,6 +237,42 @@ def same_matter(one: str, other: str) -> bool:
 _COMMON = {word[:4] for word in re.findall(r"\w+", (
     "that this with from have what which when would should could your before until then they them there these need needs want "
     "please shall will know without icin gerekiyor lazim daha once sonra kadar olarak bunu bunun hangi hangisi istersin yeni"))}
+# How what the inbox's own buttons send begins (inbox.Press): tabmancer's words with the notes' in them, never taken for
+# yours. Its id stands in it, and in the line that says which of its notes are settled.
+FROM_INBOX = "[from tabmancer's inbox"
+PRESS = re.compile(re.escape(FROM_INBOX) + r" ([0-9a-f]{4,12})\]")
+_SETTLED = re.compile(r"\s{0,8}(?:[-*+•>]\s+)?[*_`]{0,3}\[inbox settled(?:\s+#?([0-9a-f]{4,12}))?\][*_`]{0,3}\s*:?\s*[*_`]{0,3}(.*)", re.IGNORECASE)
+_NUMBERS = re.compile(r"#?\d{1,3}(?:\s*(?:,\s*and|,|;|&|and|ve|-|–)\s*#?\d{1,3})*", re.IGNORECASE)
+_YOURS = re.compile(  # a step only you may take, or that cannot be taken back (folded words)
+    r"\b(?:releas|publish|deploy|push|merg|delet|remov|eras|wip(?:e|ing)|overwrit|drop (?:the )?(?:table|database)|pay|paid|buy|bought|purchas|spend|price|cost|invoic|refund"
+    r"|yayinl|yayimla|surum\w* cik|gonder|sil(?:in|me|ey|ec|er|di|sin)|kaldir|ode(?:me|yel|n)|satin al|ucret|harca)"
+    r"|\b(?:sign(?:ing)?[ -]?(?:in|up)|log(?:ging)?[ -]?in|passwords?|passphrase|tokens?|(?:api|secret|license|test|access) keys?|credentials?|2fa|captcha"
+    r"|giris yap|oturum ac|sifre|parola|anahtar|hesab|telefon|phone|irreversible|cannot be undone|can't be undone|geri alinamaz)")
+
+
+def yours_alone(words: str) -> bool:
+    """Whether a note speaks of something no session may settle for you: a release or anything sent out, deleting, money, a
+    key or a sign-in. Rather once too often."""
+    return bool(_YOURS.search(fold(words)))
+
+
+def settled(reply: str) -> list[tuple[str, frozenset[int]]]:
+    """(the message's id or "", the numbers of its notes) of each line that says which are settled; none in code."""
+    if "[inbox settled" not in reply.lower():
+        return []
+    out, fenced = [], False
+    for line in reply.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+        elif not fenced and (found := _SETTLED.match(line)):
+            numbers: set[int] = set()
+            if listed := _NUMBERS.match(found[2]):
+                for first, last in re.findall(r"(\d+)(?:\s*[-–]\s*#?(\d+))?", listed[0]):
+                    numbers.update(range(int(first), int(last or first) + 1))
+            out.append(((found[1] or "").lower(), frozenset(numbers)))
+    return out
+
+
 Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON
 ROWS = 24  # of a session, the last ones
 

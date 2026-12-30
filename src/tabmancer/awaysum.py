@@ -347,7 +347,7 @@ def summary(snap: DashSnapshot, start: float, end: float, back: float = 0.0, *, 
             waits(session.session_id, session, *found)
     asking = set(waiting)  # these are halfway; one that only left a note may have finished what it did
     for note in notes:  # newest first: one a session
-        if note.kind == "needs" and not note.away and start <= note.at <= end and note.session_id not in waiting | snap.hidden:
+        if note.waits and start <= note.at <= end and note.session_id not in waiting | snap.hidden:
             waits(note.session_id, snap.sessions.get(note.session_id), note.at, " ".join(note.words.split()), note.who, note.team, note.cwd)
 
     teams: dict[str, list[_Did]] = {}
