@@ -235,7 +235,7 @@ def test_the_inbox_leaves_it_the_room_for_its_scene_and_has_it_back(qapp, window
     shown = window()
     canvas, hud = shown.canvas, shown.canvas.inbox_hud
     for k in range(14):
-        inbox.leave(f"Which of the two shall it be, number {k}?", session_id="shop-lead-id", who="lead", team="shop")
+        inbox.leave(f"Which of the two shall it be, number {k}?", session_id=f"alone-{k:02}", who="lead")  # one by one: a team's are one row
     shown.inbox.refresh(shown.snap)
     was = hud.geometry()
     shown.show_update("9.9.9", "the command")

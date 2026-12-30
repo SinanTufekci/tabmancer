@@ -5,6 +5,7 @@
 - You decide: the lead goes on with what it recommends. Releasing, pushing, deleting and spending stay yours.
 - What you answered in the tab goes out of the box by itself.
 - Sessions opened from now on leave a note only for what stops them, and ask the rest together.
+- Faces stay large with many sessions open, and no black window flashes when you send an answer from here.
 
 ## 0.9.1
 - A question's bubble in Space keeps its place and stands still under the mouse: it can be clicked in peace.

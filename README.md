@@ -86,7 +86,8 @@ needed: with two or three sessions you see who works, who waits for you and what
 - Messages run from one to the other as small squares, between teams too, each kind in its own way; what you write is cream.
   They leave no lines behind: point at a session or a team's name to see who it talked with, how much and when.
 - One that needs something of you leaves a note in the **Inbox** at the right and works on. It comes to you like any message, and
-  you answer it right there ([how](docs/using.md#the-inbox)).
+  you answer it right there ([how](docs/using.md#the-inbox)). A team's notes are one row: **Ask me** has its lead ask you all that
+  is open in one go, **You decide** lets it go on by its own advice.
 - Drag anyone, or a whole team by its name: they stay where you put them. Round it stand your projects, the week's
   tokens, who is up next, and the session you picked with a box to write to it.
 
