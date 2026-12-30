@@ -115,7 +115,7 @@ def test_whose_conversation_is_whose_is_kept_while_the_file_is_held(monkeypatch)
             return real(self, *args, **more)
 
         held.setattr(type(path), "read_text", refused)
-        teambus.save_binding("shop", "ui", "c-2")
+        assert teambus.save_binding("shop", "ui", "c-2") is False
     assert path.read_text(encoding="utf-8") == before
     teambus.save_binding("shop", "ui", "c-2")
     assert {who: row["session_id"] for who, row in teambus.read_bindings("shop").items()} == {"api": "c-1", "ui": "c-2"}

@@ -358,6 +358,21 @@ def test_the_look_for_a_thread_backs_off(tmp_path, monkeypatch):
     assert max(stop.rests) == codexbus.MOST_BACKOFF and len(looks) == 12
 
 
+def test_a_thread_that_could_not_be_bound_is_looked_for_again_till_it_is(monkeypatch):
+    """Kept from the first look on, it stayed unbound, and the member's hook, which goes by the binding, handed over nothing."""
+    looks: list[int] = []
+
+    def thread_of(team, member):
+        looks.append(1)
+        if len(looks) == 3:
+            teambus.save_binding(team, member, "019a-rev", cli="codex")
+        return "019a-rev"
+
+    monkeypatch.setattr(codexbus, "thread_of", thread_of)
+    codexbus.watch("shop", "rev", Waits(6), Runs(), poll=2.0)
+    assert len(looks) == 3
+
+
 def test_a_thread_found_by_its_tag_is_bound_by_the_deliverer(tmp_path, monkeypatch):
     team = _team(tmp_path)
     home = tmp_path / "codex-home"

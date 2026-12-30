@@ -707,6 +707,39 @@ def test_two_that_read_or_are_bound_at_the_same_moment_are_both_noted():
     assert len(teambus.read_bindings("shop")) == 120
 
 
+def test_who_waits_for_one_that_stands_still_in_its_write_is_noted_after_it():
+    """CI 2026-12-30: 119 of 120. A second was waited for the other, whose disk took longer, and then nothing was written or said."""
+    path, inside, still = teambus._bindings_path("shop"), threading.Event(), threading.Event()
+
+    def stands_still():
+        with teambus._alone(path, 5) as ours:
+            assert ours
+            inside.set()
+            still.wait(30)
+
+    other = threading.Thread(target=stands_still)
+    other.start()
+    assert inside.wait(10)
+    try:
+        assert teambus.save_binding("shop", "ui", "id-ui", seconds=0.02) is False  # and one that does not wait is told
+        assert teambus.read_bindings("shop") == {}
+        threading.Timer(1.5, still.set).start()
+        assert teambus.save_binding("shop", "api", "id-api") is True
+    finally:
+        still.set()
+        other.join()
+    assert set(teambus.read_bindings("shop")) == {"api"}
+
+
+@pytest.mark.parametrize("answers", [[False, True], [False, False]], ids=["later", "never"])
+def test_a_member_whose_conversation_could_not_be_noted_is_noted_at_its_end_or_it_says_so(monkeypatch, capsys, answers):
+    asked, said = [], iter(answers)
+    monkeypatch.setattr(teambus, "save_binding", lambda team, who, sid, **_k: asked.append((who, sid)) or next(said))
+    assert teambus.run_member("shop", "api", [sys.executable, "-c", "pass", "--conversation", "c-1"], cli="other") == 0
+    assert asked == [("api", "c-1")] * 2
+    assert ("could not be noted" in capsys.readouterr().err) is (not answers[-1])
+
+
 def test_a_log_keeps_the_form_it_had():
     teambus.send("shop", "api", "lead", "çay ☕")
     raw = teambus._messages_path("shop").read_bytes()
@@ -720,7 +753,7 @@ def test_writing_goes_by_the_real_system_whatever_a_test_makes_of_it(monkeypatch
     teambus._append_jsonl(path, {"id": "1"})
     teambus._append_jsonl(path, {"id": "2"})
     assert [row["id"] for row in teambus._read_jsonl(path)] == ["1", "2"]
-    with teambus._alone(path) as ours, teambus._alone(path, 0.02) as other:
+    with teambus._alone(path, 1) as ours, teambus._alone(path, 0.02) as other:
         assert ours and not other
 
 
@@ -764,7 +797,7 @@ def test_a_message_the_log_takes_a_moment_later_is_sent_once(monkeypatch):
 def test_a_binding_waits_for_who_writes_and_takes_over_from_who_died(monkeypatch):
     path = teambus._bindings_path("shop")
     holder = ("import os, sys, time\nfrom pathlib import Path\nfrom tabmancer import teambus\n"
-              "with teambus._alone(Path(sys.argv[1])) as ours:\n    print(ours, flush=True)\n    sys.stdin.readline()\n    os._exit(1)\n")
+              "with teambus._alone(Path(sys.argv[1]), 5) as ours:\n    print(ours, flush=True)\n    sys.stdin.readline()\n    os._exit(1)\n")
     env = os.environ | {"PYTHONPATH": os.pathsep.join([str(Path(teambus.__file__).parent.parent), os.environ.get("PYTHONPATH", "")])}
     other = subprocess.Popen([sys.executable, "-c", holder, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     assert other.stdout.readline().strip() == "True"

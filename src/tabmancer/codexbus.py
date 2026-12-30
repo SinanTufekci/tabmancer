@@ -143,12 +143,14 @@ def watch(team_name: str, member: str, stop: threading.Event,
     """Beside a Codex member's CLI (`team run`): until stop, queue what arrives for it. Its thread
     is looked for less and less often while it has none (Codex writes it with the first turn); a
     failure sends summaries from then on, tried later and later, until one goes through."""
-    thread, already, rest = "", set(), poll
+    thread, already, rest, bound = "", set(), poll, False
     failures = misses = 0
     while not stop.wait(rest):
         rest = poll
         try:
-            thread = thread or thread_of(team_name, member)
+            if not bound:  # looked for again until it is bound: its hook hands over nothing before (codexhooks)
+                thread = thread_of(team_name, member) or thread
+                bound = (teambus.read_bindings(team_name).get(member) or {}).get("session_id") == thread
             if not thread:
                 misses += 1
                 rest = min(poll * 2 ** min(misses, 10), MOST_BACKOFF)
