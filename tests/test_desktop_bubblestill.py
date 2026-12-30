@@ -15,8 +15,8 @@ else:
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QPointF, QRect, Qt
-from PySide6.QtWidgets import QWidget
-from test_desktop_spaceasks import crowd, lone, made, motion, pointer, qapp, settle, stood  # noqa: F401  (fixtures)
+from PySide6.QtWidgets import QLabel, QWidget
+from test_desktop_spaceasks import crowd, lone, made, motion, pointer, qapp, settle, team  # noqa: F401  (fixtures)
 
 from tabmancer.desktop import graphspace as G
 from tabmancer.desktop import spacebubble
@@ -136,6 +136,23 @@ def test_the_view_you_move_takes_it_along_the_pointer_at_it_or_not(qapp, motion,
     pointer(space, QPointF(60.0, 640.0), QEvent.Type.MouseButtonRelease, LEFT)
 
 
+@pytest.mark.parametrize("way", ["full", "calm"])
+@pytest.mark.parametrize("act", [lambda s: s.resize(1200, 800), lambda s: s.resize(1700, 1000), lambda s: s.focus("shop"),
+                                 lambda s: s.spotlight_project("shop")], ids=["smaller", "larger", "team", "project"])
+def test_the_view_that_goes_for_another_reason_takes_it_along_too(qapp, motion, way, act):  # noqa: F811
+    motion.now = way
+    space, clock = made([*team("shop", "api", "ui", api="Which currency first?"), *team("docs", "a", "b"), lone("quiet")], (1400, 900))
+    key = "shop/api"
+    for i in range(2):  # and the pointer where it stands then
+        pointer(space, space.bubbles[key].box.center())
+        assert space.seats[key].held is not None
+        if i == 0:
+            act(space)
+            settle(space, clock)
+    n, box = space.space.nodes[key], space.bubbles[key].box
+    assert G.off_box(space.to_screen(n.x, n.y), box) < 3.5 * n.radius * space.cam.s and space.rect().contains(box.center().toPoint())
+
+
 @pytest.mark.parametrize("way", ["full", "off"])
 def test_the_bubble_pressed_is_the_one_clicked_though_it_goes_meanwhile(qapp, motion, way):  # noqa: F811
     motion.now = way
@@ -230,3 +247,26 @@ def test_an_open_card_keeps_its_side_where_another_would_do_too(card):
     for down in range(0, 300, 20):
         card.follow(head.translated(0, down), sky)
         assert card.side == "below"
+
+
+@pytest.mark.parametrize("head", [QRect(700, 300, 36, 36), QRect(330, 420, 36, 36), QRect(900, 300, 36, 36), QRect(600, 40, 36, 36)])
+@pytest.mark.parametrize("over", [(20, -34), (-180, -34), (44, 8)], ids=["right over", "left over", "beside"])
+def test_the_note_opens_out_of_its_bubble_off_the_panels_and_its_head(card, head, over):
+    sky, panels = QRect(0, 0, 1200, 800), [QRect(10, 60, 260, 640), QRect(1130, 60, 60, 640)]
+    bubble = QRect(head.x() + over[0], max(0, head.y() + over[1]), 170, 20)
+    note = spacebubble.NoteCard("#e5a54b", card.parentWidget())
+    note.show()
+    note.col = note.new_body()  # its place, without a note to say
+    words = QLabel("x")
+    words.setFixedHeight(190)
+    note.col.addWidget(words)
+    note.body.setFixedWidth(spacebubble.NOTE_WIDE)
+    note.anchor, note.bounds, note.by, note.panels = head, sky, bubble, panels
+    note.place()
+    box = note.geometry()
+    assert sky.contains(box) and not box.intersects(head)
+    assert spacebubble.gap_of(box, bubble) <= 18  # at it, or as near as its head lets it
+    assert not any(box.intersects(panel) for panel in panels)
+    note.taken = [sky.adjusted(270, 0, -70, 0)]  # heads wherever no panel is: rather on them
+    note.place()
+    assert not any(note.geometry().intersects(panel) for panel in panels)

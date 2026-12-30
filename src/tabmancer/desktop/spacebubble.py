@@ -53,7 +53,8 @@ from .teamgraph import ASK
 NOTE_WIDE = 300  # a note's card: narrow, to fit between the heads
 SHORT_TAIL, FAR = 50, 30  # pixels from its head that cost nothing; each one more, as so many covered ones
 LONG_TAIL, TOO_FAR = 100, 400  # past this no other head is worth it: only where there is no room at all nearer
-BY_BUBBLE = 6  # each pixel from the bubble that was clicked, as so many covered ones: of two such places the one there
+BY_BUBBLE, BY_MIDDLE = 60, 8  # each pixel between it and the bubble that was clicked, and between their middles, the same way
+ON_PANEL, ON_ASKER = 4, 20  # a panel's pixel, and one of the head that asks, for so many of another head's
 WIDE, WIDE_PLAN = 360, 620  # pixels; with previews or a plan
 TALL_PLAN = 440  # a plan's text at the most: it scrolls
 LOOKS = 300  # milliseconds between two looks at the question
@@ -346,10 +347,11 @@ class NoteCard(BesideCard):
         self.note.head.folded.connect(self.hide)
         self.col: QVBoxLayout | None = None
         self.taken: list[QRect] = []  # the other heads: better not on them
+        self.panels: list[QRect] = []  # still less on these
         self.by = QRect()  # the bubble that was clicked
 
     def place(self, _share: object = None) -> None:
-        """Where it covers the fewest of the others, near its own head; there at once."""
+        """Out of the bubble that was clicked, where it covers the fewest of the others, near its own head; there at once."""
         if self.body is None:
             return
         a, b, wide = self.anchor, self.bounds, self.body.width()
@@ -361,21 +363,31 @@ class NoteCard(BesideCard):
 
         own = a.adjusted(-60, -8, 60, 32)  # its head and name
 
+        kinds = (self.taken, 1), ((own,), 1), (self.panels, ON_PANEL), ((a.adjusted(-6, -6, 6, 6),), ON_ASKER)
+
         def cost(spot: QRect) -> int:
             """What it covers of the others, and how long the tail to it is beyond a short one: near by all the same."""
-            covered = sum(hit.width() * hit.height() for other in (*self.taken, own) if not (hit := spot & other).isEmpty())
+            covered = sum(much * hit.width() * hit.height() for others, much in kinds for other in others
+                          if not (hit := spot & other).isEmpty())
             away = round(gap_of(spot, a))
             return (covered + FAR * max(0, away - SHORT_TAIL) + TOO_FAR * max(0, away - LONG_TAIL)
-                    + BY_BUBBLE * (round(gap_of(spot, self.by)) if not self.by.isEmpty() else 0))
+                    + (0 if self.by.isEmpty() else BY_BUBBLE * round(gap_of(spot, self.by))
+                       + BY_MIDDLE * round(math.dist(spot.center().toTuple(), self.by.center().toTuple()))))
 
-        spots = [QRect(x, y, wide, tall) for x in range(b.left(), max(b.left(), b.right() - wide) + 1, 24)
-                 for y in range(b.top(), max(b.top(), b.bottom() - tall) + 1, 24)]
+        def along(low: int, high: int, long: int, edges: list[tuple[int, int]]) -> set[int]:
+            """Where it may begin one way: here and there, and right beside each of these."""
+            return {*range(low, max(low, high - long) + 1, 24),
+                    *(at for start, end in edges for at in (start - long - 8, end + 8) if low <= at <= high - long)}
+
+        beside = [box for box in (*self.panels, a, self.by) if not box.isEmpty()]
+        spots = [QRect(x, y, wide, tall) for x in along(b.left(), b.right(), wide, [(box.left(), box.right()) for box in beside])
+                 for y in along(b.top(), b.bottom(), tall, [(box.top(), box.bottom()) for box in beside])]
         self.setGeometry(min(spots, key=cost))
         self.body.move(0, 0)
 
     def show_for(self, slip, anchor: QRect, bounds: QRect, lively: bool, taken: list[QRect] | None = None,
-                 by: QRect | None = None) -> None:
-        self.taken, self.by = taken or [], by or QRect()
+                 by: QRect | None = None, panels: list[QRect] | None = None) -> None:
+        self.taken, self.by, self.panels = taken or [], by or QRect(), panels or []
         if self.col is None:
             self.col = self.new_body()
             self.col.setContentsMargins(0, 0, 0, 0)
