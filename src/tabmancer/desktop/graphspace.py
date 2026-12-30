@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import functools
 import math
-import os
 import random
 import time
 import weakref
@@ -209,10 +208,8 @@ FRESH_LEAST, FRESH_UNKNOWN = 0.42, 0.75
 # over on that way does not take them. A detour of so many pixels is still on the way.
 LET_GO_MS, PASS_MS, DETOUR = 800, 160, 14.0
 # A team with more links than this among its own is a crowd: a head there brings only its own lines, what they said stands
-# under the other faces, and the whole web comes with the team's name alone, faint. "lines": the numbers on the lines.
+# under the other faces, and the whole web comes with the team's name alone, faint.
 CROWD_FROM, WEB_SEEN = 6, 0.34
-TALK_AT = "lines" if os.environ.get("TABMANCER_TALK_AT") == "lines" else "faces"
-MOST_NUMBERS = 5
 SQUARE, GAP_BETWEEN = 3.0, 1.0  # pixels, at any zoom: a line between teams is a row of these
 # The ways a link that would run through dots may take round them: how far it bows, of its length (0: straight).
 TITLE_HALF = 90.0  # half a team's title ('shop · 1 needs you · 2 working'), for the links to keep clear of
@@ -2279,7 +2276,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             anothers = crowd and not web and link.kind == "lead" and source not in (link.a, link.b)
             if faint or anothers:
                 alpha *= WEB_SEEN
-            elif crowd and TALK_AT == "faces" and not told and source in (link.a, link.b) and link.kind != "you":
+            elif crowd and not told and source in (link.a, link.b) and link.kind != "you":
                 alpha *= fresh_of(link.at, clock)
             path = self._link_path(link, a, b)
             width = 1.1 if faint else self.width_of(link) + (0.7 if told else 0.0)
@@ -2366,7 +2363,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         """In a crowd, what stands under each face the pointed one talks with: how many messages, and how long ago the
         last."""
         source = self.source()
-        if TALK_AT != "faces" or source not in self.space.nodes or not self.in_crowd(source):
+        if source not in self.space.nodes or not self.in_crowd(source):
             return {}
         clock = self.clock()
         return {link.b if link.a == source else link.a: words for link in self.space.links.values()
@@ -2914,12 +2911,11 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     def draw_talk(self, p: QPainter, key: str, words_at: list[QRectF]) -> list[QRectF]:
         """At each of a hovered dot's links, and of the lines the pointer brought (key '': only those): how many messages,
-        and how long ago the last, where on it that covers no word and no dot. In a crowd none (told_words), or a few, and
-        those only where nothing is under them. Returns where they went."""
-        nodes, clock, source = self.space.nodes, self.clock(), self.source()
-        crowd = self.in_crowd(source)
-        if crowd and (TALK_AT == "faces" or source not in nodes):
+        and how long ago the last, where on it that covers no word and no dot. In a crowd none: they stand under the
+        faces (told_words). Returns where they went."""
+        if self.in_crowd(self.source()):
             return []
+        nodes, clock = self.space.nodes, self.clock()
         taken = [spot.adjusted(HALO, HALO, -HALO, -HALO) for spot in words_at]
         for n in self.space.alive():
             spot, reach = self.to_screen(n.x, n.y), (n.radius + 4.0) * self.cam.s
@@ -2928,13 +2924,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         p.setFont(ui_px(10, True))
         metrics = QFontMetricsF(p.font())
         threads, links = self.brought_lines()
-        those = [link for k, link in self.space.links.items() if link.a in nodes and link.b in nodes
-                 and (k in links if link.kind in SAID else key in k and link.kind != "kin")]
-        if crowd:  # what was said most, and lately; and the one the pointer is on
-            those.sort(key=lambda link: (((link.a, link.b) in self.talk_over and self.on_link), link.count * fresh_of(link.at, clock)), reverse=True)
-            those = those[:MOST_NUMBERS]
         about = [(link.count, link.at, self._link_path(link, nodes[link.a], nodes[link.b]), link.a in (key, self.brought))
-                 for link in those]
+                 for k, link in self.space.links.items() if link.a in nodes and link.b in nodes
+                 and (k in links if link.kind in SAID else key in k and link.kind != "kin")]
         for k in threads:
             said = self.along(k)
             about.append((sum(link.count for link in said), max(link.at for link in said), self.thread_between(k).path(), True))
@@ -2955,7 +2947,7 @@ class GraphSpace(Flights, Arranged, QWidget):
                     best, least = box, over
                 if not over:
                     break
-            if best is not None and not (crowd and least):
+            if best is not None:
                 taken.append(best)
                 chips.append(best)
                 p.setPen(QPen(QColor("#2a2a31"), 1.0))
@@ -4258,7 +4250,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         return Ground(mine, boxed(words).translated(away) if words else QRectF(mine.center(), QSizeF(1.0, 1.0)),
                       [box.translated(away) for box in others], ways,
                       told=n.live and (n.state not in SAID_STATES or bool(n.activity)), asks=n.live and n.state in ("needs", "asks"), says=says,
-                      crowd=crowd)
+                      crowd=crowd, faces=[head(o).translated(away) for o in self.space.alive() if o.key != n.key] if crowd else [])
 
     def words_now(self) -> list[QRectF]:
         """What there is to read in the space, in this widget's pixels: the words, the teams' names and the questions where

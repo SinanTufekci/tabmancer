@@ -289,7 +289,10 @@ them, `×` unticks them. Beside it are the zoom, Fit and Physics.
   the last message went. What two members or two teams said to each other has a line only while you ask for it: hover a
   session for its own, a lead or a team's name for all of the team's. Each has its numbers: `12 · 3m ago` is twelve
   messages, the last one three minutes ago. The line waits while you go to it, tells the last message there, and a
-  click on it opens all of them.
+  click on it opens all of them. In a busy team, with more than six links of its own, the numbers stand under the faces
+  instead: the pointer on a session or a lead brings only its own lines, fainter the longer ago they last wrote, and under
+  each face it talks with, in place of what that one is at, how much the two said. The team's name shows the whole web, thin
+  and without numbers.
 
 A click on a face opens it at the right side; a click on a team's name shows that team. The keys, the menu and the
 buttons are for the one whose name stands there: with a face picked `s` sums it up and `h` hands it over, with a team's

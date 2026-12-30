@@ -19,7 +19,7 @@ else:
     pytest.importorskip("PySide6", reason="the desktop extra is not installed")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPainterPath
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication
 from tabmancer import teams
 from tabmancer.desktop import faces, look, spaceacts, spacepixels
 from tabmancer.desktop import graphspace as G
+from tabmancer.desktop.spacecanvas import NodeActionPill
 from tabmancer.desktop.spacemessages import Unread, Wire
 from tabmancer.desktop.spacetalk import Said
 
@@ -314,23 +315,6 @@ def test_in_a_crowd_the_teams_name_brings_the_web_without_a_number(qapp):
     assert {f"shop/{name}" for name in ("lead", *MANY)} <= space.lit()
 
 
-def test_numbers_on_a_crowds_lines_are_few_and_lie_on_nothing(qapp, monkeypatch):
-    monkeypatch.setattr(G, "TALK_AT", "lines")
-    members, wires = crowd()
-    space, _ = made(members, wires)
-    space.grab()
-    move(space, head(space, "shop/lead"))
-    canvas = QImage(space.size(), QImage.Format.Format_ARGB32)
-    painter = QPainter(canvas)
-    words = [spot for _, _, spot, _ in space.word_spots(space.now(), list(space.space.nodes.values()), set())]
-    chips = space.draw_talk(painter, "shop/lead", words)
-    assert 0 < len(chips) <= G.MOST_NUMBERS and not space.told_words()
-    bare = [w.adjusted(G.HALO, G.HALO, -G.HALO, -G.HALO) for w in words]
-    assert not [1 for i, chip in enumerate(chips) for other in (*bare, *chips[:i]) if chip.intersects(other)]
-    assert space.draw_talk(painter, "shop/lead", [QRectF(space.rect())]) == []  # nowhere free: none at all
-    painter.end()
-
-
 def test_a_small_teams_numbers_stay_on_its_lines(qapp):
     names = ("lead", "api", "ui", "web")
     wires = {G.pair(f"shop/{a}", f"shop/{b}"): Wire("lead" if a == "lead" else "bus", 5, NOW - 60, f"shop/{a}") for a, b in combinations(names, 2)}
@@ -367,6 +351,34 @@ def test_the_menu_at_a_head_counts_what_is_drawn_and_in_a_crowd_a_face_twice(qap
     assert boxes.count(face) == 2
     far = space.space.links.pop(G.pair("shop/ui", "shop/web"))  # not drawn while the pointer is on another: no matter
     assert len(space.round_head("shop", "shop-api", space).links) == len(ground.links) and far.kind == "bus"
+
+
+def test_the_menu_in_a_crowd_finds_the_free_spot_near_by_and_stays_there():
+    head_, words = QRectF(480, 380, 40, 40), QRectF(470, 425, 60, 30)
+    ring = [QRectF(500 + 95 * math.cos(turn) - 18, 400 + 95 * math.sin(turn) - 18, 36, 36)
+            for turn in (math.radians(deg) for deg in (0, 45, 90, 135, 180, 225, 315))]  # a gap at the top
+    ground = spaceacts.Ground(head_, words, ring, crowd=True, faces=ring)
+    room, w, h = QRect(0, 0, 1000, 800), 60, 50
+    hides = lambda at: [face for face in (*ring, head_, words) if face.intersects(QRectF(at.x(), at.y(), w, h))]
+    spot = spaceacts.free_way(ground, w, h, room, None)
+    assert spot is not None and not hides(spot)
+    wide = spaceacts.Ground(head_, words, [*ring, QRectF(440, 340, 120, 30)], crowd=True, faces=ring)  # words over the head now
+    way, at = spaceacts.best_way(wide, w, h, room, None)
+    assert way == spaceacts.FREE and not hides(at) and not QRectF(440, 340, 120, 30).intersects(QRectF(at.x(), at.y(), w, h))
+    assert spaceacts.best_way(wide, w, h, room, None, spaceacts.FREE, at + QPoint(1, 0)) == (spaceacts.FREE, at + QPoint(1, 0))
+    full = [QRectF(400, 300, 200, 60), QRectF(400, 460, 200, 60), QRectF(400, 300, 60, 200), QRectF(540, 300, 60, 200)]
+    assert spaceacts.free_way(spaceacts.Ground(head_, words, full, crowd=True, faces=full), w, h, room, None) is None  # past nobody's face
+
+
+@pytest.mark.parametrize("way, least", [(0, 420), (spaceacts.FREE, 800)])
+def test_a_menu_farther_off_waits_longer_for_the_pointer(qapp, way, least):
+    pill = NodeActionPill("#d97757")
+    pill.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    pill.show()
+    pill._way = way
+    pill.schedule_hide()
+    assert pill._hide_timer.isActive() and pill._hide_timer.interval() == least
+    pill.close()
 
 
 def test_old_talk_draws_a_still_space_no_more(qapp, monkeypatch):
