@@ -22,6 +22,7 @@
   opened from now on are told to leave fewer notes.
 - **The robot's new look has terms of its own** ([LICENSE-ROBOT](LICENSE-ROBOT)): all rights reserved, and it says what you may
   do without asking. The code stays under Apache 2.0, the first look (Bit) under CC BY 4.0.
+- `tabmancer --demo` shows its plan limits as read a moment ago, whatever the hour you open it.
 
 ## 0.8.0
 
