@@ -13,12 +13,14 @@ from __future__ import annotations
 import contextlib
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import accounts, agy, inbox, prompting, sessions, teambus, teams, typein
+from .. import accounts, agy, config, inbox, prompting, sessions, teambus, teams, typein
 from .. import viewmodel as VM
 from ..actions import clip
 from ..sessions import Exit, Session, Status
@@ -44,6 +46,8 @@ DEMO_TAB = "Nothing is typed in the demo. For real, this goes into the tab of {w
 DEMO_BUS = "Nothing is sent in the demo. For real, this goes to {who} over the team bus."
 UNDO_MS = 9000
 DECIDE_S = 5  # so long You decide can be taken back
+PRESSING = "inbox-press"  # the lock one of the two buttons goes out under
+PRESSED = "Another window has dealt with these just now."
 SETTLED = "Nothing of that is open any more."
 IN_ONE_GO = "{who} asks you what is open in one go."
 DECIDES = "{who} decides. What only you can do comes back."
@@ -348,18 +352,42 @@ class InboxDesk(QObject):
             press = inbox.ask_me(notes, who.session.cli) if marks is None else inbox.decide(notes)
             self.going[key] = press
             if self.demo:
-                self.went(key, name, who.session, "", (DEMO_BUS if self.on_bus(who) else DEMO_TAB).format(who=name))
+                self.went(key, name, who.session, self.once(press, lambda: ""),
+                          (DEMO_BUS if self.on_bus(who) else DEMO_TAB).format(who=name))
             elif self.on_bus(who):
-                try:
-                    teambus.send(who.team, teams.YOU, who.member, press)
-                except (OSError, ValueError) as error:
-                    self.went(key, name, who.session, f"It could not be sent: {error}")
-                    return
-                self.went(key, name, who.session, "")
+                self.went(key, name, who.session, self.once(press, partial(self.over_bus, who, press)))
             else:
-                threading.Thread(target=self.type_it, args=(TEAM + key, name, replace(who.session), press), daemon=True,
+                threading.Thread(target=self.type_press, args=(TEAM + key, name, replace(who.session), press), daemon=True,
                                  name="tabmancer-inbox-press").start()
                 self.show_notes()
+
+    def once(self, press: inbox.Press, send: Callable[[], str]) -> str:
+        """send() and the mark of its notes as one step: no two windows send the same. Why it did not go out; "": it did."""
+        try:
+            with config.locked(PRESSING, tries=1):
+                if not press.numbers.keys() <= {note.mark for note in inbox.notes() if note.waits}:
+                    return PRESSED
+                if not (why := send()):
+                    inbox.mark_asked(press)
+                return why
+        except config.Busy:
+            return PRESSED
+
+    def over_bus(self, who: Whose, press: inbox.Press) -> str:
+        try:
+            teambus.send(who.team, teams.YOU, who.member, press)
+        except (OSError, ValueError) as error:
+            return f"It could not be sent: {error}"
+        return ""
+
+    def type_press(self, one: str, name: str, session: Session, press: inbox.Press) -> None:
+        """On a thread of its own, as type_it."""
+        why = NOT_TYPED.format(who=name)
+        try:
+            why = self.once(press, partial(self.into_tab, name, session, press))
+        finally:
+            with contextlib.suppress(RuntimeError):
+                self.typed.emit(one, name, session, press, why)
 
     def went(self, key: str, name: str, session: Session, why: str, said: str = "") -> None:
         """It is out, and only now its notes are marked; or why not, and they stay as they were."""
@@ -479,13 +507,16 @@ class InboxDesk(QObject):
         """On a thread of its own: into its tab, looked at anew first."""
         why = NOT_TYPED.format(who=name)
         try:
-            if asks_now(session):
-                why = ASKS
-            elif typein.type_into(session.session_id, words, cli=session.cli):
-                why = ""
+            why = self.into_tab(name, session, words)
         finally:  # whatever it came to: the box must not stand at "Sending…" for ever
             with contextlib.suppress(RuntimeError):  # the window has closed meanwhile
                 self.typed.emit(one, name, session, words, why)
+
+    def into_tab(self, name: str, session: Session, words: str) -> str:
+        """Why it was not typed there; "": it was."""
+        if asks_now(session):
+            return ASKS
+        return "" if typein.type_into(session.session_id, words, cli=session.cli) else NOT_TYPED.format(who=name)
 
     def was_typed(self, one: str, name: str, session: Session, words: str, why: str) -> None:
         if one.startswith(TEAM):
