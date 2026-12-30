@@ -41,6 +41,18 @@ def test_a_dialog_of_another_matter(note, row):
     assert not settle.by_dialog(note, row)
 
 
+@pytest.mark.parametrize("picked", ["Not yet", "Later", "Skip this one", "I'm not sure", "Henüz yapmadım", "daha sonra bakarım", "Sonra", "Bekle",
+                                    "Şimdi aç", "Show me first", "Type something", "", "I haven't played it yet, ask me tomorrow"])
+def test_an_answer_that_puts_it_off_settles_nothing(picked):
+    assert not settle.by_dialog(BANNER, f"Banner\nWhich banner comes fourth, the basket on the shelf or the window?\n{picked}")
+    assert not settle.by_words(BANNER, picked or "?", True)
+
+
+@pytest.mark.parametrize("picked", ["The basket", "Önce sepet, sonra vitrin girsin, ikisi de olsun", "Neither", "Hayır", "I did not like either", "Beğenmedim"])
+def test_a_no_or_an_order_of_two_is_an_answer(picked):
+    assert settle.by_dialog(BANNER, f"Banner\nWhich banner comes fourth, the basket on the shelf or the window?\n{picked}")
+
+
 @pytest.mark.parametrize("typed, alone, answers", [
     ("the second", True, True), ("the second", False, False), ("go on", True, False), ("Devam et.", True, False), ("why?", True, False),
     ("/compact", True, False), ("show me the pictures", True, False), ("pass it on to the lead", True, False),
