@@ -169,13 +169,11 @@ class Inbox(QObject):
     def put_away(self, *ids: str) -> bool:
         return self._do(inbox.put_away, ids, "put away")
 
-    def asked(self, press: inbox.Press) -> bool:
-        """It went out: its notes wait for its session now."""
-        done = inbox.mark_asked(press)
+    def asked(self, press: inbox.Press) -> None:
+        """It went out, and its notes are marked: they wait for its session now."""
         self.look_again()
-        if not done:
+        if any(note.waits and note.mark in press.numbers for note in self.notes):
             self.failed.emit("It was sent, but the notes could not be marked: tabmancer's folder cannot be written to just now.")
-        return done
 
     def bring_back(self, *ids: str) -> bool:
         return self._do(inbox.bring_back, ids, "brought back")

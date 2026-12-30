@@ -19,7 +19,7 @@ else:
 from PySide6.QtWidgets import QApplication
 from test_desktop_inbox_panel import lone, look_again, member, of_member, qapp, really, until, win  # noqa: F401
 
-from tabmancer import asking, inbox, teambus, teams, typein
+from tabmancer import asking, config, inbox, teambus, teams, typein
 from tabmancer.desktop import inboxdesk, inboxteams
 from tabmancer.sessions import INPUT_NEEDED, Exit
 
@@ -252,6 +252,24 @@ def test_another_window_has_done_it_meanwhile(shop):
     for _ in range(10):
         shop.inbox.tick()
     assert not shop.sent
+
+
+def test_two_windows_at_once_send_one_and_the_second_is_told(shop, monkeypatch):
+    notes, said = three(shop), []
+    shop.inbox.said.connect(lambda words, *_: said.append(words))
+    look = shop.inbox.box.look_again
+    with config.locked(inboxdesk.PRESSING):  # the other one is at it
+        row(shop).ask.click()
+    assert not shop.sent and said == [inboxdesk.PRESSED] and all(now_of(shop, note).waits for note in notes)
+
+    def just_after():  # it was done between this window's look and its sending
+        monkeypatch.setattr(shop.inbox.box, "look_again", look)
+        look()
+        inbox.mark_asked(inbox.ask_me(notes))
+    monkeypatch.setattr(shop.inbox.box, "look_again", just_after)
+    row(shop).ask.click()
+    look_again(shop)
+    assert not shop.sent and said[-1] == inboxdesk.PRESSED and row(shop).bundle.state == inboxteams.ASKED
 
 
 def test_closed_before_it_went_out_nothing_goes_and_the_notes_stay(shop):
