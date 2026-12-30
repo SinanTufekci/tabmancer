@@ -168,6 +168,9 @@ LONE_TINTS = ["#f2a7b5", "#4fc3f7", "#b57cf2", "#5ed6a0", "#e9c46a", "#e879c0"]
 _ACCOUNT_FALLBACKS = ("#8b5cf6", "#f97316", "#06b6d4", "#10b981", "#ec4899", "#eab308")
 LONE_MOST = 22  # a lone session's title, in characters (its name under the dot)
 RADIUS = {"lead": 18.5, "member": 14.5, YOU: 11.0}  # a head's, in pixels at 1.0: its eyes read
+# Seen from farther out than 1.0 the heads shrink less than the ground, as the words do not at all: as large on the screen
+# as at 1.0 down to FULL_TILL, then smaller, and from WITH_IT on out as the ground is (so they never run into each other).
+FULL_TILL, WITH_IT = 0.75, 0.55
 CLOSED = 0.84  # one whose session is closed is this much smaller
 APPEAR, VANISH = 0.6, 0.5  # seconds a member takes to grow in, to shrink away
 GATHER_SECONDS = 1.2  # the first reading's heads there (gather): the view waits for them
@@ -234,6 +237,7 @@ FOCUS_MOST = 1.6  # a focused team is eased onto, in to this at most
 DIMMED = 0.22  # what is left of the dots a focus leaves out (hover still lights any)
 TEAM_PX = 14  # a team's name, the same size at any zoom
 TEAM_ABOVE = 22.0  # its name over the heads under it: pixels...
+HAT = 0.66  # of a head's radius: how far over it a hat goes
 TEAM_CLEAR = {"lead": 21.0, "member": 14.0}  # ...and world units (the ring, the context's bar, over a lead's hat)
 NARROW = QSize(160, 150)  # under this the Teams cards stand in for the space
 CLIS = {cli: clis.short(cli) for cli in ("claude", "agy", "codex")}  # the foot's key to the shapes
@@ -292,6 +296,18 @@ def sprite(runs: tuple[tuple[str, int, bool, bool, str], ...], ratio: float) -> 
         x += m.horizontalAdvance(text)
     p.end()
     return out.copy()  # without what it was drawn with, which stays with it else: ten times the picture and more
+
+
+def grown(zoom: float) -> float:
+    """How much larger than at 1.0 a head is in the world seen from this zoom: 1 from there in. No jump and no corner in it
+    between FULL_TILL and WITH_IT."""
+    if zoom >= 1.0:
+        return 1.0
+    if zoom >= FULL_TILL:
+        return 1.0 / zoom
+    far = math.log(FULL_TILL / WITH_IT)
+    t = min(1.0, math.log(FULL_TILL / max(zoom, WITH_IT)) / far)
+    return math.exp(-far * (t - (1.0 - (1.0 - t) ** 3) / 3.0)) / max(zoom, WITH_IT)
 
 
 def words_fade(zoom: float, start: float = NAMES_FROM) -> float:
@@ -390,15 +406,31 @@ class Node:
     asked: float = -math.inf  # since when: the bubble pops up from then
     before: str = ""  # its state before this one ("closed" too), and since when it has this one
     turned: float = -math.inf
+    eye: Camera | None = field(default=None, repr=False, compare=False)  # what it is seen through; None: from 1.0
+
+    @property
+    def full(self) -> float:
+        """Its radius at 1.0: what its place is reckoned with, so that no zoom moves anybody."""
+        return (RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]) * self.scale
+
+    def radius_at(self, zoom: float) -> float:
+        """Its radius in the world, seen from this zoom (grown)."""
+        return self.full * grown(zoom)
 
     @property
     def radius(self) -> float:
-        return (RADIUS[YOU] if self.key == YOU else RADIUS["lead" if self.lead else "member"]) * self.scale
+        """As it is seen now."""
+        return self.full * grown(self.eye.s) if self.eye is not None and self.eye.s < 1.0 else self.full
+
+    def over_at(self, zoom: float) -> float:
+        """How far over its middle what is drawn at it reaches, seen from this zoom: where a team's name may stand."""
+        r = self.radius_at(zoom)
+        return r + TEAM_CLEAR["lead" if self.lead else "member"] + HAT * (r - self.full)
 
     @property
-    def over(self) -> float:
-        """How far over its middle what is drawn at it reaches, where a team's name may stand."""
-        return self.radius + TEAM_CLEAR["lead" if self.lead else "member"]
+    def under(self) -> float:
+        """How far its words reach under its head, in pixels."""
+        return self.below - 2 * self.full
 
     @property
     def face(self) -> str:
@@ -412,13 +444,13 @@ class Node:
     def measure(self) -> None:
         """Its box at zoom 1: its dot, its name and its model/activity line under it."""
         if self.key == YOU:
-            self.half, self.below = 16.0, 2 * self.radius + 18
+            self.half, self.below = 16.0, 2 * self.full + 18
             return
         sub = " · ".join(filter(None, (self.line(), clip(self.account, 12))))
         name = QFontMetricsF(ui_px(WORDS["lead" if self.lead else "member"], True)).horizontalAdvance(self.name) / 2
         line = QFontMetricsF(px_font(WORDS["model"])).horizontalAdvance(sub) / 2 if sub else 0.0
-        self.half, self.below = max(self.radius + 6, name + 2, line + 2), 2 * self.radius + (38 if sub else 23)
-        self.room = max(self.radius + 2, math.ceil((name + 4) / 6) * 6.0, 44.0 if self.model else 0.0)
+        self.half, self.below = max(self.full + 6, name + 2, line + 2), 2 * self.full + (38 if sub else 23)
+        self.room = max(self.full + 2, math.ceil((name + 4) / 6) * 6.0, 44.0 if self.model else 0.0)
 
     def line(self) -> str:
         """The one line under its name: what it does in a plain word, or needs, else its model without its effort
@@ -430,9 +462,9 @@ class Node:
     def dot(self) -> Dot:
         """Itself as the layout is told of it (above and below from its middle)."""
         if self.key == YOU:
-            return Dot(YOU, YOU, half=24.0, above=self.radius + 6.0, below=self.radius + 22.0, you=True)
-        return Dot(self.key, self.name, self.team, self.lead, self.room + 3.0, self.radius + (20.0 if self.lead else 13.0),
-                   self.radius + 37.0, self.project, (self.bound or (self.x, self.y)) if self.pinned else None)
+            return Dot(YOU, YOU, half=24.0, above=self.full + 6.0, below=self.full + 22.0, you=True)
+        return Dot(self.key, self.name, self.team, self.lead, self.room + 3.0, self.full + (20.0 if self.lead else 13.0),
+                   self.full + 37.0, self.project, (self.bound or (self.x, self.y)) if self.pinned else None)
 
 
 @dataclass
@@ -995,7 +1027,7 @@ class GraphSpace(Flights, Arranged, QWidget):
                     elif m.live and prev_state not in ("working", "aside") and m.state in ("working", "aside"):
                         self._spawn_active_pulse(node, m.state, now)
         if wanted and YOU not in nodes:
-            nodes[YOU] = Node(YOU, "", YOU, False, 0.0, 0.0, -math.inf, scale=self.space.tuning.size)
+            nodes[YOU] = Node(YOU, "", YOU, False, 0.0, 0.0, -math.inf, scale=self.space.tuning.size, eye=self.cam)
             nodes[YOU].measure()
             self.unplaced.add(YOU)
         elif not wanted and YOU in nodes:
@@ -1068,7 +1100,7 @@ class GraphSpace(Flights, Arranged, QWidget):
                     m.cli, m.model, m.colour, m.session, scale=self.space.tuning.size, project=m.project, live=m.live,
                     context=m.context, activity=m.activity, pinned=pinned_at is not None,
                     account=m.account, account_color=m.account_color, mark=m.mark, asks=m.asks, since=m.since,
-                    asked=now if m.asks and self.lively() else -math.inf)
+                    asked=now if m.asks and self.lively() else -math.inf, eye=self.cam)
         node.measure()
         nodes[m.key] = node
         self.tint(m.team)
@@ -1744,7 +1776,9 @@ class GraphSpace(Flights, Arranged, QWidget):
 
     @staticmethod
     def bar_box(n: Node, at: QPointF, r: float) -> QRectF:
-        return faces.bar_box(at, r, n.lead, faces.wearing(n.key, n.lead) in jobgear.TALL)
+        """Its context's bar; over the hat of a head seen larger than the ground too (grown)."""
+        tall = faces.wearing(n.key, n.lead) in jobgear.TALL
+        return faces.bar_box(at, r, n.lead, tall, HAT * max(0.0, r - n.full) if n.lead or tall else 0.0)
 
     def aura_rect(self, n: Node):
         spot, reach = self.to_screen(n.x, n.y), max(n.radius + 17, n.radius * faces.reach(n.key, n.lead, True)) * self.cam.s + 3
@@ -2115,8 +2149,8 @@ class GraphSpace(Flights, Arranged, QWidget):
             x = left + (right - left) * share
             if below:
                 near = [(y, n) for ox, y, n in of if abs(ox - x) < half / s + n.room / min(1.0, s)] or [(y, n) for _, y, n in of]
-                return x, max(y + n.radius + (n.below - 2 * n.radius) / min(1.0, s) * (s > NO_NAMES) for y, n in near) + 6 / s
-            near = [y - n.over for ox, y, n in of if abs(ox - x) < half / s + n.room] or [y - n.over for _, y, n in of]
+                return x, max(y + n.radius_at(s) + n.under / min(1.0, s) * (s > NO_NAMES) for y, n in near) + 6 / s
+            near = [y - n.over_at(s) for ox, y, n in of if abs(ox - x) < half / s + n.room] or [y - n.over_at(s) for _, y, n in of]
             return x, min(near) - TEAM_ABOVE / s
 
         def covers(x: float, y: float, there: list[tuple[float, float, Node]], s: float) -> float:
@@ -2130,9 +2164,10 @@ class GraphSpace(Flights, Arranged, QWidget):
                 sky = self.open_sky()
                 total += 24.0 * min(1.0, max(0.0, sky.left() - (on_x - half), on_x + half - sky.right()) / half)
             for ox, oy, n in there:
-                if abs(ox - x) < half / s + n.radius + 4 / s and oy - n.radius - 6 / s < down and y < oy + n.radius + 3 / s:
+                r = n.radius_at(s)
+                if abs(ox - x) < half / s + r + 4 / s and oy - r - 6 / s < down and y < oy + r + 3 / s:
                     total += 16.0
-                elif s > NO_NAMES and abs(ox - x) < half / s + (n.half + 2) / min(1.0, s) and oy < down and y < oy + n.radius + (n.below - 2 * n.radius) / min(1.0, s):
+                elif s > NO_NAMES and abs(ox - x) < half / s + (n.half + 2) / min(1.0, s) and oy < down and y < oy + r + n.under / min(1.0, s):
                     total += 8.0
             return total + sum(12.0 for name, box in self.labels.items() if name != team
                                and abs(on_x - box.center().x()) < half + box.width() / 2 and abs(on_y - box.top()) < 20)
@@ -2145,7 +2180,7 @@ class GraphSpace(Flights, Arranged, QWidget):
             if kept is not None and not kept[1] and not covers(*spot(own, kept[0], kept[1], seen), every, seen):
                 self.name_at[team] = kept[0], kept[1], seen
             else:
-                middle, highest = sum(x for x, _, _ in own) / len(own), min(y - n.over for _, y, n in own) - TEAM_ABOVE / seen
+                middle, highest = sum(x for x, _, _ in own) / len(own), min(y - n.over_at(seen) for _, y, n in own) - TEAM_ABOVE / seen
                 wide = max(1.0, max(x for x, _, _ in own) - min(x for x, _, _ in own))
                 aside = 0.8 * half / seen / wide  # so far past its outer heads too
                 best, least = (0.5, False), math.inf
@@ -2472,7 +2507,7 @@ class GraphSpace(Flights, Arranged, QWidget):
                 rx, ry = n.x - mx, n.y - my
                 if abs(rx * uy - ry * ux) > n.room + 26:
                     continue
-                down = n.radius + 40.0 if way * uy > 0 else n.radius + 24.0
+                down = n.full + 40.0 if way * uy > 0 else n.full + 24.0
                 out = max(out, way * (rx * ux + ry * uy) + abs(ux) * (n.room + 8.0) + abs(uy) * down + 6.0)
             reach.append(out)
         if sum(reach) > (most := max(10.0, far - 44.0)):
@@ -3546,6 +3581,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         far *= self.gathered(now)
         taken = [(spot.left() - 2, spot.top() - 1, spot.right() + 2, spot.bottom() + 1) for spot in self.labels.values()]
         heads = [(o.key, spot.x(), spot.y(), (o.radius + 2.0) * s) for o in self.space.alive() for spot in (self.to_screen(o.x, o.y),)]
+        # Seen larger than the ground, so is what they wear: nearer to the words over them (what needs you is said whole)
+        hats = [(o.key, spot.x(), spot.y() - 0.85 * r, 0.75 * r) for o in self.space.alive() if s < 1.0 and faces.wearing(o.key, o.lead)
+                for spot, r in ((self.to_screen(o.x, o.y), o.radius * s),)]
         talk = self.told_words()
         out = []
         for n in sorted(order, key=lambda n: (self.rank(n, lit), n.key)):
@@ -3606,7 +3644,7 @@ class GraphSpace(Flights, Arranged, QWidget):
                     pct_col = "#e879c0" if n.context >= 0.85 else look.AMBER if n.context >= 0.75 else look.MUTED
                     runs_sub.append((f" · {round(n.context * 100)}%", WORDS["model"], True, True, pct_col))
                 at = QPointF(under.x(), name_spot.bottom() - 2 * HALO + 1)
-                sub_runs = tuple(runs_sub) if on else self.cut_to_room(n, tuple(runs_sub), at, heads)
+                sub_runs = tuple(runs_sub) if on else self.cut_to_room(n, tuple(runs_sub), at, heads if n.state in ("needs", "asks") else heads + hats)
                 if sub_runs:
                     parts.append((sub_runs, self.spot_of(sub_runs, at)[1]))
             if not on:  # its model line goes first, then its name
@@ -4334,7 +4372,7 @@ class GraphSpace(Flights, Arranged, QWidget):
     def pan_to_world(self, wx: float, wy: float) -> None:
         """Jump/pan camera centre directly to world coordinates (used by MinimapHud)."""
         self.fitting, self.by_hand = False, True
-        self.cam = Camera(wx, wy, self.cam.s)
+        self.cam.x, self.cam.y = wx, wy  # the same one: the heads are seen through it
         self.aim = Camera(wx, wy, self.aim.s)
         self.cache = None
         self.wake(physics=False)
@@ -4439,14 +4477,14 @@ def boxes_round(nodes: list[Node], s: float) -> tuple[float, float, float, float
     """What these heads and their words take at this zoom, in the world's units: left, top, right, bottom. The words are
     never scaled, so under 1.0 they reach farther there than their boxes say; so far out that there are none, the heads
     alone."""
+    top = min(n.y - (n.over_at(s) if n.team else n.radius_at(s)) for n in nodes) - FIT_PAD
     if s <= NO_NAMES:
-        return (min(n.x - n.radius for n in nodes) - FIT_PAD, min(n.y - (n.over if n.team else n.radius) for n in nodes) - FIT_PAD,
-                max(n.x + n.radius for n in nodes) + FIT_PAD, max(n.y + n.radius for n in nodes) + FIT_PAD)
+        return (min(n.x - n.radius_at(s) for n in nodes) - FIT_PAD, top,
+                max(n.x + n.radius_at(s) for n in nodes) + FIT_PAD, max(n.y + n.radius_at(s) for n in nodes) + FIT_PAD)
     words = 1.0 / min(1.0, max(0.2, s))
-    return (min(n.x - n.half * words for n in nodes) - FIT_PAD,
-            min(n.y - (n.over if n.team else n.radius) for n in nodes) - FIT_PAD,
+    return (min(n.x - n.half * words for n in nodes) - FIT_PAD, top,
             max(n.x + n.half * words for n in nodes) + FIT_PAD,
-            max(n.y + n.radius + (n.below - 2 * n.radius) * words for n in nodes) + FIT_PAD)
+            max(n.y + n.radius_at(s) + n.under * words for n in nodes) + FIT_PAD)
 
 
 def fewer(said: str, metrics, room: float) -> str:

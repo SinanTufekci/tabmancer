@@ -141,7 +141,7 @@ def test_the_space_starts_with_the_saved_settings(qapp):
     space, _ = made(qapp)
     assert space.space.tuning.size == 1.5
     lead = space.space.nodes["shop/lead"]
-    assert lead.radius == G.RADIUS["lead"] * 1.5 and space.space.nodes[G.YOU].scale == 1.5
+    assert lead.full == G.RADIUS["lead"] * 1.5 and space.space.nodes[G.YOU].scale == 1.5
 
 
 def test_each_force_lays_the_space_out_its_way(qapp, monkeypatch):
@@ -176,9 +176,9 @@ def test_size_thickness_and_fade_show_their_way(qapp):
     space.tune(replace(space.space.tuning, thickness=2.0))
     assert space.width_of(link) == pytest.approx(built * 2)
     lead = space.space.nodes["shop/lead"]
-    small = (lead.radius, lead.below)
+    small = (lead.full, lead.below)
     space.tune(replace(space.space.tuning, size=1.6))
-    assert lead.radius == pytest.approx(small[0] * 1.6) and lead.below > small[1]  # its box measured again
+    assert lead.full == pytest.approx(small[0] * 1.6) and lead.below > small[1]  # its box measured again
     assert G.words_fade(0.5) == 1.0 and G.words_fade(0.5, 0.8) == 0.0  # fading sooner
     assert G.words_fade(0.8, 0.8) == 1.0
     space.cam.s = space.aim.s = 0.6

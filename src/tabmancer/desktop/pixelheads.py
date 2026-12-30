@@ -225,7 +225,7 @@ class Stage:
         n, at = self.space.space.nodes[key], self.spot(key)
         if at is None or self.space.cam.s <= NAMED:
             return None
-        return at.x - n.half, at.y + at.r, at.x + n.half, at.y + at.r + n.below - 2 * n.radius
+        return at.x - n.half, at.y + at.r, at.x + n.half, at.y + at.r + n.under
 
     def others(self, keys: Iterable[str]) -> list[tuple[float, float, float, float]]:
         """Where all heads but these are, and their words: left, top, right, bottom."""

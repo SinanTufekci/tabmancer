@@ -1033,10 +1033,10 @@ def badge(p: QPainter, at: QPointF, r: float, state: str, mark: str = "", alpha:
     p.restore()
 
 
-def bar_box(at: QPointF, r: float, lead: bool, tall: bool = False) -> QRectF:
-    """Where the context's bar goes: over the head, over a lead's hat, and a member's (tall)."""
+def bar_box(at: QPointF, r: float, lead: bool, tall: bool = False, up: float = 0.0) -> QRectF:
+    """Where the context's bar goes: over the head, over a lead's hat, and a member's (tall); so much farther up."""
     wide = max(20.0, r * 2.0)
-    return QRectF(at.x() - wide / 2, at.y() - r - (18.1 if lead else 13.0 if tall else 10.1), wide, 2.6)
+    return QRectF(at.x() - wide / 2, at.y() - r - up - (18.1 if lead else 13.0 if tall else 10.1), wide, 2.6)
 
 
 def bar(p: QPainter, box: QRectF, share: float, tint: str, alpha: float) -> None:
