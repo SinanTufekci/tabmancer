@@ -571,6 +571,16 @@ def ffmpeg(monkeypatch: pytest.MonkeyPatch) -> type[Ffmpeg]:
     return kind
 
 
+@pytest.fixture
+def held(ffmpeg: type[Ffmpeg], monkeypatch: pytest.MonkeyPatch) -> Iterator[threading.Event]:
+    """ffmpeg takes nothing till this is set: for a test that does something while the film is being made. Its film is
+    40 frames, and on a slow runner all of it was made within a wait of 20 ms (CI, 2026-12-30)."""
+    go = threading.Event()
+    monkeypatch.setattr(ffmpeg, "write", lambda self, data: go.wait(30))
+    yield go
+    go.set()
+
+
 def until(done: Callable[[], bool]) -> None:
     end = time.monotonic() + 20
     while not done() and time.monotonic() < end:
@@ -628,8 +638,7 @@ def test_a_full_disk_is_named(window: Callable[..., Window], ffmpeg: type[Ffmpeg
     assert "the disk is full" in says(w.dialog) and not list(tmp_path.iterdir())
 
 
-def test_a_slow_ffmpeg_does_not_keep_the_window_at_work(window: Callable[..., Window], ffmpeg: type[Ffmpeg], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ffmpeg, "write", lambda self, data: time.sleep(0.05))
+def test_a_slow_ffmpeg_does_not_keep_the_window_at_work(window: Callable[..., Window], held: threading.Event, monkeypatch: pytest.MonkeyPatch) -> None:
     w = window().open()
     turns, words, draw, say = [], [], pictures.Filming.draw, w.dialog.say
     monkeypatch.setattr(pictures.Filming, "draw", lambda self: (turns.append(1), draw(self)))
@@ -722,7 +731,7 @@ def test_tabmancer_ending_in_the_middle_of_a_film_leaves_nothing_of_it(ffmpeg: t
     assert not film.thread_.is_alive() and not list(tmp_path.iterdir()) and not ends  # and nothing holds the film any more
 
 
-def test_a_film_made_before_stays_till_the_new_one_is_there(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path) -> None:
+def test_a_film_made_before_stays_till_the_new_one_is_there(window: Callable[..., Window], held: threading.Event, tmp_path: Path) -> None:
     w = window().open()
     before = tmp_path / f"tabmancer-wrapped-2026-12-24-{w.dialog.show_key}.mp4"
     before.write_bytes(b"the first")
@@ -730,8 +739,9 @@ def test_a_film_made_before_stays_till_the_new_one_is_there(window: Callable[...
     film = w.dialog.filming
     QTest.qWait(20)
     w.dialog.close()
+    held.set()
     film.thread_.join(5)
-    assert list(tmp_path.iterdir()) == [before] and before.read_bytes() == b"the first"
+    assert not film.thread_.is_alive() and list(tmp_path.iterdir()) == [before] and before.read_bytes() == b"the first"
 
 
 def test_a_film_that_is_open_in_a_player_is_left_and_the_new_one_put_beside_it(
@@ -791,19 +801,14 @@ def test_a_png_and_its_colours() -> None:
 
 
 @pytest.mark.parametrize("key", [Key.Key_Escape, "W", "q"])
-def test_closing_gives_the_film_up(window: Callable[..., Window], ffmpeg: type[Ffmpeg], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                   key: Qt.Key | str) -> None:
-    # ffmpeg takes nothing till the window is closed: the test's film is 40 frames, and on a slow runner all of it was
-    # made within the wait below, to be kept, being whole (CI, 2026-12-30).
-    closed = threading.Event()
-    monkeypatch.setattr(ffmpeg, "write", lambda self, data: closed.wait(5))
+def test_closing_gives_the_film_up(window: Callable[..., Window], held: threading.Event, tmp_path: Path, key: Qt.Key | str) -> None:
     w = window().open()
     w.key("v")
     film = w.dialog.filming
     QTest.qWait(20)
     w.key(key)
     assert w.dialog.result() == QDialog.DialogCode.Rejected and film.over.is_set()
-    closed.set()
+    held.set()
     film.thread_.join(5)
     assert not film.thread_.is_alive() and not list(tmp_path.iterdir()) and not w.stage.timer.isActive()
 
