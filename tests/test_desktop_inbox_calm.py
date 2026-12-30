@@ -135,5 +135,6 @@ def test_the_card_covers_no_other_face_and_its_lines_do_not_stick_together(qapp,
         there = QRect(canvas.mapFromGlobal(space.mapToGlobal(one.topLeft())), one.size())
         assert not spot.intersects(there.adjusted(20, 10, -20, -30)), "a face under the card"
     assert canvas.rect().contains(spot)
+    assert not any(spot.intersects(QRect(canvas.mapFromGlobal(one.topLeft()), one.size())) for one in canvas.panels(but=card))
     said, source = card.note.said, card.note.source
     assert source.y() >= said.geometry().bottom() and said.height() >= said.fontMetrics().lineSpacing() * 2 - 2

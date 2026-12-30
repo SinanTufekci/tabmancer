@@ -1672,10 +1672,11 @@ class SpaceCanvas(QWidget):
         """Floating glass HUD widgets Bit can land, walk, and nap on."""
         return (self.left_hud, self.activity_hud, self.inbox_hud, self.right_hud, self.bottom_hud, self.zoom_hud)
 
-    def panels(self) -> list[QRect]:
-        """What lies over the space now, on the screen: the panels, the actions at a head, the open question."""
+    def panels(self, but: QWidget | None = None) -> list[QRect]:
+        """What lies over the space now, on the screen: the panels and the bars, the actions at a head, the open question; one
+        of them left out."""
         return [QRect(card.mapToGlobal(QPoint(0, 0)), card.size()) for kind in (GlassCard, Strip)
-                for card in self.findChildren(kind, options=Qt.FindChildOption.FindDirectChildrenOnly) if card.isVisible()]
+                for card in self.findChildren(kind, options=Qt.FindChildOption.FindDirectChildrenOnly) if card.isVisible() and card is not but]
 
     def attach(self, teams_space: QWidget, sessions_shown: QWidget, rail_widget: QWidget,
                tokens_widget: QWidget, drawer_widget: QWidget) -> None:

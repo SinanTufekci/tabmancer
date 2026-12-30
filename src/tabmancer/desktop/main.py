@@ -215,7 +215,7 @@ from .signin import Accounts, AccountsDialog, AccountsLabel, Seen
 from .spacearrange import NAMES as WHOLE_NAMES
 from .spacearrange import Ahead, RoomSlide, load_room
 from .spacebubble import AnswerCard, NoteCard
-from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, GlassCard, SpaceCanvas, session_project_name
+from .spacecanvas import MARGIN, SKY_TOP, ActivityItem, SpaceCanvas, session_project_name
 from .spacemessages import notes_to_you
 from .spaceshapes import BACK, BACK_WORDS, NAMES, shape_icon
 from .stats import StatsDialog
@@ -3839,13 +3839,13 @@ class MainWindow(QMainWindow):
         in_space = row is None and self.canvas_answer_spot(session_id) is not None
         taken = [QRect(self.canvas.mapFromGlobal(space.mapToGlobal(one.topLeft())), one.size())
                  for one in space.head_rects(session_id)] if in_space else []
+        panels: list[QRect] = []
         if in_space:  # anywhere on the canvas no panel or head is, not only in the sky between the panels
             spot = spot[0], self.canvas.rect().adjusted(8, 8, -8, -8)
-            taken += [one.geometry() for one in self.canvas.findChildren(GlassCard, options=Qt.FindChildOption.FindDirectChildrenOnly)
-                      if one is not self.note_card and one.isVisible()]
+            panels = [QRect(self.canvas.mapFromGlobal(one.topLeft()), one.size()) for one in self.canvas.panels(but=self.note_card)]
         bubble = space.bubble_box_of(session_id) if in_space else None
         by = QRect(self.canvas.mapFromGlobal(space.mapToGlobal(bubble.topLeft())), bubble.size()) if bubble is not None else None
-        self.note_card.show_for(self.inbox.slip(note), *spot, lively=space.lively(), taken=taken, by=by)
+        self.note_card.show_for(self.inbox.slip(note), *spot, lively=space.lively(), taken=taken, by=by, panels=panels)
         card = self.note_card.geometry()
         space.set_opened(session_id, QRect(space.mapFromGlobal(self.canvas.mapToGlobal(card.topLeft())), card.size())
                          if in_space else None)

@@ -1801,7 +1801,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.breaths.stop()
 
     def resizeEvent(self, event) -> None:
-        self.cache = None
+        self.cache, self.by_hand = None, True
         if self.space.alive():
             if self.fitting:
                 (was_w, was_h), (w, h) = self.laid_size, self.open_ground()
@@ -1835,7 +1835,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         if team == self.focused and self.fitting:
             return
         self.focused = team
-        self.fitting = True
+        self.fitting = self.by_hand = True
+        if self.space.alive():
+            self.aim_fit()
         self.redraw()
 
     def focus_on(self) -> str | None:
@@ -1851,7 +1853,9 @@ class GraphSpace(Flights, Arranged, QWidget):
         self.spotlight = clean
         if clean is not None:
             self.focused = None
-        self.fitting = True
+        self.fitting = self.by_hand = True
+        if self.space.alive():
+            self.aim_fit()
         self.redraw()
 
     def spotlight_on(self) -> str | None:
@@ -4013,7 +4017,7 @@ class GraphSpace(Flights, Arranged, QWidget):
         dy = min(0.0, y - 100.0) or max(0.0, y - (self.view_height() - 120.0))
         if (dx or dy) and not self.fitting:
             self.aim = Camera(self.aim.x + dx / s, self.aim.y + dy / s, s)
-            self.cache = None
+            self.cache, self.by_hand = None, True
             self.wake(physics=False)
 
     def event(self, event) -> bool:
