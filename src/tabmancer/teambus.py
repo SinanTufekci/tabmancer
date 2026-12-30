@@ -71,6 +71,7 @@ INTERRUPTED = {130, -2, 0xC000013A, -1073741510}  # Ctrl+C on POSIX and Windows
 # every poll): a moment later it works. Tried this often, a little longer each time (0.3 s in all).
 BUSY_TRIES = 10
 SEND_SECONDS = 1.0  # a message the log does not take, or does not keep, is tried again for so long, then said to be not sent
+BIND_SECONDS = 10.0  # whose conversation is whose is waited for so long: whoever writes it may stand still on a slow disk
 OLDER_WRITES = 0.005  # seconds: a tabmancer up to 0.7.1 that had found the end of the log has written by then (send)
 
 
@@ -237,7 +238,7 @@ def _append_calls():
 
 
 @contextlib.contextmanager
-def _alone(path: Path, seconds: float = 1.0) -> Iterator[bool]:
+def _alone(path: Path, seconds: float) -> Iterator[bool]:
     """One process at a time in a read-then-write of this file: True inside while it is ours, False when another still had
     it after so many seconds. The system's own lock on <name>.lock, which goes with the process that held it, however that
     ended; the empty file stays."""
@@ -1007,17 +1008,19 @@ def read_bindings(team: str) -> dict[str, dict]:
     return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
 
 
-def save_binding(team: str, member: str, session_id: str, cli: str = "agy", created: str = "") -> None:
+def save_binding(team: str, member: str, session_id: str, cli: str = "agy", created: str = "",
+                 seconds: float = BIND_SECONDS) -> bool:
     """Remember which conversation/session id belongs to this team member. One at a time (_alone): members that start
-    together each wrote back what they had read, without the others."""
+    together each wrote back what they had read, without the others. False when it was not: another still wrote after
+    so many seconds, or the file could not be read or written. It is as it was then, and the caller tries again or says so."""
     if not session_id:
-        return
+        return False
     who = normalize_member(team, member)
     path = _bindings_path(team)
-    with contextlib.suppress(OSError), _alone(path) as ours:
+    with contextlib.suppress(OSError), _alone(path, seconds) as ours:
         data = _json_now(path) if ours else None
         if data is None:
-            return  # the others' are in it
+            return False  # the others' are in it
         members = data.get("members") if isinstance(data.get("members"), dict) else {}
         members[who] = {
             "session_id": session_id,
@@ -1026,6 +1029,8 @@ def save_binding(team: str, member: str, session_id: str, cli: str = "agy", crea
             "updated": _now_iso(),
         }
         _atomic_write_json(path, {"members": members})
+        return True
+    return False
 
 
 # --- transparent tab runner for agy team members ---------------------------------------
@@ -1067,12 +1072,12 @@ def run_member(team: str, member: str, argv: list[str], cli: str = "agy", create
     session_name = f"{team}-{who}"
     _set_tab_title(session_name)
 
-    session_id = ""
+    session_id, bound = "", True
     if "--conversation" in argv:
         idx = argv.index("--conversation")
         if idx + 1 < len(argv):
             session_id = argv[idx + 1]
-            save_binding(team, who, session_id, cli=cli, created=created)
+            bound = save_binding(team, who, session_id, cli=cli, created=created)
 
     env = dict(os.environ)
     env["TABMANCER_TEAM"] = team
@@ -1097,6 +1102,9 @@ def run_member(team: str, member: str, argv: list[str], cli: str = "agy", create
         if helper is not None and helper.is_alive():
             helper.join(timeout=5)
         clear_presence(team, who)
+    if session_id and not bound and not save_binding(team, who, session_id, cli=cli, created=created):
+        print(f"Which conversation is {session_name}'s could not be noted ({_bindings_path(team)}): tabmancer may not "
+              f"find it again. It is {session_id}.", file=sys.stderr)  # till now its presence told it
     if cli == "agy":
         _after_agy_failed(code)
     return code

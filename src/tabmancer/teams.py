@@ -1893,7 +1893,7 @@ def member_sessions(team: Team, sessions: list[Session], live: dict[str, dict] |
                 found = max(named, key=lambda s: s.last_active, default=None)
                 if found is not None and (not binfo or binfo.get("session_id") != found.session_id):
                     teambus.save_binding(team.name, member.name, found.session_id, cli=member.cli,
-                                         created=team.created)
+                                         created=team.created, seconds=0.2)  # not now: the next look finds it so again
             if pinfo and pinfo.get("runner_alive"):
                 state = (_agy_live_state(found, pinfo) if member.cli == "agy"
                          else (found.live_state if found is not None and found.live_state else "idle"))
