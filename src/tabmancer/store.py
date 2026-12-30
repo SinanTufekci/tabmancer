@@ -668,7 +668,7 @@ class DashboardStore(Polled):
             return name, team.name, team.lead is None or team.lead.name == name
 
         with contextlib.suppress(OSError):  # tried again at the next reading
-            inbox.take(self.sessions.values(), whose)
+            inbox.take(self.sessions.values(), whose, self.team_states)
 
     def read_others(self) -> None:
         fresh = listed_others(self.days, self.include_all)

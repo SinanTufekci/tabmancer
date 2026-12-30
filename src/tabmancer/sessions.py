@@ -29,7 +29,7 @@ from .teambus import _alive, _windows_process_start  # noqa: F401  (one definiti
 CACHE_FILE = "index.json"
 # told (read, of, the session in the file just read: None before the first, and for a file with none) as files are read
 Progress = Callable[[int, int, "Session | None"], None]
-CACHE_FORMAT = 21  # bump when Session or the parser changes shape (21: what it asks of you, for the inbox; 20: your last prompt's picture, length and time; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
+CACHE_FORMAT = 22  # bump when Session or the parser changes shape (22: what you answered, for the inbox; 21: what it asks of you, for the inbox; 20: your last prompt's picture, length and time; 19: its last commit; 18: Codex's calls out of its scripts, and by when one is back; 17: since when a Codex one waits; 16: a call still running; 15: longer words for what it does; 14: a question asked; 13: words typed mid-turn; 12: multi-account profile/dir; 11: context size)
 HEAD_BYTES = 512 * 1024
 TAIL_BYTES = 2 * 1024 * 1024
 MAX_HEAD_BYTES = 8 * 1024 * 1024
@@ -130,6 +130,9 @@ class Session:
     closing: str = ""  # what that reply comes to in one sentence: the question it ends with, else its first (closing_words)
     # For the inbox (asks.Row): the notes it left you in its replies, and last, once its turn is over, what that asks
     for_you: list[list] = field(default_factory=list)
+    # ...and what came of them, [key, at (epoch seconds), kind, words]: "dialog" (a question of its and your answer), "typed"
+    # (your words; "replied": right after a turn that ended by asking you), "heard" (a message of the inbox's buttons, by its id), "settled" (that id and its numbers). The last ones
+    answers: list[list] = field(default_factory=list)
     git_branch: str = ""
     entrypoint: str = ""
     started: datetime | None = None
@@ -737,7 +740,7 @@ def _read_on(path: Path, stat: os.stat_result, followed: _Followed) -> Session:
         data = f.read(max(0, stat.st_size - followed.read))
     whole = data.rfind(b"\n") + 1  # a line still being written waits for the next read
     tail = replace(followed.tail, files=dict(followed.tail.files), shells=dict(followed.tail.shells),
-                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking), calls=set(followed.tail.calls),
+                   tasks=dict(followed.tail.tasks), asking=dict(followed.tail.asking), dialogs=dict(followed.tail.dialogs), calls=set(followed.tail.calls),
                    committing=dict(followed.tail.committing))
     session = replace(followed.session, size=stat.st_size, last_active=datetime.fromtimestamp(stat.st_mtime),
                       live_state="", resets=None, signed_in_again=False)
@@ -828,6 +831,8 @@ class _Tail:
     last_prompt_record: dict | None = None
     said: str = ""  # the last reply as it was written, till _finish_tail made its closing words of it
     left: list[list] = field(default_factory=list)  # the notes it left you (asks.rows)
+    answers: list[list] = field(default_factory=list)  # Session.answers
+    dialogs: dict[str, list[str]] = field(default_factory=dict)  # question dialogs with no result yet: call id -> its questions
     ends: list[list] = field(default_factory=list)  # what its last reply with words asks of you (asks.last_row), and
     ends_in: str = ""  # which record that is
     files: dict[str, None] = field(default_factory=dict)
@@ -963,6 +968,47 @@ def _watch_questions(record: dict, tail: _Tail) -> None:
             tail.asking[str(block.get("id"))], tail.asked_in = asked, reply
 
 
+def _watch_answers(record: dict, tail: _Tail) -> None:
+    """Session.answers after this record. A dialog turned down has a result that is an error, and is no answer."""
+    kind = record.get("type")
+    if kind not in ("user", "assistant", "attachment") or record.get("isSidechain") or (at := _stamp(record)) is None or at.year < 1980:
+        return
+    message = record.get("message") if isinstance(record.get("message"), dict) else {}
+    content, key, when = message.get("content"), str(record.get("uuid") or ""), at.timestamp()
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    new: list[list] = []
+    if kind == "assistant":
+        for block in blocks:
+            if block.get("type") == "tool_use" and block.get("name") == "AskUserQuestion":
+                tail.dialogs[str(block.get("id"))] = dialog_questions(block.get("input"))
+        if not record.get("isApiErrorMessage"):
+            new = asks.settled_rows(key, when, _text(content))
+    elif isinstance(origin := record.get("origin"), dict) and origin.get("kind") not in (None, "human") and asks.FROM_INBOX not in _text(content):
+        pass  # another session's, or a background command's
+    elif typed := _text(content) if _is_real_prompt(record) else typed_mid_turn(record):
+        new = asks.said_rows(key, when, typed, tail.said or (str(tail.ends[0][3]) if tail.ends else ""))
+    else:
+        for block in blocks:
+            if block.get("type") == "tool_result":
+                said = block["content"] if isinstance(block.get("content"), str) else _text(block.get("content"))
+                asked = tail.dialogs.pop(str(block.get("tool_use_id")), None)
+                if asked is not None and not block.get("is_error"):
+                    result = record.get("toolUseResult")
+                    new += asks.answer_rows(key, when, asked, result.get("answers") if isinstance(result, dict) else None, said)
+                elif asks.FROM_INBOX in said:  # it came over the team's bus
+                    new += asks.said_rows(key, when, said)
+        if not blocks and asks.FROM_INBOX in (said := json.dumps(record.get("attachment") or content, ensure_ascii=False)):
+            new = asks.said_rows(key, when, said)
+    if new:
+        tail.answers = [*tail.answers, *new][-asks.ROWS:]
+
+
+def dialog_questions(given: object) -> list[str]:
+    """Each question of a dialog: its heading and its text."""
+    questions = given.get("questions") if isinstance(given, dict) else None
+    return [f"{one.get('header') or ''}\n{one.get('question') or ''}" for one in questions if isinstance(one, dict)] if isinstance(questions, list) else []
+
+
 def _started_in_background(record: dict) -> list[tuple[str, str]]:
     """(tool call id, command) for each command an assistant record starts in the background."""
     content = (record.get("message") or {}).get("content")
@@ -1096,6 +1142,7 @@ def _scan_tail(records: list[dict], session: Session, tail: _Tail) -> None:
         _track_shells(record, tail)
         _watch_model(record, tail)
         _watch_questions(record, tail)
+        _watch_answers(record, tail)
         if kind in ("attachment", "session-owner"):
             _watch_org(record, session)
         if kind == "custom-title":
@@ -1222,6 +1269,7 @@ def _finish_tail(f, size: int, session: Session, tail: _Tail) -> None:
     session.turn_over = session.status in (Status.DONE, Status.STOPPED)
     ended = session.status is Status.DONE and (tail.last_conversation or {}).get("uuid") == tail.ends_in
     session.for_you = [*tail.left, *(tail.ends if ended else ())]
+    session.answers = list(tail.answers)
     if session.turn_over:  # nothing is being done: a message sent an hour ago stood there as if it were
         session.last_action = ""
     session.fell_back = tail.fell_back

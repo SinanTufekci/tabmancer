@@ -4,7 +4,8 @@ A note is LEFT by a session on purpose while it works on, or READ by tabmancer o
 does nothing by itself: its words are plain text, whatever they hold.
 
 One small file a note, <tabmancer's folder>/inbox/<id>.json, written whole and renamed. What you did with it is said by
-empty files beside it (<id>.read, <id>.away, <id>.asked: its session was sent ask_me() or decide()), so two windows and the sessions that write never undo each other. A note
+empty files beside it (<id>.read, <id>.away, <id>.asked: its session was sent ask_me() or decide(),
+<id>.back: brought back by you), so two windows and the sessions that write never undo each other. A note
 goes KEEP days after you put it away; one you did not put away stays, but with more than STAY of them the oldest are
 put away by themselves.
 
@@ -28,7 +29,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import asks, config
+from . import asks, config, settle
 
 if TYPE_CHECKING:
     from .sessions import Session
@@ -43,6 +44,7 @@ MOST = 600  # letters of a note
 AN_HOUR = 10  # notes one session can leave in one; what comes on top shares one note a kind, with the newest words
 HOUR = 3600.0
 KEEP = 14 * 86_400.0
+SETTLES = 10  # seconds without a word after which an idle session is taken to be at the end of its turn
 ASKED = HOUR  # seconds a note stays asked for (Note.asked) when nothing comes of it; then it waits for you again
 STAY = 200  # notes not put away
 TICK = 100_000_000  # nanoseconds: a file's time moves in steps (4 to 16 ms), so two writings within one look alike
@@ -50,7 +52,7 @@ OVER = "m-"  # how the id of a shared one begins
 JOINS = "\u200c\u200d"  # signs without a shape that stay: Persian needs the one, an emoji the other
 UNSEEN = ("Cc", "Cf", "Cs")  # the rest of those: controls, what turns the text round, half a letter
 ID = re.compile(r"[0-9a-z][0-9a-z-]{7,63}")
-_OURS = re.compile(rf"({ID.pattern})\.(?:json|(?:\d+\.)?(?:read|away|asked)|in|json\.\d+\.tmp)")
+_OURS = re.compile(rf"({ID.pattern})\.(?:json|(?:\d+\.)?(?:read|away|asked|back)|in|json\.\d+\.tmp)")
 _ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)")  # a terminal's colours and titles
 
 
@@ -71,6 +73,7 @@ class Note:
     away: bool = False
     asked: float = 0.0  # when its session was told to ask you (ask_me) or to decide itself; 0: not, or ASKED ago
     press: str = ""  # which message that was, its number in it, and "decide" for the second of the two
+    back: bool = False  # brought back by you: never put away by itself again
 
     @property
     def waits(self) -> bool:
@@ -167,7 +170,8 @@ def _look() -> list[Note]:
             found[entry.path] = kept
     _seen = found
     out = [replace(note, read=f"{note.mark}.read" in marks, away=f"{note.mark}.away" in marks,
-                   asked=asked[note.mark][0] if note.mark in asked else 0.0, press=asked[note.mark][1] if note.mark in asked else "")
+                   asked=asked[note.mark][0] if note.mark in asked else 0.0, press=asked[note.mark][1] if note.mark in asked else "",
+                   back=f"{note.mark}.back" in marks)
            for _, note in found.values() if note is not None]
     return sorted(out, key=lambda note: (note.at, note.id), reverse=True)
 
@@ -257,9 +261,10 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
                 _taken(called if key else "")
                 return same
             if same is not None:
-                (here / f"{note.mark}.read").unlink(missing_ok=True)
+                for what in ("read", "asked", "back"):
+                    (here / f"{note.mark}.{what}").unlink(missing_ok=True)
         data = asdict(note)
-        del data["read"], data["away"], data["asked"], data["press"]
+        del data["read"], data["away"], data["asked"], data["press"], data["back"]
         config.write_json(f"{FOLDER}/{note.id}.json", data)
         _taken(called if key and note.id != called else "")
         with contextlib.suppress(OSError):
@@ -274,11 +279,12 @@ SINCE = "since"  # a file of the folder: when the first tabmancer with an inbox 
 _done: set[tuple[str, str]] = set()  # (folder, key): made into a note by this process, or known to be none
 
 
-def take(sessions: Iterable[Session], whose: Whose) -> None:
+def take(sessions: Iterable[Session], whose: Whose, team_states: Mapping[str, TeamState] | None = None) -> None:
     """Notes of what these sessions have for you: the lines they left (asks.left), and what a turn ended with asks of you
     (asks.wanted), of the open ones whose turns end for you. Nothing from before there was an inbox, or from more than
     KEEP ago. What a turn asked is dealt with once you write to that session, or its next turn asks something else.
-    OSError: some could not be kept; the next reading tries them again."""
+    And the needs left on purpose that you have answered in a tab since are put away (_settle; team_states: whose lead asks for
+    whom). OSError: some could not be kept; the next reading tries them again."""
     sessions, here = list(sessions), str(folder())
     fresh = [s for s in sessions if any((here, row[0]) not in _done for row in s.for_you)]
     try:
@@ -311,6 +317,98 @@ def take(sessions: Iterable[Session], whose: Whose) -> None:
                     kept.append(note)
                     _mark([one for one in before if not one.away], "read", "away")
             _done.add((here, key))
+    _settle([note for note in kept if note.left and note.kind == NEEDS], {s.session_id: s for s in sessions}, team_states or {})
+
+
+_unlike: set[tuple[str, str, str]] = set()  # (folder, Note.mark, a row's key): looked at, and not the answer to that note
+
+
+def _settle(needs: list[Note], sessions: Mapping[str, Session], team_states: Mapping[str, TeamState]) -> None:
+    """Of the needs left on purpose: those you answered in their tab, or their lead's, are put away, and those told anew;
+    those asked for by a button are put away or wait again as their session says (asks.settled)."""
+    waiting = [note for note in needs if not note.away]
+    if not waiting:
+        return
+    if len(_unlike) > 50_000:
+        _unlike.clear()
+    after = went_on(sessions.values()) if any(
+        note.session_id not in sessions or sessions[note.session_id].exit.value != "running" for note in waiting) else {}
+    for note in waiting:
+        state = team_states.get(note.team) if note.team else None
+        lead = state.sessions.get(state.team.lead.name) if state is not None and state.team.lead is not None else None
+        own = {s.session_id: s for s in (sessions.get(note.session_id), now_at(note, sessions, team_states, after)) if s is not None}
+        others = [] if lead is None or lead.session_id in own else [sessions.get(lead.session_id, lead)]
+        if note.press and not note.back and (said := _dealt_with(note, [*own.values(), *others])) is not None:
+            if said:
+                _mark([note], "read", "away")  # what cannot be marked now is at the next reading
+                continue
+            if note.asked:
+                _asked_no_more([note])
+        if not note.back and (_told_anew(note, needs, own, lead) or _answered(note, waiting, own, others)) and not _mark([note], "read", "away"):
+            _unlike.clear()  # looked at again at the next reading
+
+
+def _dealt_with(note: Note, sessions: list[Session]) -> bool | None:
+    """What came of a note asked for by a button: True: its session says it is settled; False: its turn is over without
+    that, or its tab was closed; None: nothing yet."""
+    from . import handover
+
+    press, number, *decides = note.press.split()
+    heard = None
+    for session in sessions:
+        latest = ""  # the message of this inbox that reached it last: what a line without an id is of
+        for _key, _at, kind, words in session.answers:
+            if kind == "heard":
+                latest = words
+                heard = session if words == press else heard
+            elif kind == "settled":
+                called, _, numbers = words.partition(" ")
+                if (called or latest) == press and number in numbers.split(",") and not (decides and asks.yours_alone(note.words)):
+                    return True
+    if heard is None:
+        return None if any(s.exit.value == "running" for s in sessions) else False
+    if heard.exit.value != "running":
+        return False
+    # an open one that stopped at a limit or an error only says that it is idle, which it may do a moment before it begins
+    over = heard.turn_over or heard.status.value in ("limit", "error", "dropped") or (
+        heard.live_state.lower() in handover.IDLE and time.time() - heard.last_active.timestamp() > SETTLES)
+    asks_you = any(not left for *_, left in heard.for_you)  # at the turn's end, as one without a dialog does: you answer it yet
+    return False if over and not asks_you else None
+
+
+def _told_anew(note: Note, needs: list[Note], own: Mapping[str, Session], lead: Session | None) -> bool:
+    by = {*own, note.session_id} | ({lead.session_id} if lead is not None else set())
+    return any(one.at > note.at and one.session_id in by and _first_look(note, one.mark) and settle.told_anew(note.words, one.words)
+               for one in needs)
+
+
+def _answered(note: Note, waiting: list[Note], own: Mapping[str, Session], others: list[Session]) -> bool:
+    from .hourtrace import ours
+
+    for session in own.values():
+        typed = 0
+        for key, at, kind, words in session.answers:
+            if at <= note.at or kind not in ("dialog", "typed", "replied") or kind != "dialog" and ours(words):
+                continue
+            typed += 1
+            if not _first_look(note, key):
+                continue
+            if kind == "dialog" and settle.by_dialog(note.words, words):
+                return True
+            alone = kind == "typed" and typed == 1 and not any(
+                one is not note and one.session_id == note.session_id and one.at < at for one in waiting)
+            if kind != "dialog" and settle.by_words(note.words, words, alone):
+                return True
+    return any(kind == "dialog" and at > note.at and _first_look(note, key) and settle.by_dialog(note.words, words)
+               for session in others for key, at, kind, words in session.answers)
+
+
+def _first_look(note: Note, key: str) -> bool:
+    one = str(folder()), note.mark, key
+    if one in _unlike:
+        return False
+    _unlike.add(one)
+    return True
 
 
 def went_on(sessions: Iterable[Session]) -> dict[str, list[Session]]:
@@ -413,7 +511,7 @@ def _tidy(kept: list[Note], new: Note) -> None:
         one = known.get(name[1])
         with contextlib.suppress(OSError):
             age = now - entry.stat().st_mtime
-            if entry.name.endswith((".read", ".away", ".asked")):
+            if entry.name.endswith((".read", ".away", ".asked", ".back")):
                 if name[1] not in there or one is not None and entry.name.rpartition(".")[0] != one.mark:
                     os.unlink(entry.path)  # its note is gone, or has newer words
                 elif one is not None and entry.name.endswith(".away") and age > KEEP:
@@ -482,10 +580,14 @@ def put_away(ids: Iterable[str]) -> bool:
 
 
 def bring_back(ids: Iterable[str]) -> bool:
-    done = True
-    for note in _those(ids):
+    """They wait for you again, and stay until you put them away yourself."""
+    those = _those(ids)
+    done = _asked_no_more(those)
+    for note in those:
         try:
             (folder() / f"{note.mark}.away").unlink(missing_ok=True)
+            if note.left:
+                (folder() / f"{note.mark}.back").touch()
         except OSError:
             done = False
     return done
@@ -499,6 +601,7 @@ def mark_asked(press: Press) -> bool:
         path = folder() / f"{mark}.asked"
         try:
             if (folder() / f"{mark.partition('.')[0]}.json").exists():
+                (folder() / f"{mark}.back").unlink(missing_ok=True)
                 path.write_text(f"{press.id} {number}{' decide' * press.decides}", encoding="utf-8")
         except OSError:
             done = False

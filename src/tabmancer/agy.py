@@ -39,6 +39,7 @@ from .sessions import (
     command_beside,
     command_words,
     commits,
+    dialog_questions,
     keep_warm_seconds,
     letters,
     question_words,
@@ -240,7 +241,8 @@ class _Transcript:
         self.stop = 0  # bytes read, always at the end of a record
         self.tail = b""
         self.info: dict = {"started": None, "model": "", "context": 0, "first_prompt": "", "last_prompt": "",
-                           "last_reply": "", "tag": "", "committed": None, "picture": False, "asked_at": None, "left": []}
+                           "last_reply": "", "tag": "", "committed": None, "picture": False, "asked_at": None, "left": [],
+                           "answers": []}
         self.tasks: dict[str, tuple[datetime | None, str]] = {}
         self.listens: dict[str, tuple[datetime | None, str]] = {}
         self.files: list[str] = []
@@ -288,6 +290,7 @@ class _Transcript:
         if rtype in RESULT_RECORDS:
             if self.committed(str(record.get("content") or "")):
                 info["committed"] = self.replied
+            self.heard(record, when)
             self.results += 1
         elif rtype == "USER_INPUT":
             self.calls, self.results = [], 0  # what was cut off never gets its result
@@ -297,6 +300,8 @@ class _Transcript:
                     info["first_prompt"] = info["first_prompt"] or text
                     info["tag"] = info["tag"] or team_tag(text)
                     info["last_prompt"] = text
+                    if when:
+                        self.answered(asks.said_rows(str(record.get("created_at")), when.timestamp(), text, self.ends[2] if self.ends else ""))
                     info["picture"], info["asked_at"] = _with_picture(record), when
                     self.events.append({"kind": "you", "at": when or datetime.now(), "text": text, "picture": info["picture"]})
         elif rtype == "PLANNER_RESPONSE":
@@ -309,6 +314,7 @@ class _Transcript:
             self.ends = (str(record.get("created_at")), when.timestamp(), said) if said and when else None
             if self.ends:
                 info["left"] = [*info["left"], *asks.rows(*self.ends)][-asks.ROWS:]
+                self.answered(asks.settled_rows(*self.ends))
             calls = record.get("tool_calls") if isinstance(record.get("tool_calls"), list) else []
             self.last_had_tools = bool(calls)
             self.calls, self.results, self.replied = [call if isinstance(call, dict) else {} for call in calls], 0, when
@@ -318,6 +324,20 @@ class _Transcript:
                     target = _parse_arg_string(args.get("Path") or args.get("TargetFile") or args.get("path"))
                     if target and target not in self.files:
                         self.files.append(target)
+
+    def answered(self, rows: list[list]) -> None:
+        if rows:
+            self.info["answers"] = [*self.info["answers"], *rows][-asks.ROWS:]
+
+    def heard(self, record: dict, when: datetime | None) -> None:
+        """The result of the call at work: your answer to its question, or a message of the inbox's off the team's bus."""
+        content, key = str(record.get("content") or ""), str(record.get("created_at"))
+        if when is None:
+            return
+        if asks.FROM_INBOX in content:
+            self.answered(asks.said_rows(key, when.timestamp(), content))
+        elif self.asked():
+            self.answered(asks.result_rows(key, when.timestamp(), dialog_questions(self.question()), content))
 
     def committed(self, result: str) -> bool:
         """Whether this result of the call at work is of a git commit that ended with no error. One sent to the
@@ -349,16 +369,19 @@ class _Transcript:
     def asked(self) -> str:
         """The question put to you with no answer yet, in short: the call at work is agy's ask_question. Its plans
         are not one: agy leaves plan mode by itself (76 of 76 went on within 4 seconds, on 2026-12-24)."""
-        if self.results >= len(self.calls):
-            return ""
-        call = self.calls[self.results]
+        call = self.calls[self.results] if self.results < len(self.calls) else {}
+        return question_words(questions_asked(str(call.get("name") or "").strip(), self.question()))
+
+    def question(self) -> dict:
+        """What the call at work is given, for one that asks."""
+        call = self.calls[self.results] if self.results < len(self.calls) else {}
         args = dict(call["args"]) if isinstance(call.get("args"), dict) else {}
         if isinstance(args.get("questions"), str):  # some of agy's arguments are JSON in a string
             try:
                 args["questions"] = json.loads(args["questions"])
             except ValueError:
                 args = {}
-        return question_words(questions_asked(str(call.get("name") or "").strip(), args))
+        return args
 
     def since(self) -> datetime | None:
         """When it began to wait for you, where its records say so: it asks, or its last reply runs nothing more. One
@@ -1301,8 +1324,9 @@ def _refresh_live_fields(session: Session) -> dict:
             closing = str(meta.get("closing") or "")
             if closing and closing != session.closing:
                 updates["closing"] = closing
-            if (for_you := _for_you(session.session_id, meta)) != session.for_you:
-                updates["for_you"] = for_you
+            for what in ("for_you", "answers"):
+                if (rows := _for_you(session.session_id, meta, what)) != getattr(session, what):
+                    updates[what] = rows
             ran = list(meta.get("ran") or ())
             if ran and ran != session.ran:
                 updates["ran"] = ran
@@ -1587,6 +1611,7 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
         last_reply=_shorten(meta.get("last_reply") or "", 400),
         closing=str(meta.get("closing") or ""),
         for_you=_for_you(sid, meta),
+        answers=_for_you(sid, meta, "answers"),
         ran=list(meta.get("ran") or ()),
         asked=str(meta.get("asked") or ""),
         since=meta.get("since"),
@@ -1609,9 +1634,9 @@ def _session_from_row(row: dict, *, opened: set[str] | None = None,
     return with_live_state(session, opened=opened, processes=processes)
 
 
-def _for_you(sid: str, meta: dict) -> list[list]:
-    """Session.for_you: a reply's time is its own in its conversation only."""
-    return [[f"{sid}:{key}", *rest] for key, *rest in meta.get("for_you") or ()]
+def _for_you(sid: str, meta: dict, what: str = "for_you") -> list[list]:
+    """Session.for_you or .answers: a reply's time is its own in its conversation only."""
+    return [[f"{sid}:{key}", *rest] for key, *rest in meta.get(what) or ()]
 
 
 def find(days: float = 14) -> list[Session]:
