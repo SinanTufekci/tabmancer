@@ -195,7 +195,7 @@ def login_environment(place: str) -> tuple[tuple[str, str], ...]:
 
 def _start(argv: list[str]) -> bool:
     """Start a program on its own, its output kept out of the terminal Claude Code draws in."""
-    detached = {"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} \
+    detached = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} \
         if sys.platform == "win32" else {"start_new_session": True}
     try:
         subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,

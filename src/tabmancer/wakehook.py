@@ -226,7 +226,7 @@ def look_for_the_turn(team: str, member: str, session: str, ids: list[str]) -> N
     """Start the process that outlives this one, and marks the messages read once the woken turn has begun."""
     from tabmancer import teambus
 
-    flags = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+    flags = ({"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
              else {"start_new_session": True})
     with contextlib.suppress(OSError):  # not started: unread, so handed over again rather than lost
         subprocess.Popen([teambus.console_python(), "-I", str(Path(__file__).resolve()), TAKEN,

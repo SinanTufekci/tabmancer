@@ -121,6 +121,14 @@ def test_two_notes_of_one_matter():
     assert not asks.same_matter("Bunun için hangisini istersin?", "Yayın için hangi günü istersin?")
 
 
+def test_what_it_lacks_is_said_of_the_sentence_before():
+    """As Haiku ended a job whose price list was nowhere (2026-12-30): in its first lines, with no question at all."""
+    reply = "The page stands.\n\nMenü hazır, ama fiyatlar eksik. Bunlar için bilgiye ihtiyacım var.\n\n" + "\n".join(f"- point {n}" for n in range(12))
+    assert asks.wanted(reply) == "Menü hazır, ama fiyatlar eksik. Bunlar için bilgiye ihtiyacım var."
+    for none in ("Bunun için başka bilgiye ihtiyacım yok.", "Bir araca daha ihtiyacım var.", "Betiğin bu bilgiye ihtiyacı var."):
+        assert asks.wanted(f"Bitti. {none}") == ""
+
+
 def test_what_a_session_is_told_can_stand_on_a_command_line():
     for words in (asks.TOLD, asks.TOLD_MEMBER, asks.TOLD_BEFORE):
         assert not set(words) & set("\"';%&|<>^`$\n") and len(words) < 545
