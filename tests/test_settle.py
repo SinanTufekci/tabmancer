@@ -113,6 +113,29 @@ def test_a_choice_with_its_reasons_is_one_ask(note):
     assert len(settle.asks_in(note)) == 1
 
 
+# what Sonnet left in a try on 2026-12-30: all it needed, then what was open after its dialog, then that once more
+FIRST = ("Fırın sitesi için fiyat listeniz (ürün adları ve fiyatlar; buraya yapıştırın), fırının gerçek adı (şimdilik 'Mahalle Fırını' yazıyor), "
+         "adres mi harita mı kararınız ve açık adres; ayrıca ana renk ve yazı tipi için onayınız gerekiyor.")
+THEN = "Fırın sitesini bitirmek için tek mesajda şunları yazın: ürün adları ve fiyatları, fırının gerçek adı, açık adresi."
+AGAIN = "Fırın sitesini bitirmek için ürün adları ve fiyatları, fırının gerçek adı ve açık adresi gerekiyor."
+
+
+def test_what_is_open_still_and_said_again_is_one_note():
+    dialogs = [("dialog", "Adres/harita\nSayfanın altında adres mi olsun, harita mı?\nAdres (Önerilen)", False),
+               ("dialog", "Ana renk\nSitenin ana rengi ne olsun?\nSıcak kahverengi (Önerilen)", False),
+               ("dialog", "Yazı tipi\nSayfada yazı tipi ne olsun?\nKarışık (Önerilen)", False)]
+    assert settle.told_anew(THEN, AGAIN)
+    assert settle.answered(FIRST, [*dialogs, ("told", THEN, False)])
+    assert not settle.answered(FIRST, dialogs) and not settle.answered(FIRST, [*dialogs[1:], ("told", "Fırının gerçek adı nedir?", False)])
+    assert not settle.answered("Which icon, A or B?", [("told", "Which icon for the phone, A or B?", False)])
+
+
+@pytest.mark.parametrize("older, newer", [("Shall the price be shown with tax?", "Shall the price be shown, not with tax?"),
+                                          ("The key for the test shop is missing.", "The key for the live shop is missing.")])
+def test_a_no_or_another_word_makes_another_matter(older, newer):
+    assert not settle.told_anew(older, newer) and not settle.told_anew(newer, older)
+
+
 def test_one_that_says_half_of_it_anew_does_not_replace_it():
     both = "May a guest pay without an account? And which colour for the cart button?"
     assert not settle.told_anew(both, "Before the release: may a guest really pay without an account, or not?")
