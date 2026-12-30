@@ -122,8 +122,9 @@ def test_two_notes_of_one_matter():
 
 
 def test_what_a_session_is_told_can_stand_on_a_command_line():
-    assert not set(asks.TOLD) & set("\"';%&|<>^`$\n") and len(asks.TOLD) < 520
-    assert asks.left(asks.TOLD) == [] and asks.MARK in asks.TOLD
+    for words in (asks.TOLD, asks.TOLD_MEMBER, asks.TOLD_BEFORE):
+        assert not set(words) & set("\"';%&|<>^`$\n") and len(words) < 545
+        assert asks.left(words) == [] and asks.MARK in words
 
 
 @pytest.mark.parametrize("piece", ["a. ", "*", "[", "- ", "a\n", "_a", "[inbox needs] a b\n", "you ", "i need ", "'a ", "mi ", "Shall I? ", "senden "])

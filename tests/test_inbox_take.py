@@ -210,7 +210,10 @@ def test_a_session_you_open_is_told_and_one_with_its_own_words_is_left_as_it_is(
 def test_a_member_has_it_in_its_role(tmp_path, cli):
     members = [teams.Member("lead", lead=True), teams.Member("api", "endpoints", cli=cli)]
     team = teams.Team("shop", str(tmp_path), "Sell more.", members)
-    assert all(teams.role(team, member).count(asks.TOLD) == 1 for member in members)
+    lead, api = (teams.role(team, member) for member in members)
+    assert lead.count(asks.TOLD) == 1 and api.count("goes to shop-lead, who asks them") == 1 and asks.TOLD not in api
+    peers = teams.Team("duo", str(tmp_path), "Sell more.", [teams.Member("one", cli=cli), teams.Member("two", cli=cli)])
+    assert all(teams.role(peers, member).count(asks.TOLD) == 1 for member in peers.members)
 
 
 def test_whose_turns_end_for_you(monkeypatch):
@@ -256,6 +259,24 @@ def test_opening_a_session_again_never_costs_it_its_warm_cache(tmp_path, prompts
     assert ("--append-system-prompt-file" in given) is told and "--settings" in given
 
 
+@pytest.mark.parametrize("ago", [60, COLD])
+def test_one_told_in_the_former_words_hears_them_again_while_its_cache_is_warm(tmp_path, ago):
+    """He opens whole teams again within the hour: other words would have all they said written into the cache anew."""
+    session = used(tmp_path, f"Your role. {asks.TOLD_BEFORE}", ago=ago)
+    lead, api = teams.Member("lead", lead=True), teams.Member("api", "endpoints")
+    team = teams.Team("shop", str(tmp_path), "Sell more.", [lead, api])
+
+    def given(launched):
+        return Path(launched.options[launched.options.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
+
+    alone = given(launch._answerable(Launch("t", session.cwd, Mode.RESUME, session.session_id)))
+    member = given(teams.launch(team, api, resume=session))
+    warm = ago == 60
+    assert alone == (asks.TOLD_BEFORE if warm else asks.TOLD)
+    assert member == teams.role(team, api, asks.TOLD_BEFORE if warm else None)
+    assert inbox.told_file().read_text(encoding="utf-8") == asks.TOLD  # a new one opened at the same time has the new ones
+
+
 @pytest.mark.parametrize(("prompts", "ago", "told"), [(("Your role.",), 60, False), ((f"Your role. {asks.TOLD}",), 60, True), (("Your role.",), COLD, True)])
 def test_nor_a_member_whose_role_would_change(tmp_path, monkeypatch, prompts, ago, told):
     session = used(tmp_path, *prompts, ago=ago)
@@ -266,11 +287,12 @@ def test_nor_a_member_whose_role_would_change(tmp_path, monkeypatch, prompts, ag
         return Path(launched.options[launched.options.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
 
     said = role_given(teams.launch(team, api, resume=session))
-    assert (asks.TOLD in said) is told and said == teams.role(team, api, told)
+    words = teams.note_words(team, api)
+    assert (words in said) is told and said == teams.role(team, api, None if told else "")
     monkeypatch.setattr(teams, "member_of", lambda *a: (team, api))
     listed = teams.as_member(session, Launch("t", session.cwd, Mode.RESUME, session.session_id), {})
     assert role_given(launch._answerable(listed)) == said  # from the list, and not told a second way
-    assert asks.TOLD in role_given(teams.launch(team, api))  # a fresh one is
+    assert words in role_given(teams.launch(team, api))  # a fresh one is
 
 
 def test_a_transcript_that_cannot_be_read_tells_nothing(tmp_path, monkeypatch):
