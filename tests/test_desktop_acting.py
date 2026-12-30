@@ -47,6 +47,7 @@ from tabmancer.config import merge_json
 from tabmancer.desktop import frame, front, main
 from tabmancer.desktop.limit import LimitDialog
 from tabmancer.desktop.shows import demo as told
+from tabmancer.sessions import Exit, Status
 
 HOUR = 3_600_000  # a poll timer this slow never reads by itself in a test: read() does
 
@@ -233,14 +234,14 @@ def test_the_desktop_note_goes_only_from_the_window_that_acts_and_never_while_yo
     shown.showNormal()
 
 
-def test_the_plan_limits_it_reads_are_recorded_and_each_reading_said(qapp, window, monkeypatch):
+def test_the_plan_limits_it_reads_are_recorded_and_one_near_is_said_once(qapp, window, monkeypatch):
     recorded = []
     monkeypatch.setattr(usage, "record", lambda limits, now=None, account="": recorded.append(list(limits)))
-    near = [usage.Limit("session", 91, datetime.now() + timedelta(hours=1), "")]
+    near = [usage.Limit("week", 91, datetime.now() + timedelta(days=3), "")]
     monkeypatch.setattr(usage, "read_usage", lambda: list(near))
     shown = window()
     assert shown.store.acts and shown.snap.limits == near and recorded == [near] and shown.snap.limits_read == 1
-    careful = "Careful: session limit at 91%"
+    careful = "Careful: week limit at 91%"
     assert careful in said(shown)
     shown.front.waiting.clear()
     shown.say("something else", 1)
@@ -249,7 +250,7 @@ def test_the_plan_limits_it_reads_are_recorded_and_each_reading_said(qapp, windo
     shown.front.refresh_usage()  # signed in with another account: read again at once
     until(qapp, lambda: not shown.waiting)
     read(qapp, shown)
-    assert shown.snap.limits_read == 2 and recorded == [near, near] and careful in said(shown)
+    assert shown.snap.limits_read == 2 and recorded == [near, near] and careful not in said(shown)
 
 
 def test_a_window_that_watches_records_no_plan_limit(qapp, window, monkeypatch):
@@ -307,3 +308,26 @@ def test_c_where_the_window_acts_keeps_the_sessions_to_continue_itself_and_conti
     assert set(store.read_armed()) == ids - {first.session_id}
     shown.continue_chosen(asked.asked, "now", [stopped[1].session_id])
     assert store.read_armed() == {} and not any(main.STAYS_ARMED.split("}")[1] in w for w in said(shown))
+
+
+def test_bit_goes_to_look_once_a_limit_and_at_each_lost_connection(qapp, window, monkeypatch):
+    shown = window()
+    looked = []
+    monkeypatch.setattr(shown.pet, "stopped", lambda where, session="": looked.append(session))
+    first, second, third = [s for s in shown.snap.sessions.values() if s.exit is Exit.RUNNING and not s.resets][:3]
+    lifts = datetime.now() + timedelta(days=2)
+
+    def turn(session, **now):
+        sessions = {**shown.snap.sessions, session.session_id: replace(session, **now)}
+        shown.take(shown.store, replace(shown.snap, sessions=sessions), False, "")
+
+    def limit(session):
+        turn(session, live_state="busy", resets=None)
+        turn(session, live_state="idle", resets=lifts, status=Status.LIMIT)
+    limit(first)
+    limit(second)
+    limit(first)
+    assert looked == [first.session_id]
+    turn(third, live_state="busy", resets=None)
+    turn(third, exit=Exit.KILLED, live_state="", resets=None, status=Status.DROPPED)
+    assert looked == [first.session_id, third.session_id]

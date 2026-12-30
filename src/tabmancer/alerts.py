@@ -3,9 +3,9 @@
 Two looks at the sessions, a poll apart, come to events: one turned to need you or finished its
 reply, one stopped at a usage limit, one whose model fell back by itself, one whose context grew
 crowded (once a session), and a team's new messages. Beside them: the ones a limit stopped (once a
-session), Claude Code signed in with another account, sessions opened a while ago that never came
+limit), Claude Code signed in with another account, sessions opened a while ago that never came
 up, the messages waiting to be typed into a member's tab, the daily `claude update`; idle background
-sessions, the week's Wrapped, a newer tabmancer, a plan limit nearly full and agy's models out. Each event
+sessions, the week's Wrapped, a newer tabmancer, a plan limit nearly full (twice a limit at most) and agy's models out. Each event
 carries what to say (a note), what Bit does, whether the bell rings and whether it goes into the
 desktop toast; the terminal dashboard (app.py) shows them as it always did, and a desktop window can
 show the same. The words are returned as data, with a tone where Bit colours them ('amber', 'red',
@@ -21,6 +21,7 @@ from datetime import datetime
 
 from . import __version__, claudeupdate, context, handover, typein, updates, viewmodel, wrapdays, wrapped
 from .actions import Note, Told, back_words, came_up_missing, limit_say
+from .limitsaid import LimitsSaid
 from .sessions import Exit, Session, Status
 from .tokens import duration, human
 
@@ -29,14 +30,14 @@ DONE = "done"                # was working, now waits for your next message
 LIMIT = "limit"              # was working, now stopped at a usage limit (the toast says so)
 FELL_BACK = "fell-back"      # another model took over by itself
 CROWDED = "crowded"          # its context passed the handover point (once a session)
-STOPPED = "stopped"          # Bit names the ones a usage limit stopped (once a session)
+STOPPED = "stopped"          # Bit names the ones a usage limit stopped (once a limit)
 SIGNED_IN = "signed-in"      # Claude Code is signed in with another account now
 NOT_UP = "not-up"            # opened a while ago from here, never seen open
 TEAM_MESSAGE = "team-message"  # one member told another something
 IDLE = "idle"                # background sessions sit idle (once a dashboard)
 WRAPPED = "wrapped"          # the week is ready as a card (on your day from noon, once a week)
 NEWER = "newer"              # a newer tabmancer is out (once a version)
-LIMIT_NEAR = "limit-near"    # a plan limit at 85% or more (each reading)
+LIMIT_NEAR = "limit-near"    # a plan limit past 85%, then past 95% (once each)
 AGY_OUT = "agy-out"          # every agy model in the chain is out (once until it is back)
 BACK = "back"                # sessions stopped at a limit went on (c, or the limit lifted)
 HANDED = "handed"            # a session or a team handed over: its fresh one opened
@@ -191,7 +192,7 @@ def toast_words(turned: list[Session], others_note: Callable[[datetime | None], 
 
 def stopped_event(stopped: list[Session], others_for: Callable[[datetime], str],
                   now: datetime | None = None) -> Event:
-    """Once per session, what Bit says of the ones a usage limit stopped (actions.limit_say)."""
+    """What Bit says of the ones a usage limit stopped (actions.limit_say): once a limit (limitsaid)."""
     said = limit_say(stopped, others_for, now)
     return Event(STOPPED, bit=Bit("react" if said.mood else "say", said.words, said.mood, seconds=said.seconds),
                  once_keys=tuple(s.session_id for s in stopped))
@@ -363,14 +364,16 @@ def newer_event(version: str, command: str) -> Event:
                  bit=Bit("say", f"tabmancer {version} is out!", tone="green", seconds=8))
 
 
-def usage_events(limits: list, bar: dict, told_agy_out: datetime | None) -> tuple[list[Event], datetime | None]:
+def usage_events(limits: list, bar: dict, told_agy_out: datetime | None, told: LimitsSaid | None = None, account: str = "",
+                 now: datetime | None = None) -> tuple[list[Event], datetime | None]:
     """A plan reading's words (limits: usage.Limit; bar: agy's chain, agy.bar_view, {} without agy): a
-    limit at 85% or more, each reading; every agy model out, said once until it is back. And the
+    limit past 85% and past 95%, once each (told: what was said of each; account: whose reading it is), and at 100%
+    nothing: the sessions it stops tell that; every agy model out, said once until it is back. And the
     time it is back, as told now."""
     out: list[Event] = []
-    full = [lim for lim in limits if lim.percent >= 85]
-    if full:
-        worst = max(full, key=lambda lim: lim.percent)
+    near = (told if told is not None else LimitsSaid()).near(limits, account, now or datetime.now())
+    if near:
+        worst = max(near, key=lambda lim: lim.percent)
         out.append(Event(LIMIT_NEAR, bit=Bit("worry", f"Careful: {worst.label} limit at {worst.percent}%", tone="red")))
     back = bar.get("all_out")
     if back is not None and back != told_agy_out:

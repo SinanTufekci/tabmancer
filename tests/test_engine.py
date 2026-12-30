@@ -557,7 +557,7 @@ A = accounts.Account("claude", "a@example.com", "Max 5x", "acc-a", "org-a", "", 
 B = accounts.Account("claude", "b@example.com", "Pro", "acc-b", "org-b", "", "claude_max")
 
 
-def test_a_limit_near_said_each_reading_and_agy_out_once_until_back():
+def test_a_limit_near_said_once_past_each_step_and_agy_out_once_until_back():
     front = Front()
     eng = made(front)
     near = [usage.Limit("session", 90, None, "")]
@@ -568,8 +568,7 @@ def test_a_limit_near_said_each_reading_and_agy_out_once_until_back():
     eng.usage([], out)  # said already
     eng.usage([], {})  # back
     eng.usage([], out)
-    assert [call[1].kind for call in front.calls] == [alerts.LIMIT_NEAR, alerts.LIMIT_NEAR, alerts.AGY_OUT,
-                                                       alerts.AGY_OUT]
+    assert [call[1].kind for call in front.calls] == [alerts.LIMIT_NEAR, alerts.AGY_OUT, alerts.AGY_OUT]
     assert eng.state.told_agy_out == out["all_out"]
 
 
