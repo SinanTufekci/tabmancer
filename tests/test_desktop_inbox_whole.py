@@ -404,7 +404,7 @@ def test_the_classic_panels_have_no_inbox_and_show_no_note_beside_your_ring(qapp
     win.apply_workspace("canvas", save=False)
     assert win.canvas.size() == win.size() and not space.isHidden()  # it stood empty here till the window was resized
     read(qapp, win)
-    assert space.isVisible() and len(space.notes) == 2 and len(win.inbox.callers()) == 2
+    assert space.isVisible() and len(space.notes) == 2 and win.inbox.callers() == [member(win, "lead").session_id]  # one row
     says(member(win, "lead"), "[inbox needs] Shall it go out today?", works_on=True)
     read(qapp, win)
     flown = [going.a for going in space.flows.going if going.note]
