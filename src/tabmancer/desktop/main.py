@@ -1528,6 +1528,7 @@ class MainWindow(QMainWindow):
             self.preselected = set(self.selected)
         listed = snap.sessions.keys()
         self.selected, self.preselected = self.selected & listed, self.preselected & listed
+        down = self.newly_down(before, snap)
         self.front.live(snap)  # what changed is said and lit, one open after all unticked (Engine.live)
         for session_id in () if starting else noted:
             self.note_calls_bit(session_id)
@@ -1535,7 +1536,8 @@ class MainWindow(QMainWindow):
         self.tell_bit()
         new = self.pet.set_questions(asked, {s.session_id for s in snap.sessions.values() if s.exit is Exit.RUNNING},
                                      self.spot_of)
-        for session_id in bitpet.stopped(before.sessions, snap.sessions, snap.hidden) if before is not None else ():
+        self.engine.limit_seen(s for s in map(snap.sessions.get, down) if VM.at_limit(s))
+        for session_id in down:
             self.pet.stopped(partial(self.spot_of, session_id), session_id)
             if self.peek is not None:
                 self.peek.stopped(snap.sessions[session_id])
@@ -1544,7 +1546,7 @@ class MainWindow(QMainWindow):
             words = self.front.question_of(new[0]) if len(new) == 1 else f"{len(asked)} are asking you"
             if (self.pet.speech or ("",))[0] != words:  # not said yet: the note of one that was at work says it
                 self.say(words, 10, kind=bitsays.NEEDS, spoken=self.spoken_of(new if len(new) == 1 else asked))
-        if snap.limits_read != self.limits_read:  # a new plan reading: Bit on a limit at 85%, every agy model out
+        if snap.limits_read != self.limits_read:  # a new plan reading: Bit on a limit filling up, every agy model out
             self.limits_read = snap.limits_read
             self.engine.usage(snap.limits, snap.agy_bar)
         self.show_top()
@@ -1574,6 +1576,15 @@ class MainWindow(QMainWindow):
         if not more and self.timer.isActive():
             frame.collector().loaded()
             frame.collector().quiet(self.moment())
+
+    def newly_down(self, before: DashSnapshot | None, snap: DashSnapshot) -> list[str]:
+        """The sessions Bit goes to look at, worried: each that lost its connection since, and of those stopped at a usage
+        limit the first, once a limit (Engine.limit_news)."""
+        if before is None:
+            return []
+        down = [snap.sessions[sid] for sid in bitpet.stopped(before.sessions, snap.sessions, snap.hidden)]
+        news = self.engine.limit_news(s for s in down if VM.at_limit(s))
+        return [s.session_id for s in down if s.session_id in news or not VM.at_limit(s)]
 
     def moment(self) -> int:
         """For what holds the window up a moment (frame.Collector): out of sight, or behind another window or untouched for half

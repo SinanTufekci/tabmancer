@@ -130,7 +130,7 @@ def test_the_toast_words():
 def test_stopped_and_signed_in_are_bits():
     stopped = alerts.stopped_event([s("a", "idle", resets=LATER), s("b", "idle", resets=LATER)], lambda _: "")
     assert stopped.kind == alerts.STOPPED and stopped.once_keys == ("a", "b") and stopped.note is None
-    assert stopped.bit.how == "say" and stopped.bit.words.startswith("shop: limit until ") and stopped.bit.seconds == 10
+    assert stopped.bit.how == "say" and stopped.bit.words.startswith("2 sessions: limit until ") and stopped.bit.seconds == 10
     again = alerts.stopped_event([s("a", "idle", signed_in_again=True)], lambda _: "")
     assert again.bit == alerts.Bit("react", "shop: signed in again. c continues now", "lifted", seconds=10)
     assert alerts.signed_in_event(0, "me").bit == alerts.Bit("say", "Signed in as me", tone="accent", seconds=6)

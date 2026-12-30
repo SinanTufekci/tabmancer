@@ -937,8 +937,8 @@ class Say:
 
 
 def limit_say(stopped: list[Session], others_for: Callable[[datetime], str], now: datetime | None = None) -> Say:
-    """Once per session, what Bit says of the ones a usage limit stopped: until when, and that c
-    continues them (or what the other accounts offer: others_for(when it lifts))."""
+    """What Bit says of the ones a usage limit stopped: until when, how many when their projects' names do not tell, and
+    that c continues them (or what the other accounts offer: others_for(when it lifts))."""
     projects = sorted({s.project for s in stopped})
     names = ", ".join(projects[:3]) + (f" and {len(projects) - 3} more" if len(projects) > 3 else "")
 
@@ -947,6 +947,8 @@ def limit_say(stopped: list[Session], others_for: Callable[[datetime], str], now
     soon = min((free(s) for s in stopped if free(s)), default=None)
     if soon and soon > (now or datetime.now()):
         others = others_for(soon)
+        if len(stopped) > min(3, len(projects)):
+            names = f"{len(stopped)} sessions"
         return Say(f"{names}: limit until {viewmodel.lifts(soon)}. {others or 'c continues then'}",
                    seconds=12 if others else 10)
     if any(s.signed_in_again for s in stopped):

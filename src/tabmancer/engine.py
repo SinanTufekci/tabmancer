@@ -44,6 +44,7 @@ from . import (
 from .actions import Note
 from .config import UI_TRIES, Busy
 from .launch import Launch
+from .limitsaid import FULL, LIFTED, SEEN, Limit, LimitsSaid
 from .openings import Openings
 from .sessions import Exit, Session
 from .viewmodel import at_limit
@@ -301,7 +302,9 @@ class EngineState:
     full_polls: int = 0  # full live polls come back so far
     armed: dict[str, datetime] = field(default_factory=dict)  # c: session id -> when it continues (its limit lifts)
     armed_unsaved: bool = False  # the sessions to continue could not be saved, and that was said
-    told_limit: set[str] = field(default_factory=set)  # sessions Bit has said are stopped at a limit
+    told_limit: set[str] = field(default_factory=set)  # sessions stopped at a limit that Bit has told of
+    stopped_on: dict[str, str] = field(default_factory=dict)  # session id -> the account it stopped at its limit on
+    limits_said: LimitsSaid = field(default_factory=LimitsSaid)  # what was said of each limit, kept over a restart
     actor_misses: int = 0  # looks in a row that found no lock it could read (seen)
     ended: bool = False  # unmounted: what a look still under way finds is dropped (seen)
     told_alone: bool = False  # a monitor said no dashboard is open
@@ -439,8 +442,10 @@ class Engine:
                 front.hand_over(fresh, how)
                 continue
             for event in said.get(sid, []):  # fell back; stopped at a limit; needs you or done
-                if event.toast:
+                if event.toast and (event.kind != alerts.LIMIT or self.limit_news([fresh])):
                     turned.append(fresh)
+                    if event.kind == alerts.LIMIT and state.acts:
+                        self.limit_seen([fresh])
                 self.tell(event)
         if turned and state.acts:  # the one that acts sends them: a second would be a second note
             front.tell_desktop(turned)
@@ -696,25 +701,83 @@ class Engine:
             self.front.say_note(done.missed)
 
     def limits(self) -> None:
-        """Forget the sessions gone on from a limit; once per session, Bit says which ones a usage limit
-        stopped and that c continues them. On which account each stopped is kept (by the one that acts):
+        """Forget the sessions gone on from a limit; once per limit, Bit says which sessions it stopped and that c
+        continues them, and once that it lifted (say_limits). On which account each stopped is kept (by the one that acts):
         signed in with another since, it can go on (signed_in_again)."""
         state, front = self.state, self.front
         kept, at = actions.limited_now(state.sessions, accounts.limited_on(), state.signed_as, state.account,
                                        accounts.same)
         if state.sessions and state.acts:
             accounts.keep_limited(kept)
+        state.stopped_on = kept
         state.told_limit &= at
         if state.sessions and state.acts and not state.armed.keys() <= at:
             state.armed = actions.still_armed(state.armed, at)
             self.save_armed()
         front.limits_at(at)
-        stopped = actions.newly_stopped(state.sessions, at, state.told_limit, state.armed)
+        stopped = actions.newly_stopped(state.sessions, at, set(), state.armed)
         if not stopped:
             return
-        event = alerts.stopped_event(stopped, lambda soon: front.other_accounts_note(soon)[1], now=self.clock())
-        state.told_limit.update(event.once_keys)
-        front.show_bit(event.bit)
+        self.say_limits(stopped)
+
+    def limit_of(self, session: Session) -> tuple[str, datetime | None]:
+        """The limit a session stopped at: whose it is, and when it lifts."""
+        whose = (session.account_dir or (session.cli if session.cli != "claude" else "")
+                 or self.state.stopped_on.get(session.session_id) or self.state.signed_as or "")
+        return whose, session.resets
+
+    def limit_news(self, stopped: Iterable[Session]) -> list[str]:
+        """Of the sessions that just stopped at a limit, the first at each limit nothing was told of yet (their ids):
+        a desktop note, and Bit going to look, are for these alone. Asked before the engine takes the reading (live)."""
+        said = self.state.limits_said
+        said.load()
+        first: list[tuple[str, tuple[str, datetime | None]]] = []
+        for session in stopped:
+            limit = self.limit_of(session)
+            if not said.said(*limit, FULL, SEEN) and not any(Limit(*one).same(*limit) for _, one in first):
+                first.append((session.session_id, limit))
+        return [sid for sid, _ in first]
+
+    def limit_seen(self, sessions: Iterable[Session]) -> None:
+        """These sessions' limits were told of by a desktop note, or by Bit going to look."""
+        for session in sessions:
+            self.state.limits_said.note(*self.limit_of(session), SEEN)
+        self.keep_said()
+
+    def keep_said(self) -> None:
+        """What was said of the limits, saved: only by the one that acts."""
+        if self.state.acts:
+            self.state.limits_said.save(self.clock())
+
+    def say_limits(self, stopped: list[Session]) -> None:
+        """Of the sessions stopped at a limit, what was not said of their limits yet:
+        that one is full, and that it lifted, once each. One that stops later at the same limit, or again after a message
+        put it to work a moment, is marked in the list and in Space, with no word."""
+        state, said, moment = self.state, self.state.limits_said, self.clock()
+        said.load()
+        full: list[list[Session]] = []  # by limit
+        free: list[Session] = []
+        for session in stopped:
+            limit = self.limit_of(session)
+            if session.signed_in_again:  # Engine.signed_in_elsewhere says it of the ones told of
+                if session.session_id not in state.told_limit and not said.said(*limit, FULL, LIFTED):
+                    free.append(session)
+            elif session.resets is not None and session.resets > moment:
+                if said.said(*limit, FULL):
+                    continue
+                if (beside := next((these for these in full if Limit(*self.limit_of(these[0])).same(*limit)), None)) is None:
+                    full.append(beside := [])
+                beside.append(session)
+            elif not said.said(*limit, LIFTED):
+                free.append(session)
+        for these, word in (*((these, FULL) for these in full), (free, LIFTED)):
+            if these:
+                event = alerts.stopped_event(these, lambda soon: self.front.other_accounts_note(soon)[1], now=moment)
+                for session in these:
+                    said.note(*self.limit_of(session), word)
+                self.front.show_bit(event.bit)
+        state.told_limit.update(s.session_id for s in stopped)
+        self.keep_said()
 
     def load_armed(self) -> None:
         """The sessions to continue at their reset, as saved: the one that acts saves them as it continues
@@ -748,12 +811,24 @@ class Engine:
             return
         due = actions.due(self.state.armed, self.state.sessions, self.clock())
         if not due.gone:
+            self.lifted_now()
             return
         for sid in due.gone:
             del self.state.armed[sid]
         self.save_armed()
         if due.lifted:
+            for session in due.lifted:  # that they are back says it
+                self.state.limits_said.note(*self.limit_of(session), LIFTED)
+            self.keep_said()
             self.continue_these(due.lifted, True)
+
+    def lifted_now(self) -> None:
+        """A limit told full has lifted while nothing else changed: said once, of the sessions still stopped at it."""
+        state = self.state
+        over = [s for s in actions.stopped_at_limit(state.sessions) if s.session_id in state.told_limit
+                and s.session_id not in state.armed and not s.signed_in_again and s.resets <= self.clock()]
+        if over:
+            self.say_limits(over)
 
     def arm(self, session: Session) -> str | None:
         """One session to continue at its reset (the act API's continue_at_reset): why not, in a few words,
@@ -915,9 +990,13 @@ class Engine:
     # --- the plan limits, who is signed in, what a team said ---------------------------------------------
 
     def usage(self, limits: list[usage.Limit], bar: dict) -> None:
-        """A plan reading (bar: agy's chain, agy.bar_view, {} without agy): a limit at 85% or more, Bit
-        mentions each reading; every agy model out, once until it is back."""
-        said, self.state.told_agy_out = alerts.usage_events(limits, bar, self.state.told_agy_out)
+        """A plan reading (bar: agy's chain, agy.bar_view, {} without agy): a limit past 85% and past 95%, Bit
+        mentions once each; every agy model out, once until it is back."""
+        state = self.state
+        state.limits_said.load()
+        said, state.told_agy_out = alerts.usage_events(limits, bar, state.told_agy_out, state.limits_said,
+                                                       state.signed_as or "", self.clock())
+        self.keep_said()
         for event in said:
             self.tell(event)
 

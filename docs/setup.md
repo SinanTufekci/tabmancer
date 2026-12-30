@@ -191,7 +191,7 @@ dashboard opens in Terminal on macOS, and on Linux in the first terminal found
 ## Desktop notifications
 
 While the dashboard is open, a session that stops working and waits for you (or stops at
-a usage limit) is also told by a desktop notification, unless you are looking at the
+a usage limit, once for each limit) is also told by a desktop notification, unless you are looking at the
 dashboard. Several at once come as one notification.
 
 On Windows a Windows toast shows it (it says it comes from Windows PowerShell, whose app id
@@ -391,7 +391,8 @@ It talks in a bubble beside it:
 - It greets you, saying how many sessions were open at the last shutdown.
 - It cheers with confetti when a session finishes ("web-app is done!"), or dances, or spins.
 - It throws red sparks when one needs you.
-- It worries, with a drop of sweat, when a usage limit passes 85 % or a context fills up.
+- It worries, with a drop of sweat, when a usage limit passes 85 %, then 95 %, or a context fills
+  up. A limit that is full it tells once, however many sessions stop at it.
 - It hurries off when the sessions it called back are at work again, hops twice when a
   usage limit lifts, carries a box across when a session is handed over, and taps its foot
   while background sessions sit idle.
