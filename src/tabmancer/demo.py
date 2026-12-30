@@ -244,42 +244,41 @@ def build_home(home: Path) -> None:
         os.utime(path, (ended, ended))
 
 
+LIMITS = (("session", 34, timedelta(hours=2, minutes=10)), ("week", 61, timedelta(days=2, hours=5)))  # as read now: resets in
+PEAKS = (60, 74, 52, 81, 45, 92, 97, 58, 70, 39)  # how full each five hours was at its end, back from the one now
+
+
 def made_up_limits(now: datetime | None = None) -> None:
     """Four days of plan-limit readings, as the dashboard would have taken them: the week
-    fills during working hours, the five-hour session limit rises and resets. This morning, from
+    fills during working hours, the five-hour session limit rises and resets, once nearly full. This morning, from
     nine to five hours ago, it was signed in with the work account: those readings are that one's.
-    The last is a few minutes old whatever the time is: at night the days are told as if it were 17:00."""
+    The last is a few minutes old and says what is read now (LIMITS), whatever the time is; early or late in the day
+    the working hours are as if it were 17:00."""
     from . import accounts, usage
 
     now = (now or datetime.now()).replace(second=0, microsecond=0)
     work, own = _account(WORK), _account(ACCOUNT).key
     accounts.remember(work, (now - timedelta(hours=5)).isoformat(timespec="seconds"))
-    week_resets = now + timedelta(days=2, hours=5)
-    minute = now.hour * 60 + now.minute
-    if not 8 * 60 <= minute < 20 * 60:
-        behind = timedelta(minutes=minute - 17 * 60)
-    else:  # about to reset: a little before, so that it does not while you look
-        behind = timedelta(minutes=30 if minute % 300 >= 270 else 0)
+    (_, _, session_left), (_, week_now, week_left) = LIMITS
+    behind = timedelta() if 11 <= now.hour < 20 else timedelta(hours=now.hour - 17, minutes=now.minute)
+    five = timedelta(hours=5)
+    taken = [now - timedelta(minutes=30 * step) for step in range(4 * 48, 0, -1)]
+    taken = [at for at in taken if 8 <= (at - behind).hour < 20 and not five <= now - at <= timedelta(hours=9)]
 
-    def read(moment: datetime, of: datetime) -> None:
+    def read(moment: datetime, of: datetime, week: float) -> None:
         """A reading taken at this moment, what it says as of then."""
-        told = of - behind
-        session = (told.hour * 60 + told.minute) % 300 * 100 // 300
-        usage.record([usage.Limit("session", session, of + timedelta(minutes=300 - session * 3), ""),
-                      usage.Limit("week", min(99, round(week)), week_resets, "")], now=moment, account=own)
+        back, over = divmod(now + session_left - of, five)  # which five hours it is in, and how long before their end
+        session = PEAKS[back % len(PEAKS)] * (1 - over / five)
+        usage.record([usage.Limit("session", round(session), of + over, ""),
+                      usage.Limit("week", round(week), now + week_left, "")], now=moment, account=own)
 
-    week = 18.0
-    for step in range(4 * 48):
-        moment = now - timedelta(days=4) + timedelta(minutes=30 * step)
-        if not 8 <= (moment - behind).hour < 20 or timedelta(hours=5) <= now - moment <= timedelta(hours=9):
-            continue  # the dashboard was closed at night; on the work account this morning
-        week += 0.75
-        read(moment, moment)
+    for n, moment in enumerate(taken):  # the dashboard was closed at night; on the work account this morning
+        read(moment, moment, 18 + (week_now - 18) * n / len(taken))
     for hours in range(9, 4, -1):
         moment = now - timedelta(hours=hours)
         usage.record([usage.Limit("session", 4 + (9 - hours) * 2, now - timedelta(hours=4), ""),
                       usage.Limit("week", 43 + 9 - hours, now + timedelta(days=4), "")], now=moment, account=work.key)
-    read(now - timedelta(minutes=3), now)
+    read(now - timedelta(minutes=3), now, week_now)
 
 
 TEAM = [  # (member, focus, live state, context tokens)
@@ -550,8 +549,7 @@ def stand_ins(home: Path, live: list[dict], tell: Callable[[str], None]) -> list
     mine = home / "the demo's own folder"  # so that what is saved says where it went; it goes with the demo
     mine.mkdir(parents=True, exist_ok=True)
     now = datetime.now()
-    limits = [usage.Limit("session", 34, now + timedelta(hours=2, minutes=10), ""),
-              usage.Limit("week", 61, now + timedelta(days=2, hours=5), "")]
+    limits = [usage.Limit(label, percent, now + left, "") for label, percent, left in LIMITS]
     save_report, save_stats = report.save, stats.write_files
     dashboard = [] if app_module is None else [
         (app_module, "recent_shutdowns", lambda: [SHUTDOWN]),
