@@ -2,6 +2,9 @@
 
 ## 0.9.1 (not released yet)
 
+- **A question's bubble in Space keeps its place.** It no longer jumps aside for whatever comes by, slides when it must go
+  elsewhere, and stands still while the pointer is near it; a click beside it counts too. The card a click opens stands near
+  its session.
 - A click on your plan limits, at the right of the top bar, opens your accounts (`A`) and no longer Stats, which `u` and its own
   button at the bottom open.
 
