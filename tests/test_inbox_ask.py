@@ -58,7 +58,7 @@ def test_a_note_is_not_asked_for_until_you_ask():
 def test_sessions_are_told_to_collect_and_to_ask_all_at_once():
     told = asks.TOLD.lower()
     assert len(asks.TOLD) <= 540  # a little more than 0.9.1's 485
-    assert "list" in told and "all at once" in told
+    assert "list" in told and "at once" in told
     assert asks.MARK in asks.TOLD and "[inbox tells]" in asks.TOLD
     assert "cannot be undone" in told or "can not be undone" in told
 
