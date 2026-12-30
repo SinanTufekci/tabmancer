@@ -14,6 +14,8 @@
   at 85 % and at 95 %, no longer every five minutes. The desktop notification comes once a limit too.
 - A click on your plan limits, at the right of the top bar, opens your accounts (`A`) and no longer Stats, which `u` and its own
   button at the bottom open.
+- Whose conversation belongs to which team member (Antigravity and Codex members) is no longer lost when two members start
+  together and the disk stands still for more than a second.
 
 ## 0.9.0
 
