@@ -3,6 +3,8 @@ them stands on this."""
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import awayworld
 import pytest
 
@@ -46,7 +48,10 @@ def test_a_limit_gone_on_is_done_and_one_left_is_a_limit(world):
     assert stopped.status is Status.LIMIT and stopped.resets > world.now
 
 
-def test_shut_under_it_the_session_was_cut_off_at_the_shutdown(world):
+def test_shut_under_it_the_session_was_cut_off_at_the_shutdown(fake_home, tmp_path, monkeypatch):
+    # A killed session went down with the machine only within a day of the real clock: seven hours before a nine in the
+    # morning that is yesterday's is more than that from three to nine at night (CI, 2026-12-30).
+    world = awayworld.World(fake_home, tmp_path, monkeypatch, now=datetime.now())
     awayworld.shut_midway(world)
     build = read()["build"]
     assert build.status is Status.CUT_OFF and build.exit is not Exit.RUNNING
