@@ -4,14 +4,14 @@ A note is LEFT by a session on purpose while it works on, or READ by tabmancer o
 does nothing by itself: its words are plain text, whatever they hold.
 
 One small file a note, <tabmancer's folder>/inbox/<id>.json, written whole and renamed. What you did with it is said by
-empty files beside it (<id>.read, <id>.away), so two windows and the sessions that write never undo each other. A note
+empty files beside it (<id>.read, <id>.away, <id>.asked: its session was sent ask_me() or decide()), so two windows and the sessions that write never undo each other. A note
 goes KEEP days after you put it away; one you did not put away stays, but with more than STAY of them the oldest are
 put away by themselves.
 
 take() makes notes of what the sessions read last hold for you (Session.for_you), at each reading of them.
 
-For the window: notes(), cheap enough for each reading of the sessions, mark_read(), put_away(), bring_back(). No Qt
-here."""
+For the window: notes(), cheap enough for each reading of the sessions, mark_read(), put_away(), bring_back(), and for many at once ask_me()
+and decide(), what is sent, and mark_asked(), once it was. No Qt here."""
 
 from __future__ import annotations
 
@@ -43,13 +43,14 @@ MOST = 600  # letters of a note
 AN_HOUR = 10  # notes one session can leave in one; what comes on top shares one note a kind, with the newest words
 HOUR = 3600.0
 KEEP = 14 * 86_400.0
+ASKED = HOUR  # seconds a note stays asked for (Note.asked) when nothing comes of it; then it waits for you again
 STAY = 200  # notes not put away
 TICK = 100_000_000  # nanoseconds: a file's time moves in steps (4 to 16 ms), so two writings within one look alike
 OVER = "m-"  # how the id of a shared one begins
 JOINS = "\u200c\u200d"  # signs without a shape that stay: Persian needs the one, an emoji the other
 UNSEEN = ("Cc", "Cf", "Cs")  # the rest of those: controls, what turns the text round, half a letter
 ID = re.compile(r"[0-9a-z][0-9a-z-]{7,63}")
-_OURS = re.compile(rf"({ID.pattern})\.(?:json|(?:\d+\.)?(?:read|away)|in|json\.\d+\.tmp)")
+_OURS = re.compile(rf"({ID.pattern})\.(?:json|(?:\d+\.)?(?:read|away|asked)|in|json\.\d+\.tmp)")
 _ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|.)")  # a terminal's colours and titles
 
 
@@ -68,6 +69,13 @@ class Note:
     more: int = 0  # so many came before it in the same hour, and gave way to its words
     read: bool = False
     away: bool = False
+    asked: float = 0.0  # when its session was told to ask you (ask_me) or to decide itself; 0: not, or ASKED ago
+    press: str = ""  # which message that was, its number in it, and "decide" for the second of the two
+
+    @property
+    def waits(self) -> bool:
+        """Whether it still waits for you: what is counted, and calls you while it is not read."""
+        return self.kind == NEEDS and not (self.away or self.asked)
 
     @property
     def mark(self) -> str:
@@ -78,6 +86,7 @@ class Note:
 _TYPES = {f.name: {"str": str, "bool": bool, "int": int, "float": (int, float)}[str(f.type)] for f in fields(Note)}
 # a file as it was (None: written a moment ago, read again next time) -> what it held; replaced, never changed
 _seen: dict[str, tuple[tuple[int, int] | None, Note | None]] = {}
+_presses: dict[str, tuple[float, str]] = {}  # an .asked file's time and what it held
 _shown: dict[str, Note] = {}  # what notes() gave last: what you marked is what you saw
 
 
@@ -133,13 +142,16 @@ def notes() -> list[Note]:
 def _look() -> list[Note]:
     """OSError: the folder cannot be listed."""
     global _seen
-    files, marks, found = [], set(), {}
+    files, marks, found, asked = [], set(), {}, {}
     with os.scandir(str(folder())) as entries:
         for entry in entries:
             if entry.name.endswith(".json"):
                 files.append(entry)
             else:
                 marks.add(entry.name)
+                if entry.name.endswith(".asked"):
+                    with contextlib.suppress(OSError, ValueError):
+                        asked[entry.name[:-6]] = _pressed(entry)
     before = _seen
     for entry in files:
         try:
@@ -154,9 +166,20 @@ def _look() -> list[Note]:
         if kept is not None:
             found[entry.path] = kept
     _seen = found
-    out = [replace(note, read=f"{note.mark}.read" in marks, away=f"{note.mark}.away" in marks)
+    out = [replace(note, read=f"{note.mark}.read" in marks, away=f"{note.mark}.away" in marks,
+                   asked=asked[note.mark][0] if note.mark in asked else 0.0, press=asked[note.mark][1] if note.mark in asked else "")
            for _, note in found.values() if note is not None]
     return sorted(out, key=lambda note: (note.at, note.id), reverse=True)
+
+
+def _pressed(entry: os.DirEntry) -> tuple[float, str]:
+    """Note.asked and Note.press, off its file."""
+    at = entry.stat().st_mtime
+    known = _presses.get(entry.path)
+    if known is None or known[0] != at or not known[1]:
+        with open(entry.path, encoding="utf-8") as file:
+            known = _presses[entry.path] = at, file.read(40)
+    return at if time.time() - at < ASKED else 0.0, known[1]
 
 
 def _note(path: str, name: str) -> Note | None:
@@ -236,7 +259,7 @@ def leave(words: str, kind: str = NEEDS, *, session_id: str = "", who: str = "",
             if same is not None:
                 (here / f"{note.mark}.read").unlink(missing_ok=True)
         data = asdict(note)
-        del data["read"], data["away"]
+        del data["read"], data["away"], data["asked"], data["press"]
         config.write_json(f"{FOLDER}/{note.id}.json", data)
         _taken(called if key and note.id != called else "")
         with contextlib.suppress(OSError):
@@ -390,14 +413,59 @@ def _tidy(kept: list[Note], new: Note) -> None:
         one = known.get(name[1])
         with contextlib.suppress(OSError):
             age = now - entry.stat().st_mtime
-            if entry.name.endswith((".read", ".away")):
-                if name[1] not in there or one is not None and not entry.name.startswith((f"{one.mark}.read", f"{one.mark}.away")):
+            if entry.name.endswith((".read", ".away", ".asked")):
+                if name[1] not in there or one is not None and entry.name.rpartition(".")[0] != one.mark:
                     os.unlink(entry.path)  # its note is gone, or has newer words
                 elif one is not None and entry.name.endswith(".away") and age > KEEP:
                     for path in (f"{one.id}.json", f"{one.mark}.read", entry.name):
                         (here / path).unlink(missing_ok=True)
             elif entry.name.endswith(".tmp") and age > HOUR or entry.name.endswith(".in") and age > KEEP:
                 os.unlink(entry.path)
+
+
+# --- many at once ------------------------------------------------------------------------------------------
+
+QUOTES = 2_400  # letters of all the notes' words in one message: it may be typed into a tab
+LEAST = 80  # ...and of each, at least
+
+
+class Press(str):
+    """What Ask me or You decide sends, and which note has which number in it: for mark_asked(), once it was sent."""
+
+    id: str
+    numbers: dict[str, int]  # Note.mark -> its number
+    decides: bool
+
+
+def ask_me(notes: Iterable[Note], cli: str = "claude") -> Press:
+    """What is sent to the lead (or a session on its own) so that it asks you all of these at once. cli: whose it is; only
+    Claude Code has a dialog to ask in. "" for no notes."""
+    how = ("Then ask me all of it now in one question dialog (AskUserQuestion), up to four questions, each with short options and the "
+           "one you recommend first. With more, the most pressing ones, then the next dialog. After my answers write"
+           if cli == "claude" else
+           "Then ask me all of it at the end of this turn, as a numbered list, each with short options and the one you recommend. "
+           "After my answers write")
+    return _press(notes, False, "I want to decide what is open in one go. These notes wait for me:",
+                  f"Leave out what is settled by now and take together what is the same. {how}", "are settled or no longer matter")
+
+
+def decide(notes: Iterable[Note]) -> Press:
+    """What is sent so that it goes on with its own recommendations. "" for no notes."""
+    return _press(notes, True, "Decide these for me:",
+                  "Go on with what you recommend and tell me in one line each what you chose. That is no leave to release or "
+                  "publish, push, delete, spend money, or do what only I can (sign in, give a key, try a phone): leave those undone, "
+                  "they stay open. Then write", "you decided or no longer matter")
+
+
+def _press(notes: Iterable[Note], decides: bool, first: str, how: str, which: str) -> Press:
+    these, called = list(notes), uuid.uuid4().hex[:6]
+    most = max(LEAST, QUOTES // max(1, len(these)))
+    lines = [f'{n}. {note.who + ": " if note.team and note.who else ""}"{clip(" ".join(note.words.replace(chr(34), chr(39)).split()), most)}"'
+             for n, note in enumerate(these, 1)]
+    press = Press("\n".join([f"{asks.FROM_INBOX} {called}] {first}", *lines, (
+        f"{how} a line with the numbers of those that {which}, like this: [inbox settled {called}] 1, 3")]) if these else "")
+    press.id, press.numbers, press.decides = called, {note.mark: n for n, note in enumerate(these, 1)}, decides
+    return press
 
 
 # --- what you did with them --------------------------------------------------------------------------------
@@ -418,6 +486,38 @@ def bring_back(ids: Iterable[str]) -> bool:
     for note in _those(ids):
         try:
             (folder() / f"{note.mark}.away").unlink(missing_ok=True)
+        except OSError:
+            done = False
+    return done
+
+
+def mark_asked(press: Press) -> bool:
+    """It was sent. Its notes wait for you no more (Note.waits), till its session has dealt with it (take) or for ASKED.
+    What was pressed before counts no more for them."""
+    done = True
+    for mark, number in press.numbers.items():
+        path = folder() / f"{mark}.asked"
+        try:
+            if (folder() / f"{mark.partition('.')[0]}.json").exists():
+                path.write_text(f"{press.id} {number}{' decide' * press.decides}", encoding="utf-8")
+        except OSError:
+            done = False
+    return done
+
+
+def not_asked(ids: Iterable[str]) -> bool:
+    """These wait for you again."""
+    return _asked_no_more(_those(ids))
+
+
+def _asked_no_more(those: Iterable[Note]) -> bool:
+    """...and a late line that says they are settled still counts."""
+    done = True
+    for note in those:
+        try:
+            os.utime(folder() / f"{note.mark}.asked", (0, 0))
+        except FileNotFoundError:
+            pass
         except OSError:
             done = False
     return done
