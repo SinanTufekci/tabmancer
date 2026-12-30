@@ -1,6 +1,8 @@
 """Ask me and You decide (0.9.2): the words that go to a team's lead, or to a lone session, and what sessions are told
 about leaving notes. Made-up notes only."""
 
+import hashlib
+
 import pytest
 
 from tabmancer import asks, inbox
@@ -81,3 +83,9 @@ def test_the_line_that_says_what_is_settled_is_not_shown_and_is_no_note(line):
     reply = f"Both are done.\n\n{line}"
     assert asks.rest(reply) == "Both are done."
     assert asks.left(reply) == []
+
+
+def test_what_091_told_stays_word_for_word():
+    """A session opened by 0.9.1 with a warm cache is told this again: one comma mended and its context is written anew."""
+    assert len(asks.TOLD_BEFORE) == 485
+    assert hashlib.sha256(asks.TOLD_BEFORE.encode()).hexdigest() == "4bd83784e3e2f1d6c10791423d5c030be10e473b80a9e6f26c465cfac73e8157"
