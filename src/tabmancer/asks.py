@@ -253,7 +253,12 @@ _YOURS = re.compile(  # a step only you may take, or that cannot be taken back (
 def yours_alone(words: str) -> bool:
     """Whether a note speaks of something no session may settle for you: a release or anything sent out, deleting, money, a
     key or a sign-in. Rather once too often."""
-    return bool(_YOURS.search(fold(words)))
+    return bool(steps_of_yours(words))
+
+
+def steps_of_yours(words: str) -> set[str]:
+    """...and which, by their beginnings."""
+    return {found[0] for found in _YOURS.finditer(fold(words))}
 
 
 def settled(reply: str) -> list[tuple[str, frozenset[int]]]:
@@ -275,11 +280,42 @@ def settled(reply: str) -> list[tuple[str, frozenset[int]]]:
 
 Row = list  # [key, at (epoch seconds), kind, words, left]: a list, as sessions are kept in JSON
 ROWS = 24  # of a session, the last ones
+ANSWER_MOST = 1_000  # letters kept of what you answered
 
 
 def rows(key: str, at: float, reply: str) -> list[Row]:
     """The notes left in a reply. key: the reply's own, no other in the world has it."""
     return [[f"{key}#{n}", at, kind, words, True] for n, (kind, words) in enumerate(left(reply))]
+
+
+def said_rows(key: str, at: float, words: str, before: str = "") -> list[Row]:
+    """What came in as a prompt: your own words ("typed"; "replied" where the turn before ended with asking you something else
+    than a note, before being its words), or "heard": a message of the inbox's buttons, its id."""
+    if FROM_INBOX in words:
+        return [[key, at, "heard", one] for one in PRESS.findall(words)]
+    return [[key, at, "replied" if before and wanted(before) else "typed", words[:ANSWER_MOST]]]
+
+
+def answer_rows(key: str, at: float, asked: list[str], answers: object, result: str = "") -> list[Row]:
+    """A question dialog that was answered: one row a question, its words and the answer picked. asked: its questions, each
+    its heading and its text. answers: {question: answer}; not known, the tool's result tells of them all in one."""
+    if isinstance(answers, dict) and answers:
+        whole = {one.partition("\n")[2]: one for one in asked}
+        return [[f"{key}#{n}", at, "dialog", f"{whole.get(question, question)}\n{answer}"[:ANSWER_MOST]]
+                for n, (question, answer) in enumerate(answers.items())]
+    return [[key, at, "dialog", "\n".join([*asked, result])[:ANSWER_MOST]]] if result.strip() else []
+
+
+_TURNED_DOWN = re.compile(r"\b(?:cancel|den(?:y|ied)|reject|dismiss|declin|skip|abort|timed out|no answer)", re.IGNORECASE)
+
+
+def result_rows(key: str, at: float, asked: list[str], result: str) -> list[Row]:
+    """answer_rows() for a CLI that does not say apart what was picked: none where it sounds turned down."""
+    return [] if _TURNED_DOWN.search(result[:200]) else answer_rows(key, at, asked, None, result)
+
+
+def settled_rows(key: str, at: float, reply: str) -> list[Row]:
+    return [[f"{key}#{n}", at, "settled", f"{press} {','.join(map(str, sorted(numbers)))}"] for n, (press, numbers) in enumerate(settled(reply))]
 
 
 def last_row(key: str, at: float, reply: str) -> list[Row]:

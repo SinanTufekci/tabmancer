@@ -225,7 +225,7 @@ def test_whose_turns_end_for_you(monkeypatch):
     dash.team_states = {"shop": SimpleNamespace(team=led, sessions={"lead": lead, "api": api, "gone": None}),
                         "duo": SimpleNamespace(team=SimpleNamespace(name="duo", lead=None), sessions={"peer": peer})}
     told = {}
-    monkeypatch.setattr(inbox, "take", lambda sessions, whose: told.update({s.session_id: whose(s) for s in sessions}))
+    monkeypatch.setattr(inbox, "take", lambda sessions, whose, states: told.update({s.session_id: whose(s) for s in sessions}))
     dash.take_notes()
     assert told.pop("sdk") is None
     assert {sid for sid, (_, _, for_you) in told.items() if for_you} == {"lone", "lead", "peer"}
