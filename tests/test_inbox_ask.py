@@ -62,3 +62,23 @@ def test_sessions_are_told_to_collect_and_to_ask_all_at_once():
     assert "list" in told and "all at once" in told
     assert asks.MARK in asks.TOLD and "[inbox tells]" in asks.TOLD
     assert "cannot be undone" in told or "can not be undone" in told
+
+
+@pytest.mark.parametrize("name", ["ask_me", "decide"])
+def test_it_numbers_them_and_asks_for_the_settled_ones_back(name):
+    assert hasattr(inbox, name), "not there yet"
+    sent = getattr(inbox, name)(notes())
+    places = []
+    for number, words in enumerate(ASKED, 1):
+        line = next(line for line in sent.splitlines() if words in line)
+        assert line.lstrip(" -*").startswith(str(number)), line
+        places.append(sent.index(words))
+    assert places == sorted(places)
+    assert "[inbox settled]" in sent
+
+
+@pytest.mark.parametrize("line", ["[inbox settled] 1, 3", "- **[inbox settled]** 2", "[inbox settled] 1 3 9", "[inbox settled]"])
+def test_the_line_that_says_what_is_settled_is_not_shown_and_is_no_note(line):
+    reply = f"Both are done.\n\n{line}"
+    assert asks.rest(reply) == "Both are done."
+    assert asks.left(reply) == []
