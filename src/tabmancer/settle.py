@@ -19,6 +19,11 @@ SAME = 0.5  # more than this part of what the note asks must be in the answer's 
 ALIKE = 0.6  # of the words of two notes, in their order
 SHORT_ANSWER = 2  # words: "tamam", "the second"; three already ask for a picture, or send it on to somebody else
 GO_ON = re.compile(r"^\W*(?:(?:please|ok|okay|tamam|lutfen|hadi|haydi)\W+)?(?:continue|go(?= on\b|\W*$)|keep going|carry on|proceed|resume|devam(?: et\w*)?|surdur\w*)\b")
+# an answer that puts it off, or was left empty: a long one may say "first this, then (sonra) that", so there only the plain ones
+NOT_YET = re.compile(r"\b(?:not yet|not now|haven t|have not|did ?n t|later|skip\w*|postpone\w*|undecided|not sure|don t know|no idea|remind me|type something"
+                     r"|henuz|simdi degil|daha sonra|sonraya|ertele\w*|kararsiz\w*|bilmiyorum|emin degil\w*|(?!begen)\w+m[ae]dim)\b")
+NOT_YET_SHORT = re.compile(r"\b(?:wait|sonra|bekle\w*|dursun|bakarim|bakacagim|dusun\w*"
+                           r"|show(?: me| it| them)?|open (?:it|them|now)|let me see|goster\w*|goreyim|simdi ac|ac bakayim)\b")
 COMMON = frozenset(word[:STEM] for word in ("""
 the and for with from this that these those what which when where who how why are was were will would should could shall can may must
 have has had not you your yours our its their them they then than there here into onto over under also only just still more most less
@@ -83,9 +88,17 @@ def _covered(note: str, said: frozenset[str]) -> bool:
     return common >= 3 and common > SAME * len(asked)
 
 
+def put_off(answer: str) -> bool:
+    """Whether an answer decides nothing: not yet, later, show me first, or nothing at all."""
+    said = WORD.findall(fold(answer))
+    return not said or bool(NOT_YET.search(" ".join(said)) or len(said) <= 4 and NOT_YET_SHORT.search(" ".join(said)))
+
+
 def by_dialog(note: str, row: str) -> bool:
     """Whether a question of a dialog and your answer (asks.answer_rows) were of what the note asks."""
     parts = row.split("\n")
+    if put_off(parts[-1]):
+        return False
     head, question = (stems(parts[0]), stems(" ".join(parts[1:-1]))) if len(parts) > 2 else (frozenset(), stems(parts[0]))
     head -= _versions(head)
     whole, picked, all_of_it = stems(note), stems(parts[-1]), stems(row)
@@ -107,6 +120,8 @@ def by_dialog(note: str, row: str) -> bool:
 def by_words(note: str, typed: str, alone: bool) -> bool:
     """Whether what you typed answers the note. alone: it is the only one of its session that waits, and this was the first
     you typed after it: a short answer is to that then, but for one that only says to go on."""
+    if put_off(typed):
+        return False
     said = stems(typed)
     if len(said) >= 2 and shared(said, stems(note)) == len(said) or _covered(note, said):
         return True
