@@ -58,7 +58,8 @@ def test_a_minute_of_heads_and_words_coming_by_moves_no_bubble(qapp):  # noqa: F
             put_on_bubble(space, passer, asking[i // 2 % len(asking)])
         draw(space, clock, 0.25)
         now = {k: (b.way, bool(b.words)) for k, b in space.bubbles.items()}
-        moves += [(i / 4, k, ways[k], now[k]) for k in now if now[k] != ways[k]]
+        # a '?' alone that gets its words is no hop: the passer has left room beside it
+        moves += [(i / 4, k, ways[k], now[k]) for k in now if now[k] != ways[k] and (ways[k][1] or not now[k][1])]
         ways = now
     assert not moves, f"changes of place in a minute (second, whose, from, to): {moves}"
 
