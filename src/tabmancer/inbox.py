@@ -345,7 +345,7 @@ def _settle(needs: list[Note], sessions: Mapping[str, Session], team_states: Map
                 continue
             if note.asked:
                 _asked_no_more([note])
-        if not note.back and (_told_anew(note, needs, own, lead) or _answered(note, waiting, own, others)) and not _mark([note], "read", "away"):
+        if not note.back and (_told_anew(note, needs, own, lead) or _answered(note, needs, waiting, own, others)) and not _mark([note], "read", "away"):
             _unlike.clear()  # looked at again at the next reading
 
 
@@ -383,7 +383,7 @@ def _told_anew(note: Note, needs: list[Note], own: Mapping[str, Session], lead: 
                for one in needs)
 
 
-def _answered(note: Note, waiting: list[Note], own: Mapping[str, Session], others: list[Session]) -> bool:
+def _answered(note: Note, needs: list[Note], waiting: list[Note], own: Mapping[str, Session], others: list[Session]) -> bool:
     from .hourtrace import ours
 
     rows, fresh = [], False
@@ -401,6 +401,10 @@ def _answered(note: Note, waiting: list[Note], own: Mapping[str, Session], other
             if kind == "dialog" and at > note.at:
                 fresh = _first_look(note, key) or fresh
                 rows.append((kind, words, False))
+    for one in needs:
+        if one.at > note.at and (one.session_id in own or one.session_id == note.session_id):
+            fresh = _first_look(note, f"{one.mark}+") or fresh
+            rows.append(("told", one.words, False))
     return fresh and settle.answered(note.words, rows)
 
 
