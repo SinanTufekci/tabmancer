@@ -3,6 +3,7 @@
 ## 0.9.1
 - A question's bubble in Space keeps its place and stands still under the mouse: it can be clicked in peace.
 - Rest the mouse on somebody of a busy team: only their own lines come, the numbers stand under the names, and nothing stutters.
+- A full limit is told once, not for each session that stops at it, and once more when it lifts.
 - A click on your plan limits in the top bar opens your accounts. Stats has its own button at the bottom, or press u.
 
 ## 0.9.0

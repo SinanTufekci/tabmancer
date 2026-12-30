@@ -9,6 +9,9 @@
   said to each other stands under the other's name; the team's whole web comes on the team's name, thin and without numbers. The
   last message and the menu stand clear of the faces where there is room. It no longer slows the window down: a picture that
   took 50 ms takes 14 in a team of 13. Small teams look as before.
+- **A full limit is told once.** The robot said it again for each session that stopped at the limit, and again each time a message
+  woke one of them; now it says it once, with how long it lasts, and once more when it lifts. It warns of a limit filling up
+  at 85 % and at 95 %, no longer every five minutes. The desktop notification comes once a limit too.
 - A click on your plan limits, at the right of the top bar, opens your accounts (`A`) and no longer Stats, which `u` and its own
   button at the bottom open.
 
