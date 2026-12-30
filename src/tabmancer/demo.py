@@ -343,6 +343,8 @@ INBOX = [  # what they left you: (minutes ago, session, needs or tells, words, w
     (4.5, "api-server", "needs", "Should paid keys get more than 60 requests a minute? For now the limit is the same for all.", ""),
     (6, "shop-tests-id", "needs", ("The webhook test needs a Stripe test key, and I may not make one. Could you add it to the test "
      "settings as STRIPE_TEST_KEY? The other tests go on without it."), ""),
+    (7.5, "shop-ui-id", "needs", "Which logo goes on the receipt, the wide one or the round one? The wide one is in until you say.", ""),
+    (8, "shop-api-id", "needs", "May I delete the old orders table? Nothing reads it any more, but it cannot be brought back.", ""),
     (9, "shop-lead-id", "needs", ("Three things in the checkout are yours to decide. First, may a guest pay without an account? The form can "
      "do both, and a guest gets the receipt by mail. Second, what happens to a cart when a payment fails: keep it for a day, or empty "
      "it at once? I would keep it. Third, the old order page still has links from the newsletter: shall it stay, or lead to the new "
