@@ -420,7 +420,8 @@ tab, or put it away.
   A session that asks a question or waits for your OK gets nothing typed: answer that first. What could not go stays in the box.
 - A question read off a turn is put away by itself once you write to that session, or once it asks something newer.
 - A note you answered in the tab goes out of the box by itself: the answer to its question, or a message to that session
-  about the same thing. The same thing told anew takes the older note's place. When in doubt, the note stays.
+  about the same thing. A note that asks for two things waits for both. The same thing told anew takes the older note's
+  place. When in doubt, the note stays.
 - `undo` brings back what you put away a moment ago, `put away` shows the older ones. They go after 14 days.
 - A note is plain text: tabmancer never runs what stands in it.
 
