@@ -143,8 +143,9 @@ def test_a_lists_each_account_with_its_plan_when_it_was_last_on_and_its_limits_t
     assert cells(asked, 0)[:3] == ["you@example.com", "Max 5x", "now"]
     when = accountwords.seen_words(reading.seen[1][1]).removeprefix("last on ")
     assert when and cells(asked, 1)[:3] == [WORK.email, WORK.plan, when]
-    assert cells(asked, 1)[3] == usage.last_words(*reading.last[WORK.key])
-    assert "session reset since" in cells(asked, 1)[3]  # its last limits, as Bit says them
+    hours, week = usage.window_words(reading.last[WORK.key][1])
+    assert cells(asked, 1)[3:] == [hours[0], week[0]] and hours[0] == "reset since"  # its last limits
+    assert week[0].startswith("47% · resets ")  # when its week starts anew too, not only of a full one
     assert picked(asked) == 1 and opens(asked) == "Chrome · Work"  # the first one to switch to: not the one signed in now
     assert asked.about.text() == "signed in as you@example.com"
     assert asked.now.text() == f"Opens Claude Code's sign-in for {WORK.email}, in Chrome · Work."

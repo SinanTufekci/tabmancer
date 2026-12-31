@@ -1,5 +1,9 @@
 # What is new, for the window (whatsnew.py): one to five plain lines a version, newest first
 
+## 0.9.3
+- Your weekly limit says again when it starts anew, and so does each account in your accounts (A).
+- A session stopped at a weekly limit goes on when that lifts, also when it lifts in the new year.
+
 ## 0.9.2
 - The inbox shows a team as one row. Ask me: its lead asks you what is still open, all at once, with choices.
 - You decide: the lead goes on with what it recommends. Releasing, pushing, deleting and spending stay yours.

@@ -38,6 +38,14 @@ def test_parse_handles_elapsed_window_segment_before_resets():
     assert limits[1].resets == datetime(2026, 10, 20, 22, 0)
 
 
+def test_a_reset_in_the_next_year_names_its_year():
+    output = ("Current session: 12% used · 1h 2m of 5h · resets Dec 29, 1:10pm (Europe/Istanbul)\n"
+              "Current week (all models): 41% used · day 2 of 7 · resets Jan 3, 2027, 8am (Europe/Istanbul)\n"
+              "Current week (Fable): 0% used · resets Jan 3, 2027, 8:30am (Europe/Istanbul)\n")
+    assert [limit.resets for limit in usage.parse(output, now=datetime(2026, 12, 29, 9, 0))] == [
+        datetime(2026, 12, 29, 13, 10), datetime(2027, 1, 3, 8, 0), datetime(2027, 1, 3, 8, 30)]
+
+
 def test_until_formats_the_time_left():
     assert usage.until(datetime(2026, 10, 16, 16, 10), NOW) == "1h12m"
     assert usage.until(datetime(2026, 10, 16, 15, 20), NOW) == "22m"

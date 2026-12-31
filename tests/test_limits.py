@@ -45,6 +45,9 @@ def test_the_reset_time_is_read_from_the_reply():
         datetime(2026, 10, 21, 2, 0)
     weekly = stopped_at("You've hit your weekly limit · resets Oct 6, 6am", at=datetime(2026, 10, 3, 9, 0))
     assert _limit_resets(weekly) == datetime(2026, 10, 6, 6, 0)
+    for said in ("Jan 2, 2027, 7pm", "Jan 2, 7pm"):  # in the next year: with the year, as Claude Code says it now, and without
+        weekly = stopped_at(f"You've hit your weekly limit · resets {said}", at=datetime(2026, 12, 28, 9, 0))
+        assert _limit_resets(weekly) == datetime(2027, 1, 2, 19, 0)
     unknown = stopped_at("Claude AI usage limit reached", at=afternoon)  # an older wording: five hours on
     assert _limit_resets(unknown) == afternoon + timedelta(hours=5)
 

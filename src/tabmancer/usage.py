@@ -27,6 +27,7 @@ LINE = re.compile(
     r"(?:\s*·\s*resets (?P<reset>.+?))?\s*$"
 )
 RESET_FORMATS = ("%b %d, %I:%M%p", "%b %d, %I%p")
+DATED_FORMATS = ("%b %d, %Y, %I:%M%p", "%b %d, %Y, %I%p")  # "Jan 6, 2027, 8am": how Claude Code says one in the next year
 
 
 @dataclass
@@ -50,6 +51,11 @@ def _label(what: str) -> str:
 
 def _reset_time(text: str, now: datetime) -> datetime | None:
     text = re.sub(r"\s*\(.*\)\s*$", "", text).strip()  # drop "(Europe/Istanbul)"
+    for fmt in DATED_FORMATS:
+        try:
+            return datetime.strptime(text, fmt)
+        except ValueError:
+            continue
     for fmt in RESET_FORMATS:
         try:  # the year goes in explicitly: parsing a day without one is deprecated
             moment = datetime.strptime(f"{text} {now.year}", f"{fmt} %Y")
@@ -379,7 +385,7 @@ def last_by_account() -> dict[str, tuple[datetime, list[Limit]]]:
 
 
 def last_words(at: datetime, limits: list[Limit], now: datetime | None = None) -> str:
-    """An account's last reading in words: 'session 100% · opens 16:00 · week 40% · read 2h ago'.
+    """An account's last reading in words: 'session 100% · opens 16:00 · week 40%, resets Mon 09:00 · read 2h ago'.
     A full limit whose reset time has passed is 'probably open': nothing has read it since."""
     now = now or datetime.now()
     parts = []
@@ -394,10 +400,36 @@ def last_words(at: datetime, limits: list[Limit], now: datetime | None = None) -
         elif limit.percent >= 100 and limit.resets is not None:
             day = "" if limit.resets.date() == now.date() else f"{limit.resets:%a} "
             parts.append(f"{limit.label} 100% · opens {day}{limit.resets:%H:%M}")
+        elif limit.label == "week" and limit.resets is not None:  # days off, and worth waiting for or not
+            parts.append(f"{limit.label} {limit.percent}%, resets {limit.resets:%a %H:%M}")
         else:
             parts.append(f"{limit.label} {limit.percent}%")
     ago = until(now, at) if at <= now else ""
     return " · ".join([*parts, f"read {ago} ago" if ago and ago != "0m" else "read just now"])
+
+
+def window_words(limits: list[Limit], now: datetime | None = None) -> list[tuple[str, bool]]:
+    """An account's last reading for two columns, its five hours and its week: each with whether it is full still.
+    ('100% · opens 16:00', True), ('77% · resets Wed 08:00', False). A model's own week stands there when it is the one in
+    the way ('Fable 100% · opens Mon 09:00'), '' for a window not read."""
+    now = now or datetime.now()
+    out = []
+    for window in ("session", "week"):
+        these = [limit for limit in limits if limit.label == window or limit.label.startswith(f"{window} ") and limit.percent >= 100]
+        shut = [limit for limit in these if limit.percent >= 100 and (limit.resets is None or limit.resets > now)]
+        limit = (shut or [one for one in these if one.label == window] or [None])[0]
+        if limit is None:
+            out.append(("", False))
+            continue
+        name = f"{limit.label.partition(' ')[2]} ".lstrip()
+        if limit.resets is not None and limit.resets <= now:
+            said = "probably open" if limit.percent >= 100 else "reset since"
+        else:
+            day = f"{limit.resets:%a} " if window == "week" and limit.resets is not None and limit.resets.date() != now.date() else ""
+            when = f" · {'opens' if shut else 'resets'} {day}{limit.resets:%H:%M}" if limit.resets is not None else ""
+            said = f"{name}{limit.percent}%{when}"
+        out.append((said, bool(shut)))
+    return out
 
 
 @dataclass

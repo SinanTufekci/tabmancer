@@ -37,8 +37,8 @@ MAX_TAIL_BYTES = 32 * 1024 * 1024
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 LOCAL_PREFIXES = ("<command-name>", "<command-message>", "<local-command", "<bash-input>",
                   "<bash-stdout>", "<bash-stderr>")
-# "resets 4pm (Europe/Istanbul)", "resets 4:10pm (...)", "resets Oct 6, 6am (...)"
-RESETS = re.compile(r"resets\s+(?:(?P<month>[A-Za-z]{3})[a-z]*\s+(?P<day>\d{1,2}),?\s+)?(?P<hour>\d{1,2})"
+# "resets 4pm (Europe/Istanbul)", "resets 4:10pm (...)", "resets Oct 6, 6am (...)", and in the next year "resets Jan 1, 2027, 10pm (...)"
+RESETS = re.compile(r"resets\s+(?:(?P<month>[A-Za-z]{3})[a-z]*\s+(?P<day>\d{1,2}),?\s+(?:(?P<year>\d{4}),?\s+)?)?(?P<hour>\d{1,2})"
                     r"(?::(?P<minute>\d{2}))?\s*(?P<half>[ap]m)(?:\s*\((?P<zone>[^)]+)\))?", re.IGNORECASE)
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 # A command a session runs in the background to keep its cache warm while it waits (teams.py's roles
@@ -643,8 +643,9 @@ def _limit_resets(record: dict) -> datetime:
     try:
         when = local.replace(hour=hour, minute=int(match["minute"] or 0), second=0, microsecond=0)
         if match["month"]:
-            when = when.replace(month=MONTHS.index(match["month"][:3].title()) + 1, day=int(match["day"]))
-            if when < local:
+            when = when.replace(year=int(match["year"] or when.year), month=MONTHS.index(match["month"][:3].title()) + 1,
+                                day=int(match["day"]))
+            if when < local and not match["year"]:
                 when = when.replace(year=when.year + 1)
         elif when <= local:
             when += timedelta(days=1)

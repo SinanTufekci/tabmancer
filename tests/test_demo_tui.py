@@ -176,5 +176,5 @@ async def test_the_demo_shows_a_second_account_and_a_session_from_another_organi
         options = app.screen.query_one(OptionList)
         line = next(str(options.get_option_at_index(i).prompt) for i in range(options.option_count)
                     if options.get_option_at_index(i).id == work.key)
-        assert "session reset since · week 47% · read 5h" in line  # as Bit says it
+        assert "session reset since · week 47%, resets " in line and " · read 5h" in line  # as Bit says it
         await pilot.press("escape")

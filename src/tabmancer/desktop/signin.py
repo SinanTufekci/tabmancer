@@ -212,10 +212,10 @@ class AccountsDialog(House):
 
     def people_card(self, stopped: int) -> None:
         card = self.add(Card("Switch account", accountwords.SWITCH_ABOUT))
-        cols = (Col("account", 206), Col("plan", 62), Col("last on", 94), Col("its limits then"))
+        cols = (Col("account", 206), Col("plan", 58), Col("last on", 88), Col("5-hour then", 118), Col("week then"))
         self.rows = card.rows(People(cols, self.accent, self.current.key if self.current is not None else ""))
         self.rows.fill([*(self.line(account, when) for account, when in self.seen),
-                        Line(ANOTHER, (Cell("another account", bold=True), "", "", Cell("one not listed here", look.QUIET)))])
+                        Line(ANOTHER, (Cell("another account", bold=True), "", "", Cell("one not listed here", look.QUIET), ""))])
         self.rows.go_to(next(line.key for line in self.rows.lines() if line.key != self.rows.current))
         self.pick = Pick([(place.id, place.words) for place in self.places], DEFAULT, self.accent)
         self.pick.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # the arrows stay with the accounts
@@ -234,17 +234,15 @@ class AccountsDialog(House):
         now = self.is_current(account.key)
         ago = accountwords.seen_words(when).removeprefix("last on ")
         cells = (Cell(account.email, bold=True, mono=look.an_email(account.email)), Cell(account.plan, look.QUIET),
-                 Cell("now", look.GREEN, bold=True) if now else Cell(ago, look.QUIET), self.limits(account.key))
+                 Cell("now", look.GREEN, bold=True) if now else Cell(ago, look.QUIET), *self.limits(account.key))
         return Line(account.key, cells, sub=account.org_words() if account.email in self.shared else "")
 
-    def limits(self, key: str) -> Cell:
-        """How its limits stood when last read, red while one is full."""
+    def limits(self, key: str) -> tuple[Cell, Cell]:
+        """How its five hours and its week stood when last read, which is when it was last on: red while it is full."""
         if key not in self.last:
-            return Cell("not read yet", look.DIM)
-        at, limits = self.last[key]
-        now = datetime.now()
-        full = any(limit.percent >= 100 and (limit.resets is None or limit.resets > now) for limit in limits)
-        return Cell(usage.last_words(at, limits), look.RED if full else look.QUIET)
+            return Cell("not read yet", look.DIM), Cell("")
+        hours, week = (Cell(said, look.RED if full else look.QUIET) for said, full in usage.window_words(self.last[key][1]))
+        return hours, week
 
     def is_current(self, key: str) -> bool:
         return self.current is not None and key == self.current.key

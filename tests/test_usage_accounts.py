@@ -68,11 +68,25 @@ def test_the_last_reading_in_words():
     read = NOW - timedelta(hours=2)
     full = [Limit("session", 100, NOW.replace(hour=16), ""), Limit("week", 40, NOW + timedelta(days=3), ""),
             Limit("week Fable", 12, None, "")]
-    assert usage.last_words(read, full, NOW) == "session 100% · opens 16:00 · week 40% · read 2h00m ago"
+    assert usage.last_words(read, full, NOW) == "session 100% · opens 16:00 · week 40%, resets Thu 12:00 · read 2h00m ago"
     passed = [Limit("session", 100, NOW - timedelta(minutes=5), ""), Limit("week", 40, NOW - timedelta(hours=1), "")]
     assert usage.last_words(read, passed, NOW) == "session probably open · week reset since · read 2h00m ago"
     tomorrow = [Limit("week Fable", 100, datetime(2026, 11, 24, 9, 0), "")]  # a model's week, in the way
     assert usage.last_words(NOW, tomorrow, NOW) == "week Fable 100% · opens Tue 09:00 · read just now"
+
+
+def test_the_last_reading_for_two_columns():
+    def said(*limits):
+        return usage.window_words([Limit(label, percent, resets, "") for label, percent, resets in limits], NOW)
+
+    soon, later, past = NOW.replace(hour=16), NOW + timedelta(days=3, hours=2), NOW - timedelta(hours=1)  # NOW is a Monday
+    assert said(("session", 70, soon), ("week", 41, later)) == [("70% · resets 16:00", False), ("41% · resets Thu 14:00", False)]
+    assert said(("session", 100, soon), ("week", 100, later)) == [("100% · opens 16:00", True), ("100% · opens Thu 14:00", True)]
+    assert said(("session", 100, past), ("week", 41, past)) == [("probably open", False), ("reset since", False)]
+    assert said(("session", 9, NOW + timedelta(hours=13)), ("week", 41, None)) == [("9% · resets 01:00", False), ("41%", False)]
+    assert said(("week", 41, later), ("week Fable", 100, later)) == [("", False), ("Fable 100% · opens Thu 14:00", True)]
+    assert said(("week", 41, later), ("week Fable", 100, past))[1] == ("41% · resets Thu 14:00", False)
+    assert said(("week", 100, None))[1] == ("100%", True)
 
 
 def test_the_chart_is_the_signed_in_accounts_once_there_are_two():

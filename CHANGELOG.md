@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.3
+
+- **The weekly limit says again when it starts anew.** Claude Code names the year once that is in the next one ("resets Jan 6,
+  2027, 8am"), which tabmancer could not read: in the last week of a year the bar, Stats and your accounts said nothing of it.
+- **A session stopped at such a weekly limit goes on when it lifts,** not five hours later, when it was still full.
+- Your accounts (`A`) say of each one when its week starts anew, not only of a full one.
+
 ## 0.9.2
 
 - **An inbox you can cope with.** A team's notes are one row, with **Ask me** (the lead asks you what is still open, in one

@@ -62,7 +62,7 @@ async def test_c_and_a_say_how_the_other_account_stood(fake_home, monkeypatch):
         await wait_for(pilot, lambda: isinstance(app.screen, LimitDialog))
         plan = str(app.screen.query_one(".plan", Label).render())
         assert "Your plan now: session 100% · week 60%" in plan
-        assert "s@example.com · personal · Max 5x: session 12% · week 40% · read 45m ago" in plan
+        assert "s@example.com · personal · Max 5x: session 12% · week 40%, resets " in plan and " · read 45m ago" in plan
         await pilot.press("escape")
         await pilot.pause(0.1)
         await pilot.press("A")
@@ -70,7 +70,7 @@ async def test_c_and_a_say_how_the_other_account_stood(fake_home, monkeypatch):
         options = app.screen.query_one(OptionList)
         said = {options.get_option_at_index(i).id: str(options.get_option_at_index(i).prompt)
                 for i in range(options.option_count)}
-        assert "session 12% · week 40% · read 45m ago" in said[PERSONAL.key]
+        assert "session 12% · week 40%, resets " in said[PERSONAL.key] and " · read 45m ago" in said[PERSONAL.key]
         assert "read" not in said[TEAM.key]  # signed in now: its limits are in the top bar
 
 
